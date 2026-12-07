@@ -11,15 +11,15 @@
     if(view==='growth'&&window.GROWTH)return GROWTH.tab();
     return null;
   }
-  function viewKey(s){return JSON.stringify([s.view,s.filter,s.calendar,s.tabs,s.chat&&s.chat.id]);}
+  function viewKey(s){return JSON.stringify([s.view,s.filter,s.tasksMode,s.calendar,s.tabs,s.chat&&s.chat.id]);}
   function key(s){
     var sh=s.sheet,sp=s.clock,nf=s.file;
-    return JSON.stringify([viewKey(s),s.sel,s.note,sh&&[sh.type,sh.id||null,sh.pk||sh.kind||null,sh.key||null],sp&&sp.key,nf&&[nf.nid,nf.i]]);
+    return JSON.stringify([viewKey(s),s.sel,s.note,sh&&[sh.type,sh.id||null,sh.pk||sh.kind||null,sh.key||null],sp&&sp.key,nf&&[nf.nid,nf.path]]);
   }
   function depth(s){return Number(!!s.sel)+Number(!!s.note)+Number(!!s.sheet)+Number(!!s.clock)+Number(!!s.file);}
   function take(){
     var X=app(),u=X.UI,v=u.view,m=main();
-    return{view:v,filter:v==='tasks'?u.filter:'all',calendar:v==='calendar'?[u.cal,u.calDay]:null,tabs:tabs(v),
+    return{view:v,filter:v==='tasks'?u.filter:'all',tasksMode:v==='tasks'?u.tasksMode:null,taskQuery:v==='tasks'?u.taskQuery:'',calendar:v==='calendar'?[u.cal,u.calDay]:null,tabs:tabs(v),
       chat:v==='assistant'&&window.CYCLE?CYCLE.navState():null,sel:u.sel||null,note:u.noteId||null,sheet:u.sheet||null,
       clock:X.navClock()||null,file:window.NOTEFILES?NOTEFILES.navState():null,scroll:m?m.scrollTop:0};
   }
@@ -69,10 +69,11 @@
     restoring=true;
     try{
       if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
-      if(u.sheet&&u.sheet!==s.sheet&&u.sheet.type==='task-edit')X.saveDraft();
+      if(u.sheet&&u.sheet!==s.sheet&&['task-edit','habit-edit'].includes(u.sheet.type))X.saveDraft();
       if(u.noteId&&u.noteId!==s.note)X.closeNote();
       u.view=s.view;
       u.filter=s.filter==='all'||X.D.lists.some(function(l){return l.id===s.filter;})?s.filter:'all';
+      u.tasksMode=s.tasksMode||'today';u.taskQuery=s.taskQuery||'';
       if(s.calendar){u.cal=s.calendar[0];u.calDay=s.calendar[1];}
       if((s.view==='food'||s.view==='fit')&&window.HEALTH)HEALTH.restoreNav(s.tabs);
       if(s.view==='well'&&window.WELL)WELL.restoreNav(s.tabs);

@@ -96,7 +96,9 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .hab .ring svg.bg{position:absolute;inset:0;width:56px;height:56px}
 .hab .ring.done{background:var(--hc,var(--acc));color:var(--on-hc,#fff)}
 .hab .ring.off{opacity:.4}
-.hab .nm{font-size:var(--text-small);color:var(--muted);text-align:center;line-height:1.25;max-width:74px;overflow:hidden;text-overflow:ellipsis}
+.hab .nm{font-size:var(--text-small);color:var(--muted);text-align:center;line-height:1.25;width:100%;min-width:0}
+.hab button.nm{min-height:var(--target);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.hab .hab-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-height:2.5em;max-height:2.5em;overflow:hidden;overflow-wrap:anywhere}
 .hab .nm b{color:var(--ink);font-weight:var(--weight-strong);display:block}
 .hab.add .ring{border:1.5px dashed var(--faint);color:var(--muted)}
 
@@ -273,6 +275,9 @@ body:has(.fab) .wrap{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px)
 .toast.show{display:flex}
 .toast button{font-weight:700;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .loading{min-height:100vh;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.load-failure{width:min(380px,100%);margin:16px;padding:20px;border:1px solid var(--control-line);background:var(--surf);border-radius:var(--r);overflow-wrap:anywhere}
+.load-failure h1{margin-top:0;font-size:var(--text-card);color:var(--ink)}
+.load-failure .btn{width:100%}
 @keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.25)}100%{transform:scale(1)}}
 .pop span{animation:pop .35s ease}
 
@@ -536,6 +541,34 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .lrow b{min-width:0;overflow-wrap:anywhere;text-align:left}
 .tt{overflow-wrap:break-word;word-break:normal;hyphens:auto}
 .gl{letter-spacing:.02em}
+
+/* The daily plan is separate from the complete task list. */
+.tasks-mode{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tasks-mode>.btn2{min-width:0;padding-inline:9px}
+.tasks-mode>.btn2[aria-current="page"]{background:var(--ink);border-color:var(--ink);color:var(--surf)}
+.tasks-mode+.quick{margin-top:12px}
+.day-plan{display:grid;gap:10px;padding:14px;margin:14px 0 18px;border:1px solid var(--control-line);background:var(--surf);border-radius:var(--r)}
+.day-plan-head,.day-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.day-plan-head{justify-content:space-between}
+.day-plan-head>h2{font-size:var(--text-label);font-weight:var(--weight-strong);margin:0}
+.day-next{font-size:var(--text-card);line-height:1.35;overflow-wrap:anywhere}
+.day-plan :is(p,.gh){margin:0}
+.day-warning{padding:10px 12px;border:1px solid var(--line);border-inline-start:3px solid var(--warn);border-radius:8px;background:var(--bg);font-size:var(--text-label)}
+#capture-pending{padding:12px;margin:10px 0;border:1px solid var(--control-line);background:var(--surf);border-radius:var(--r);overflow-wrap:anywhere}
+#capture-pending h2{margin:0 0 8px;font-size:var(--text-label)}
+.capture-receipt+.capture-receipt,.capture-same{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.capture-buttons,.capture-same{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.day-fold{margin-top:12px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)}
+.day-fold>summary{min-height:var(--target);align-content:center;cursor:pointer;font-weight:var(--weight-strong);font-size:var(--text-label)}
+.day-fold[open]{padding-bottom:8px}
+.inbox-task{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+.inbox-task>.btn2{margin-inline-start:48px}
+.archive-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;min-width:0}
+.archive-row+.archive-row{border-top:1px solid var(--line)}
+.archive-row>div{flex:1 1 152px;min-width:0;overflow-wrap:anywhere}
+.archive-row .meta{margin:4px 0 0}
+.archive-row>.btn2{min-height:var(--control)}
+#sheet :is(label:has(#d-deadline),label:has(#d-estimate),label:has(#plan-available),label:has(#plan-rest)) .gl{display:block}
 .gh{line-height:1.45}
 .dday{font-size:var(--text-section);margin:26px 0 6px;line-height:1.25}
 .sum{padding:14px 16px;line-height:1.4}
@@ -981,8 +1014,7 @@ textarea.fld[data-line]{min-height:50px;padding:12px 14px;line-height:24px}
 .field-full-value{display:block;margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.4;overflow-wrap:anywhere}
 .field-full-value[hidden]{display:none}
 :is(.hadd-form,.hexh,.inrow)>:is(.btn,.iconbtn){align-self:flex-start}
-:is(.gl,.cycle-start-fields label span,.field-full-value,.hab .nm){overflow-wrap:anywhere}
-.hab .nm{overflow:visible;text-overflow:clip}
+:is(.gl,.cycle-start-fields label span,.field-full-value,.hdtl){overflow-wrap:anywhere}
 @media(max-width:390px){
   .quick{gap:3px}
   .quick textarea{padding-inline:3px}
@@ -1077,3 +1109,10 @@ select.fld:not([multiple]):not([size]){
 .mind-lab #mind-day{display:block;width:auto;min-width:10rem;margin:.4rem 0 .75rem}
 .top .cycle-return{width:auto;min-width:44px}
 @media(max-width:380px){.top .cycle-return>span{display:none}}
+
+.recovery-note{margin:0 0 .85rem;padding:.65rem .8rem;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--soft);font-size:var(--text-label);line-height:1.45}
+[data-recovery-mode="1"] :is(
+  [data-a="routeAsk"],[data-a="grAsk"],[data-a="noteAsk"],[data-a="asHealth"],
+  [data-a="hAnalyze"],[data-a="hMicro"],[data-a="hRecipeOpen"],[data-a="hRecipeGo"],[data-a="hLift"],
+  [data-a="wItemAsk"],[data-a="wMicroAll"],[data-a="wPackGo"],[data-a="wLabGo"],[data-a="wNudgeAI"]
+){display:none}

@@ -12,8 +12,8 @@
     dayWord = X.dayWord, esc = X.esc, uid = X.uid, plural = X.plural, I = X.I, nowHM = X.nowHM, toast = X.toast,
     err = X.err, q = X.q, sb = X.sb, SUPA_URL = X.SUPA_URL, SUPA_KEY = X.SUPA_KEY, UI = X.UI, A = X.A,
     render = X.render, renderSheet = X.renderSheet, closeSheet = X.closeSheet, createTask = X.createTask,
-    patchTask = X.patchTask, completeTask = X.completeTask, reopenTask = X.reopenTask, deleteTask = X.deleteTask,
-    findTask = X.findTask, saveSettings = X.saveSettings;
+    patchTask = X.patchTask, completeTask = X.completeTask, reopenTask = X.reopenTask, archiveTask = X.archiveTask,
+    findTask = X.findTask, findStoredTask = X.findStoredTask, saveSettings = X.saveSettings;
 
   var CAM = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   var BUCKET = 'health';
@@ -52,7 +52,7 @@
   function day() { if (!HUI.day) HUI.day = T(); return HUI.day; }
   function isDone(m) {
     if (!m.planned) return true;
-    var t = m.task_id && findTask(m.task_id);
+    var t = m.task_id && findStoredTask(m.task_id);
     return t ? !!t.done : false;
   }
   function field(f, label, val, extra) {
@@ -180,6 +180,7 @@
     return h + '</div>';
   }
   async function callAI(body) {
+    if(X.recovery)throw new Error('ИИ временно выключен в резервной версии.');
     var owner=X.ME,wait=X.aiWaitRemaining?X.aiWaitRemaining('health'):0;if(wait)throw new Error('Лимит API: подожди ещё '+wait+' сек. Повторный запрос не отправлен.');
     var ses = await sb.auth.getSession();
     var tok = ses.data && ses.data.session && ses.data.session.access_token;
@@ -201,6 +202,7 @@
     return j.result;
   }
   async function analyze(mode) {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._busy) return;
     if (!s.photos.length) { toast('Сначала добавь фото'); return; }
     s._busy = true; s._err = ''; renderSheet();
@@ -261,6 +263,7 @@
       if (g == null || g <= 0) { toast('Впиши вес порции в граммах'); return; }
       scaleLabel(s); renderSheet(); return;
     }
+    if(X.recovery){toast('Впиши цифры с этикетки вручную.');return;}
     if (!s.photos.length) { toast('Добавь фото этикетки или впиши цифры на 100 г'); return; }
     s._busy = true; s._err = ''; renderSheet();
     try {
@@ -294,21 +297,36 @@
     var same = !title || String(title).trim().toLowerCase() === String(prefix).trim().toLowerCase();   // «Обед: Обед» не нужно
     return (prefix + (same ? '' : ': ' + title) + (rf.lead > 0 && time ? ' · в ' + time : '')).slice(0, 200);
   }
-  async function makeTask(prefix, title, dayKey, time, rem) {
+  function planTaskFields(prefix,title,dayKey,time,rem){
     var rf = remindFields(time, rem);
-    var r = await createTask({
+    return {
       title: taskTitle(prefix, title, time, rf),
       due_date: dayKey, due_time: rf.due_time,
       remind_every: rf.remind_every, remind_times: rf.remind_times
-    });
+    };
+  }
+  async function makeTask(prefix,title,dayKey,time,rem){
+    var r=await createTask(planTaskFields(prefix,title,dayKey,time,rem));
     return r ? r.id : null;
   }
-  function patchLinkedTask(taskId, prefix, title, dayKey, time, rem) {
-    var rf = remindFields(time, rem);
-    return patchTask(taskId, { title: taskTitle(prefix, title, time, rf), due_date: dayKey, due_time: rf.due_time, remind_every: rf.remind_every, remind_times: rf.remind_times });
+  async function ensurePlanTask(s,prefix,title,dayKey,time,rem){
+    var fields=planTaskFields(prefix,title,dayKey,time,rem),task=s.task_id&&findStoredTask(s.task_id);
+    if(!s.task_id){
+      var id=s._taskCreationId||(s._taskCreationId=crypto.randomUUID());
+      task=await createTask(fields,{id:id});
+      if(!task)throw new Error('Создание связанной задачи не подтверждено. Повтори сохранение этой формы.');
+      if(task.archived_at)throw new Error('Связанная задача в архиве. Сначала верни её.');
+      s.task_id=task.id;
+    }
+    if(task&&!task.archived_at&&(task.title!==fields.title||task.due_date!==fields.due_date||hm(task.due_time)!==hm(fields.due_time)||
+       Number(task.remind_every||0)!==fields.remind_every||Number(task.remind_times||0)!==fields.remind_times)){
+      if(!await patchTask(s.task_id,fields))throw new Error('Не удалось обновить связанную задачу. Запись плана не изменена.');
+    }
+    return s.task_id;
   }
   async function toggleLinked(rec, table) {
-    var t = rec.task_id && findTask(rec.task_id);
+    var t = rec.task_id && findStoredTask(rec.task_id);
+    if(t&&t.archived_at){toast('Связанная задача в архиве. Сначала верни её.',function(){A.go('archive');},'Открыть архив');return;}
     if (t) { if (t.done) await reopenTask(t.id); else await completeTask(t.id); return; }
     // задачи уже нет — просто превращаем плановую запись в выполненную
     try {
@@ -450,7 +468,7 @@
       '<div class="row4">' + numField('p_kcal', 'Ккал', s.p_kcal) + numField('p_protein', 'Белки', s.p_protein) + numField('p_fat', 'Жиры', s.p_fat) + numField('p_carbs', 'Углев.', s.p_carbs) + '</div>' +
       '<div style="margin-top:10px">' + numField('grams', 'Вес порции, г', s.grams) + '</div>' +
       '<button type="button" class="btn2" style="margin-top:10px;width:100%" data-a="hLabel"' + (s._busy ? ' disabled' : '') + '>' + I('repeat') + (s._busy ? 'Считываю…' : 'Пересчитать по этикетке') + '</button>' +
-      '<div class="muted" style="font-size:13px;line-height:1.45;margin-top:8px">Сфотографируй этикетку, впиши вес порции и нажми «Пересчитать»: цифры на 100 г пересчитаются на твой вес. Цифры можно вписать и вручную.</div>');
+      '<div class="muted" style="font-size:13px;line-height:1.45;margin-top:8px">' + (X.recovery?'Впиши значения на 100 г и вес порции. Пересчёт выполняется здесь, без ИИ.':'Сфотографируй этикетку, впиши вес порции и нажми «Пересчитать»: цифры на 100 г пересчитаются на твой вес. Цифры можно вписать и вручную.') + '</div>');
     if (s._err) h += '<div class="herr">' + esc(s._err) + '</div>';
     if (s._note) h += '<div class="hnote">' + esc(s._note) + '</div>';
     if ((s.items || []).length) h += '<div class="fields">' + s.items.map(function (i) { return '<div class="fr"><span>' + esc(i.name) + (i.grams ? ', ' + Math.round(i.grams) + ' г' : '') + '</span><b style="font-weight:500">' + Math.round(i.kcal || 0) + ' ккал</b></div>'; }).join('') + '</div>';
@@ -469,6 +487,7 @@
     return section('Витамины и минералы', list + '<button type="button" class="btn2" style="width:100%;margin-top:8px" data-a="hMicro"' + (s._microBusy ? ' disabled' : '') + '>' + I('spark') + (s._microBusy ? 'Оцениваю…' : (keys.length ? 'Оценить заново' : 'Оценить витамины и минералы')) + '</button>' + (s._microErr ? '<div class="herr" style="margin-top:8px">' + esc(s._microErr) + '</div>' : ''));
   }
   async function microGo() {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._microBusy) return;
     if (!(s.title || '').trim() && !s.photos.length) { toast('Сначала напиши, что это, или добавь фото'); return; }
     s._microBusy = true; s._microErr = ''; renderSheet();
@@ -523,18 +542,23 @@
       if (s.planned) {
         var k = KIND[s.kind] || KIND.snack;
         var rem = { lead: s.lead == null ? '0' : s.lead, nag: s.nag == null ? '10' : s.nag };
-        if (s.id && s.task_id && findTask(s.task_id)){if(!await patchLinkedTask(s.task_id, k.name, row.title, row.day, row.at, rem))throw new Error('Не удалось обновить связанную задачу. Запись питания не изменена.');}
-        else if (!s.task_id) s.task_id = await makeTask(k.name, row.title, row.day, row.at, rem);
-        if(!s.task_id)throw new Error('Не удалось создать задачу приёма пищи. Попробуй ещё раз.');
-        row.task_id=s.task_id;
+        var stored=s.task_id&&findStoredTask(s.task_id);
+        if(stored&&stored.archived_at){
+          // A plan and its reminder must not silently diverge.
+          var existing=H.meals.find(function(m){return m.id===s.id;});
+          if(!existing||existing.day!==row.day||(existing.at||null)!==row.at)throw new Error('Сначала верни связанную задачу из архива, чтобы изменить день или время.');
+        }
+        row.task_id=await ensurePlanTask(s,k.name,row.title,row.day,row.at,rem);
       }
+      if(X.ME!==row.owner)return;
       var saved = s.id
         ? await q(sb.from('meals').update(row).eq('id', s.id).select().single())
         : window.PLANBOT?await PLANBOT.saveRow('meals',row,s,'meal'):await q(sb.from('meals').insert(row).select().single());
+      if(X.ME!==row.owner)return;
       var i = H.meals.findIndex(function (x) { return x.id === saved.id; });
       if (i >= 0) H.meals[i] = saved; else H.meals.push(saved);
       if (s._rm && s._rm.length) sb.storage.from(BUCKET).remove(s._rm);
-      if(window.INVENTORY)await INVENTORY.load();HUI.day = saved.day; closeSheet(); render();
+      if(window.INVENTORY)await INVENTORY.load();if(X.ME!==row.owner)return;HUI.day = saved.day;if(UI.sheet===s)closeSheet();render();
       toast(s.planned ? 'Запланировано' : 'Записано');
     } catch (e) { if (btn) btn.disabled = false; err(e); }finally{s._saving=false;}
   }
@@ -545,10 +569,11 @@
       await q(sb.from(table).delete().eq('id', id));
       list.splice(list.indexOf(rec), 1);
       if(table==='meals'&&window.INVENTORY)await INVENTORY.load();
-      var t = rec.task_id && findTask(rec.task_id); if (t && !t.done) deleteTask(t.id);
+      var t=rec.task_id&&findTask(rec.task_id),taskKept=false;
+      if(t&&!t.done&&t.owner===X.ME)taskKept=!await archiveTask(t.id);
       if ((rec.photos || []).length) sb.storage.from(BUCKET).remove(rec.photos);
       closeSheet(); render();
-      toast(label + ' удалено');
+      toast(label+' удалено.'+(taskKept?' Связанная задача осталась в плане.':''));
     } catch (e) { err(e); }
     return copy;
   }
@@ -574,6 +599,7 @@
     return h;
   }
   async function recipeGo() {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._busy) return;
     s._busy = true; s._err = ''; renderSheet();
     try {
@@ -650,9 +676,9 @@
     UI.sheet = base; renderSheet(true);
   }
   async function saveWork(btn) {
-    var s = UI.sheet; if (!s) return;
+    var s = UI.sheet; if (!s||s._saving) return;
     var k = FKIND[s.kind] || FKIND.other, title = (s.title || '').trim() || k.name;
-    if (btn) btn.disabled = true;
+    s._saving=true;if (btn) btn.disabled = true;
     var exs = cleanExercises(s.exercises);
     var row = { owner: X.ME, day: s.day || T(), at: s.at || null, kind: s.kind, title: title, minutes: num(s.minutes), kcal: num(s.kcal), note: s.note || '', photos: s.photos, metrics: s.metrics || [], exercises: exs, planned: !!s.planned, ai: s.ai || null };
     if ((s.liftText || '').trim()) row.ai = Object.assign({}, row.ai || {}, { liftText: s.liftText });
@@ -660,17 +686,23 @@
     try {
       if (s.planned) {
         var remW = { lead: s.lead == null ? '0' : s.lead, nag: s.nag == null ? '10' : s.nag };
-        if (s.id && s.task_id && findTask(s.task_id)) patchLinkedTask(s.task_id, 'Тренировка', title, row.day, row.at, remW);
-        else if (!s.task_id) row.task_id = await makeTask('Тренировка', title, row.day, row.at, remW);
+        var stored=s.task_id&&findStoredTask(s.task_id);
+        if(stored&&stored.archived_at){
+          var existing=H.workouts.find(function(w){return w.id===s.id;});
+          if(!existing||existing.day!==row.day||(existing.at||null)!==row.at)throw new Error('Сначала верни связанную задачу из архива, чтобы изменить день или время.');
+        }
+        row.task_id=await ensurePlanTask(s,'Тренировка',title,row.day,row.at,remW);
       }
+      if(X.ME!==row.owner)return;
       var saved = s.id
         ? await q(sb.from('workouts').update(row).eq('id', s.id).select().single())
-        : await q(sb.from('workouts').insert(row).select().single());
+        : window.PLANBOT?await PLANBOT.saveRow('workouts',row,s,'workout'):await q(sb.from('workouts').insert(row).select().single());
+      if(X.ME!==row.owner)return;
       var i = H.workouts.findIndex(function (x) { return x.id === saved.id; });
       if (i >= 0) H.workouts[i] = saved; else H.workouts.push(saved);
       if (s._rm && s._rm.length) sb.storage.from(BUCKET).remove(s._rm);
-      closeSheet(); render(); toast(s.planned ? 'Запланировано' : 'Записано');
-    } catch (e) { if (btn) btn.disabled = false; err(e); }
+      if(UI.sheet===s)closeSheet();render();toast(s.planned ? 'Запланировано' : 'Записано');
+    } catch (e) { if (btn) btn.disabled = false; err(e); }finally{s._saving=false;}
   }
 
   /* =================== СИЛОВЫЕ: упражнения, нагрузка на мышцы, прогресс =================== */
@@ -778,6 +810,7 @@
     }).filter(function (e) { return e.name && e.sets.length; });
   }
   async function liftGo() {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._lifting) return;
     var text = (s.liftText || '').trim();
     if (!text) { toast('Напиши, что делал на тренировке'); return; }
@@ -1023,7 +1056,7 @@
     hGoalSave: function () {
       var s = UI.sheet, S = X.SET;
       S.kcalGoal = num(s.goal) || null; S.proteinGoal = num(s.g_p) || null; S.fatGoal = num(s.g_f) || null; S.carbsGoal = num(s.g_c) || null;
-      saveSettings(); closeSheet(); render(); toast('Цели сохранены');
+      saveSettings('kcalGoal','proteinGoal','fatGoal','carbsGoal'); closeSheet(); render();
     },
     /* кухня */
     hPantryAdd: function (v, id, el) {
@@ -1049,10 +1082,10 @@
       else q(sb.from('appliances').insert({ owner: X.ME, name: v }).select().single()).then(function (r) { H.appliances.push(r); render(); }).catch(err);
     },
     hApplAdd: function (v, id, el) { var n = ((el.form.querySelector('#ha-name') || {}).value || '').trim(); if (n) actions.hApplToggle(n); },
-    hRecipeOpen: function () { UI.sheet = { type: 'h-recipe', text: '', recipes: null }; renderSheet(true); },
+    hRecipeOpen: function () { if(X.aiPaused())return;UI.sheet = { type: 'h-recipe', text: '', recipes: null }; renderSheet(true); },
     hRecipeGo: function () { recipeGo(); },
-    hRecipeEat: async function (v) { var r = UI.sheet.recipes[+v];if(window.INVENTORY){try{await INVENTORY.fromRecipe(r);closeSheet();HUI.foodTab='kitchen';HUI.kTab='fridge';render();}catch(e){err(e);}return;}toast('Учёт готовки загружается. Обнови страницу.'); },
-    hRecipePlan: function (v) { var r = UI.sheet.recipes[+v]; mealOpen(null, Object.assign(recipeToMeal(r), { day: T(), kind: 'dinner', planned: true })); },
+    hRecipeEat: async function (v) { if(X.aiPaused())return;var r = UI.sheet.recipes[+v];if(window.INVENTORY){try{await INVENTORY.fromRecipe(r);closeSheet();HUI.foodTab='kitchen';HUI.kTab='fridge';render();}catch(e){err(e);}return;}toast('Учёт готовки загружается. Обнови страницу.'); },
+    hRecipePlan: function (v) { if(X.aiPaused())return;var r = UI.sheet.recipes[+v]; mealOpen(null, Object.assign(recipeToMeal(r), { day: T(), kind: 'dinner', planned: true })); },
     /* тренировки */
     hWorkNew: function () { workOpen(null); },
     hWorkOpen: function (v, id) { var w = H.workouts.filter(function (x) { return x.id === id; })[0]; if (w) workOpen(w); },
@@ -1237,7 +1270,7 @@
     if (!bad.length) return;
     H.workouts.forEach(function (w) { (w.exercises || []).forEach(function (e) { if (!Object.keys(e.muscles || {}).length) return; bad.forEach(function (b) { if (!Object.keys(b.muscles || {}).length && normName(b.name) === normName(e.name)) b.muscles = e.muscles; }); }); });
     bad = bad.filter(function (e) { return !Object.keys(e.muscles || {}).length; });
-    if (!bad.length) return;
+    if (!bad.length||X.recovery) return;
     try {
       var text = bad.map(function (e) { return e.name + ': ' + (e.sets[0] ? e.sets.length + 'x' + e.sets[0].reps : '3x10'); }).join('\n');
       var got = fromAiExercises((await callAI({ mode: 'lift', text: text, known: knownExercises() })).exercises);
@@ -1265,13 +1298,15 @@
     return { title: ETITLE[e.t] + ': ' + inf.title, body: lines.filter(Boolean).join('\n') };
   }
   async function entryAdd(mi, ei, to) {
+    if(X.aiPaused())return false;
     var m = X.AS.msgs[mi], e = m && m.entries && m.entries[ei]; if (!e || e._done || AS_ENTRY_ADDING.has(e)) return false;
     AS_ENTRY_ADDING.add(e);
     try {
       if (to === 'note') { var t1 = entryText(e); await addNoteFrom(t1.title, t1.body); e._done = 'note'; }
       else if (to === 'task') {
         var t2 = entryText(e), d = e.d || {};
-        var savedTask=await createTask({ title: t2.title.slice(0, 200), details: t2.body, due_date: d.day && (d.planned || e.t === 'meal' || e.t === 'workout') ? d.day : null, due_time: d.at || null });
+        if(!e._taskIntent){e._taskIntent=crypto.randomUUID();X.asSave();}
+        var savedTask=await createTask({ title: t2.title.slice(0, 200), details: t2.body, due_date: d.day && (d.planned || e.t === 'meal' || e.t === 'workout') ? d.day : null, due_time: d.at || null },{id:e._taskIntent});
         if(!savedTask)throw new Error('Задачу не удалось сохранить. Предложение осталось доступным.');
         e._done = 'task';
       } else {
