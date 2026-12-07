@@ -29,7 +29,7 @@
       }
       return{id:h.id,name:h.name,marked:marked,unlogged:unlogged,unknown:unknown,paused:h.paused,finished:h.finished};
     });
-    var tOwn=new Set(X.D.tasks.filter(function(t){return t.owner===user&&tIds.has(t.id);}).map(function(t){return t.id;}));
+    var tOwn=new Set(X.D.tasks.concat(X.D.archivedTasks||[]).filter(function(t){return t.owner===user&&tIds.has(t.id);}).map(function(t){return t.id;}));
     var log=X.D.log.filter(function(l){return l.user_id===user&&tOwn.has(l.task_id)&&within(l.day);});
     var first=g.started_on&&g.started_on>start?g.started_on:start,logPartial=tOwn.size&&first<=end&&!X.historyKnown('log',first);
     var practice=data.sessions.filter(function(s){return s.owner===user&&s.goal_id===g.id&&within(s.day);});
@@ -58,15 +58,18 @@
     var m=String(note.body||'').match(/(?:^|\n)Следующее действие:[ \t]*([^\n]+)/);
     return m?m[1].trim().slice(0,200):'';
   }
+  function taskDates(task){
+    return (task.due_date?' · План: '+E(X.fmtDM(task.due_date)):'')+(task.deadline_date?' · Срок: '+E(X.fmtDM(task.deadline_date)):'');
+  }
   function planView(g,note){
     var task=ownTask(state.taskId),link=task&&(g.link_task_ids||[]).includes(task.id),p=state.plan,suggest=plannedTitle(note);
-    if(link)return '<div class="cycle-review-planned"><p><b>В календаре:</b> '+E(task.title)+(task.due_date?' · '+E(X.fmtDM(task.due_date)):'')+'</p><button class="btn2" type="button" data-a="grOpenTask" data-v="'+E(task.id)+'">Открыть задачу</button></div>';
+    if(link)return '<div class="cycle-review-planned"><p><b>Следующая задача:</b> '+E(task.title)+taskDates(task)+'</p><button class="btn2" type="button" data-a="grOpenTask" data-v="'+E(task.id)+'">Открыть задачу</button></div>';
     if(!p&&!task&&!suggest)return'';
     if(!p&&!task)return '<button class="btn2" type="button" data-a="cycleReviewPlan" data-v="'+E(note.id)+'">Запланировать следующий шаг</button>';
     var disabled=planning?' disabled':'',notice=task?'Задача уже в календаре. Осталось связать её с целью.':'Задача появится в календаре и будет связана с этой целью. Напоминание можно настроить в карточке задачи.';
     return '<form id="cycle-review-plan" data-goal="'+E(g.id)+'" data-note="'+E(note.id)+'" aria-label="Следующий шаг в календаре">'+
       '<p class="muted">'+E(notice)+'</p>'+
-      (task?'<p><b>'+E(task.title)+'</b>'+(task.due_date?' · '+E(X.fmtDM(task.due_date)):'')+'</p>':
+      (task?'<p><b>'+E(task.title)+'</b>'+taskDates(task)+'</p>':
       '<div class="cycle-start-fields"><label for="cycle-plan-title"><span>Что сделать</span>'+FORMUI.line('class="fld" id="cycle-plan-title" name="title" maxlength="200" required'+disabled,p.title)+'</label>'+
       '<label for="cycle-plan-day"><span>На какую дату</span><input class="fld" id="cycle-plan-day" name="day" type="date" min="'+E(X.T())+'" required value="'+E(p.day)+'"'+disabled+'></label></div>')+
       (p&&p.message?'<p class="err" role="alert">'+E(p.message)+'</p>':'')+
@@ -160,20 +163,10 @@
       var expected=await noteId(user,g.id,r.end);
       if(expected!==note.id)throw new Error('Начался новый день. Открой нужный итог перед планированием.');
       var id=await taskId(user,note.id);
-      async function read(){
-        ensure(user);var old=await X.q(X.sb.from('tasks').select('*').eq('id',id).eq('owner',user).maybeSingle());
-        ensure(user);return old;
-      }
-      task=await read();
-      if(!task){
+      task=await window.CYCLE.saveGoalTask(user,{id:id,title:title,day:day},function(){
         if(!title||title.length>200||!GROWTH.helpers.realDay(day)||day<X.T())throw new Error('Укажи действие и дату не раньше сегодня.');
-        var row={id:id,owner:user,title:title,due_date:day,due_time:null,details:'',status:'active',remind_every:0,remind_times:0,recur:'none',recur_n:2,recur_days:[],prio:0,subs:[]};
-        try{ensure(user);task=await X.q(X.sb.from('tasks').insert(row).select().single());}
-        catch(e){task=await read();if(!task)throw e;}
-      }
+      });
       ensure(user);
-      if(!task||task.owner!==user)throw new Error('Не удалось проверить задачу.');
-      if(!ownTask(task.id))X.D.tasks.push(task);
       if(state.key===k){state.taskId=task.id;persist();}
       await window.CYCLE.linkRecords(g.id,{tasks:[task.id],habits:[]},user);
       ensure(user);

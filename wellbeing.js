@@ -240,7 +240,7 @@
     var kind = WUI.cab, items = W.cabinet.filter(function (c) { return c.kind === kind; });
     var h = '<div class="chipsrow wrapit"><button class="fchip' + (kind === 'med' ? ' on' : '') + '" data-a="wCabKind" data-v="med">' + I('pill') + 'Лекарства (' + W.cabinet.filter(function (c) { return c.kind === 'med'; }).length + ')</button><button class="fchip' + (kind === 'supp' ? ' on' : '') + '" data-a="wCabKind" data-v="supp">' + I('leaf') + 'БАДы и витамины (' + W.cabinet.filter(function (c) { return c.kind === 'supp'; }).length + ')</button></div>';
     h += '<div style="display:flex;flex-direction:column;gap:18px;margin-top:6px">';
-    h += section('Что подойдёт?', '<div class="muted" style="font-size:13px;line-height:1.45;margin-bottom:8px">Помощник посмотрит вашу аптечку и подскажет, что из неё обычно применяют при этих жалобах. Это справка, не замена врача.</div><div class="chips">' +
+    if(!X.recovery)h += section('Вопросы врачу', '<div class="muted" style="font-size:13px;line-height:1.45;margin-bottom:8px">Помощник поможет описать наблюдения и подготовить вопросы. Он не подбирает лекарства и не назначает лечение.</div><div class="chips">' +
       SYMPTOMS.map(function (s) { return '<button class="chip" data-a="wAsk" data-v="' + esc(s) + '">' + esc(s) + '</button>'; }).join('') + '</div>' +
       '<form class="hadd-form" style="margin-top:10px" autocomplete="off">'+FORMUI.line('class="fld" id="w-sym" placeholder="Что беспокоит?" aria-label="Симптомы"','')+'<button class="btn" type="submit" data-a="wAskText" aria-label="Подготовить запрос помощнику">' + I('spark') + '</button></form>');
     h += '<form class="hadd-form qtyform" style="margin:0" autocomplete="off">'+FORMUI.line('class="fld" id="wc-name" placeholder="'+(kind==='med'?'Лекарство':'БАД или витамин')+'" aria-label="Название"','')+'<input class="fld hq" id="wc-qty" inputmode="decimal" placeholder="Кол-во" aria-label="Количество"><select class="fld hu" id="wc-unit" aria-label="Единица">' + UNITS.map(function (u) { return '<option>' + u + '</option>'; }).join('') + '</select><button class="btn" type="submit" data-a="wCabAdd" aria-label="Добавить">' + I('plus') + '</button></form>';
@@ -278,6 +278,7 @@
     return h;
   }
   async function microAll() {
+    if(X.aiPaused())return;
     var d = nutrition(+WUI.period), list = d.noM.filter(function (m) { return (m.title || '').trim(); });
     if (!list.length || WUI._mb) return;
     WUI._mb = true; var ok = 0,owner=X.ME,memo={},calls=0,reused=0;
@@ -392,6 +393,7 @@
     } catch (e) { if (btn) btn.disabled = false; err(e); }
   }
   async function packGo() {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._busy) return;
     if (!s.photos.length) { toast('Сначала добавьте фото'); return; }
     s._busy = true; s._err = ''; renderSheet();
@@ -639,6 +641,7 @@
     UI.sheet = base; renderSheet(true);
   }
   async function labGo() {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._busy) return;
     if (!s.photos.length) { toast('Сначала добавьте бланк'); return; }
     s._busy = true; s._err = ''; renderSheet();
@@ -750,10 +753,11 @@
       try { var now = X.nowHM(); nm = H.meals().filter(function (m) { return m.day === T() && m.planned && !H.isDone(m) && (m.at || '99') >= now.slice(0, 5); }).sort(function (a, b) { return (a.at || '') < (b.at || '') ? -1 : 1; })[0]; } catch (e) { nm = null; }
     }
     if (nm) h += '<div class="muted" style="margin-top:10px;line-height:1.5">Ближайший приём по плану: <b>' + esc(nm.title) + '</b>' + (nm.at ? ' в ' + esc(String(nm.at).slice(0, 5)) : '') + (nm.kcal ? ', ' + Math.round(nm.kcal) + ' ккал' : '') + '.</div>';
-    h += '<div class="row2" style="margin-top:14px"><button class="btn2" data-a="wSosTimer">' + I('clock') + 'Таймер на 10 минут</button><button class="btn2" data-a="wSosDone">Справился(ась)</button></div>';
+    h += '<div class="row2" style="margin-top:14px"><button class="btn2" data-a="wSosTimer"'+(s._timerBusy?' disabled':'')+'>' + I('clock') + (s._timer?'Проверить напоминание':'Таймер на 10 минут')+'</button><button class="btn2" data-a="wSosDone">Справился(ась)</button></div>';
     return h;
   }
   async function nudgeAI(btn) {
+    if(X.aiPaused())return;
     var s = UI.sheet; if (!s || s._ai) return;
     var S = X.SET, ctx = [];
     if (+S.kcalGoal) ctx.push('Цель: ' + S.kcalGoal + ' ккал' + (+S.proteinGoal ? ', белки ' + S.proteinGoal + ' г' : '') + (+S.fatGoal ? ', жиры ' + S.fatGoal + ' г' : '') + (+S.carbsGoal ? ', углеводы ' + S.carbsGoal + ' г' : ''));
@@ -866,8 +870,18 @@
     wSosPick: function (v) { UI.sheet.sos = v; renderSheet(); },
     wSosDone: function () { closeSheet(); toast('Молодец. Продолжай по плану'); },
     wSosTimer: async function () {
-      var d = new Date(Date.now() + 10 * 60000), hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2), day = X.T();
-      try { await X.createTask({ title: 'Прошло 10 минут: как ты? Тяга обычно уже слабее', due_date: d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2), due_time: hm, remind_every: 0, remind_times: 0 }); closeSheet(); toast('Напомню через 10 минут'); } catch (e) { err(e); }
+      var s=UI.sheet;if(!s||s.type!=='w-sos'||s._timerBusy)return;
+      var d=new Date(Date.now()+10*60000),day=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2),hm=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+      var target=s._timer||(s._timer={id:crypto.randomUUID(),day:day,time:hm,at:Math.floor(d.getTime()/60000)*60000});
+      if(target.at<=Date.now()){toast('Это время уже прошло. Если нужно, закрой окно и поставь новое напоминание.');return;}
+      s._timerBusy=true;renderSheet();
+      try{
+        var saved=await X.createTask({title:'Прошло 10 минут: как ты?',due_date:target.day,due_time:target.time,remind_every:0,remind_times:0},{id:target.id});
+        if(saved&&UI.sheet===s){
+          if(saved.archived_at||saved.done){toast('Эта задача уже закрыта. Новое напоминание не создано.');return;}
+          closeSheet();toast('Напоминание запланировано на '+target.time);
+        }
+      }finally{s._timerBusy=false;if(UI.sheet===s)renderSheet();}
     },
     wPlanNew: function (v) { if (UI.sheet) closeSheet(); planOpen(v || 'med', null); },
     wPlanOpen: function (v, id) { var p = planById(id); if (p) planOpen(p.kind, p); },
@@ -882,7 +896,7 @@
     /* нутриенты */
     wMicroAll: function () { microAll(); },
     wProf: function () { var S = X.SET; UI.sheet = { type: 'w-prof', sex: S.hSex || 'm', age: S.hAge ? String(S.hAge) : '' }; renderSheet(true); },
-    wProfSave: function () { var s = UI.sheet, S = X.SET; S.hSex = s.sex === 'f' ? 'f' : 'm'; S.hAge = num(s.age) || null; saveSettings(); closeSheet(); render(); toast('Сохранено'); },
+    wProfSave: function () { var s = UI.sheet, S = X.SET; S.hSex = s.sex === 'f' ? 'f' : 'm'; S.hAge = num(s.age) || null; saveSettings('hSex','hAge'); closeSheet(); render(); },
     /* анализы */
     wLabNew: function () { labOpen(null); },
     wLabOpen: function (v, id) { var l = W.labs.filter(function (x) { return x.id === id; })[0]; if (l) labOpen(l); },

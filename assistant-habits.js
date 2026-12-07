@@ -40,6 +40,7 @@
     catch(error){sameOwner();var saved=await read();if(saved)return saved;throw error;}
   }
   async function addFrom(e){
+    if(X.aiPaused())return false;
     if(adding.has(e))throw new Error('Эта запись уже сохраняется');adding.add(e);
     try{
       var d=e.d,user=X.ME,r=await records(),hf,h;if(!user||X.ME!==user)throw new Error('Аккаунт изменился');
@@ -82,6 +83,7 @@
   function planIntro(m){return '<div class="pb-title"><b>'+esc(m.plan_title)+'</b><span>Предложения, не готовые записи. Выбери нужные пункты и примени план.</span></div>';}
   function planFooter(m,mi){var n=pending(m);return '<div class="pb-apply"><button class="btn" data-a="pbApply" data-v="'+mi+'"'+(!n||applying.has(m)?' disabled':'')+'>'+(applying.has(m)?'Сохраняю…':'Применить выбранное ('+n+')')+'</button><span class="muted">Готовые пункты повторно не добавляются. Можно применять по одному.</span></div>';}
   async function apply(mi){
+    if(X.aiPaused())return;
     var m=X.AS.msgs[mi];if(!m||applying.has(m))return;applying.add(m);X.render();var saved=0,failed=0;
     try{
       for(var i=0;i<(m.tasks||[]).length;i++)if(!m.tasks[i]._added&&!m.tasks[i]._excluded){if(await X.asAddTask(mi,i))saved++;else failed++;}
@@ -95,5 +97,5 @@
   document.addEventListener('input',function(e){var f=e.target.closest('[data-pb-ask]');if(f&&e.target.tagName==='TEXTAREA')drafts[f.getAttribute('data-pb-ask')]=e.target.value;});
   document.addEventListener('change',function(e){var key=e.target.getAttribute&&e.target.getAttribute('data-pb-select');if(!key)return;var p=key.split(':'),m=X.AS.msgs[+p[0]],item=m&&(p[1]==='task'?(m.tasks||[])[+p[2]]:(m.entries||[])[+p[2]]);if(!item||applying.has(m))return;item._excluded=!e.target.checked;X.asSave();X.render();});
   window.PLANBOT={saveRow:once,owns:function(t){return!!types[t];},asEntries:asEntries,entryInfo:entryInfo,entryText:entryText,addFrom:addFrom,hasProposals:hasProposals,
-    check:check,planIntro:planIntro,planFooter:planFooter,busy:function(m){return applying.has(m);},habitsPanel:function(){return panel('habits');},supportPanel:function(){return panel('support');}};
+    check:check,planIntro:planIntro,planFooter:planFooter,busy:function(m){return applying.has(m);},habitsPanel:function(){return X.recovery?'':panel('habits');},supportPanel:function(){return X.recovery?'':panel('support');}};
 })();
