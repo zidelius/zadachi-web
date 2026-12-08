@@ -100,17 +100,65 @@
     try {
       var list = build(), sig = JSON.stringify(list.map(function (n) { return [n.id, +n.schedule.at, n.title,n.body,n.channelId,n.actionTypeId]; }));
       await focusSync(list);
-      if (!force && sig === lastSig) return;
+      if (ST.perm !== 'granted' || ST.permissionBusy || !force && sig === lastSig) return;
       var pend = await LN.getPending();
       if (pend && pend.notifications && pend.notifications.length) await LN.cancel({ notifications: pend.notifications.map(function (n) { return { id: n.id }; }) });
-      if (list.length) await LN.schedule({ notifications: list });
+      if (list.length && !await scheduleAllowed(list, false)) return;
       lastSig = sig; ST.notif = 'ок, запланировано: ' + list.length;
     } catch (e) { ST.notif = 'ошибка: ' + (e && e.message || e); console.warn('native notifications', e); } finally { busy = false; }
   }
 
   /* состояние нативной части: показывается в Настройках, чтобы было видно, что работает */
-  var ST = window.NATIVE = { widget: '…', notif: '…', back: '…', perm: '…', refresh: function () { wSig = ''; return widgetSync(); } };
+  var ST = window.NATIVE = { widget: '…', notif: '…', back: '…', perm: '…', exact: '…', notificationControls: true, permissionBusy: false, refresh: function () { wSig = ''; return widgetSync(); } };
   function tmo(p, ms, name) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error(name + ': нет ответа')); }, ms); })]); }
+  var accessRead = 0;
+  async function checkAccess() {
+    var seq = ++accessRead;
+    var states = await Promise.all([
+      Promise.resolve().then(function () { return tmo(LN.checkPermissions(), 5000, 'уведомления'); }).catch(function () { return null; }),
+      Promise.resolve().then(function () { return tmo(LN.checkExactNotificationSetting(), 5000, 'точное время'); }).catch(function () { return null; })
+    ]);
+    if (seq !== accessRead) return null;
+    var display = states[0]?.display || 'unknown', exact = states[1]?.exact_alarm || 'unknown';
+    if (display !== ST.perm || exact !== ST.exact) {
+      ST.perm = display; ST.exact = exact; lastSig = '';
+      if (display !== 'granted') ST.notif = display === 'unknown' ? 'Не удалось проверить разрешение' : 'Не разрешены';
+      focusRender();
+    }
+    return { display: display, exact: exact };
+  }
+  async function scheduleAllowed(list, fromSettings) {
+    // Capacitor 8.3 can prompt from schedule() itself. Check POST permission
+    // and explicitly opt out of exact alarms unless the OS already allows them.
+    if (ST.permissionBusy && !fromSettings) return null;
+    var access = await checkAccess();
+    if (!access || access.display !== 'granted' || ST.permissionBusy && !fromSettings) return null;
+    await LN.schedule({ notifications: list.map(function (n) {
+      return Object.assign({}, n, { isExactNotification: access.exact === 'granted' });
+    }) });
+    return access;
+  }
+  function permissionAction(work) {
+    return async function () {
+      if (ST.permissionBusy) return;
+      ST.permissionBusy = true; focusRender();
+      try { await work(); }
+      catch (e) { X.toast('Не удалось настроить уведомления Android. Попробуй ещё раз из настроек.'); }
+      finally {
+        await checkAccess();
+        ST.permissionBusy = false; focusRender();
+        sync(false);
+      }
+    };
+  }
+  async function askForNotifications() {
+    var current = await checkAccess();
+    if (current?.display !== 'granted') {
+      await tmo(LN.requestPermissions(), 60000, 'разрешение уведомлений');
+      current = await checkAccess();
+    }
+    return current?.display === 'granted';
+  }
   /* Локальный добровольный режим: никакого автозапуска, грантов разрешений или отметок «выполнено». */
   var focusSig='',F={state:{supported:null,enabled:false,running:false,overlayGranted:false,notificationsGranted:false,pending:0,shownToday:0,maxPerDay:12,cooldownMinutes:10,timeoutSeconds:45,needsResume:false,lastError:''}};
   function focusRender(){if(X.UI.sheet&&X.UI.sheet.type==='settings')X.renderSheet();}
@@ -153,11 +201,18 @@
   var hist = [], skipHist = false, go0 = X.A.go;
   X.A.go = function (v) { var prev = X.UI.view, r = go0.apply(this, arguments); if (!skipHist && X.UI.view !== prev) { hist.push(prev); if (hist.length > 30) hist.shift(); } return r; };
   X.A.nativeRefresh = async function () { await ST.refresh(); X.toast('Виджет: ' + ST.widget); if (X.UI.sheet) X.renderSheet(); };
-  X.A.nativeTest = async function () {
-    try { var p = await LN.checkPermissions(); if (p.display !== 'granted') p = await LN.requestPermissions(); ST.perm = p.display; if (p.display !== 'granted') { X.toast('Уведомления запрещены в настройках Android'); return; }
-      await LN.schedule({ notifications: [{ id: hash('test' + Date.now()), title: 'Проверка', body: 'Уведомления работают', schedule: { at: new Date(Date.now() + 3000), allowWhileIdle: true }, channelId: 'tasks', smallIcon: 'ic_stat' }] }); X.toast('Придёт через 3 секунды'); }
-    catch (e) { X.toast('Ошибка: ' + (e && e.message || e)); }
-  };
+  X.A.nativeAllowNotifications = permissionAction(async function () {
+    X.toast(await askForNotifications() ? 'Уведомления разрешены.' : 'Уведомления не включены. Это не мешает пользоваться задачником.');
+  });
+  X.A.nativeExactAlarm = permissionAction(async function () {
+    var access = await checkAccess();
+    if (access?.display === 'granted' && access.exact === 'denied') await tmo(LN.changeExactNotificationSetting(), 60000, 'точное время');
+  });
+  X.A.nativeTest = permissionAction(async function () {
+    if (!await askForNotifications()) { X.toast('Уведомления не включены. Проверь разрешение в настройках Android.'); return; }
+    var access = await scheduleAllowed([{ id: hash('test' + Date.now()), title: 'Проверка', body: 'Уведомления работают', schedule: { at: new Date(Date.now() + 3000), allowWhileIdle: true }, channelId: 'tasks', smallIcon: 'ic_stat' }], true);
+    if (access) X.toast(access.exact === 'granted' ? 'Пробное уведомление запланировано на ближайшие секунды.' : 'Пробное уведомление запланировано. Android может доставить его позже.');
+  });
   function setupBack() {
     var APP = plug('App');
     function minimize() { if (APP.minimizeApp) APP.minimizeApp(); else if (APP.exitApp) APP.exitApp(); }
@@ -208,7 +263,7 @@
       for (var w = 0; w < 60 && !(X.ME && X.D.profiles.length); w++) await new Promise(function (r) { setTimeout(r, 500); });
       try {
         if (act === 'snooze') {
-          await LN.schedule({ notifications: [{ id: hash('snz' + ex.id + Date.now()), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: new Date(Date.now() + 10 * 60000), allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: ex, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }] });
+          await scheduleAllowed([{ id: hash('snz' + ex.id + Date.now()), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: new Date(Date.now() + 10 * 60000), allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: ex, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }], false);
         } else if (act === 'done') {
           if (ex.kind === 'task') await X.completeTask(ex.id);
           else { var hs = X.D.habits.concat((window.WELL && WELL.habits && WELL.habits()) || []), h = hs.filter(function (x) { return x.id === ex.id; })[0]; if (h) await X.setMark(h, X.T(), X.cnt(h, X.T()) + 1); }
@@ -225,11 +280,12 @@
         { id: 'HABIT', actions: [{ id: 'done', title: 'Отметить' }, { id: 'snooze', title: '+10 мин' }] },
         { id: 'NUDGE', actions: [{ id: 'done', title: 'Справился(ась)' }, { id: 'snooze', title: '+10 мин' }] },
         { id: 'MED', actions: [{ id: 'done', title: 'Принял(а)' }, { id: 'snooze', title: '+10 мин' }] }] }), 5000, 'кнопки'); } catch (e) { ST.notif = 'ошибка кнопок: ' + e.message; }
-    try { var p = await tmo(LN.checkPermissions(), 5000, 'разрешения'); ST.perm = p.display; if (p.display !== 'granted') { p = await tmo(LN.requestPermissions(), 60000, 'запрос'); ST.perm = p.display; } } catch (e) { ST.perm = 'ошибка: ' + e.message; }
+    await checkAccess();
     sync(true);
-    try { var ea = await tmo(LN.checkExactAlarmPermission(), 5000, 'будильники'); if (ea && ea.exact_alarm !== 'granted') { ST.notif = 'нужно разрешение «Будильники и напоминания»'; await LN.changeExactNotificationSetting(); } } catch (e) {}
     setInterval(function () { sync(false); }, 15000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) sync(true); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && !ST.permissionBusy) checkAccess().then(function () { return sync(false); });
+    });
   }
   /* виджет обновляем независимо от уведомлений */
   setInterval(function () { widgetSync(); }, 5000);

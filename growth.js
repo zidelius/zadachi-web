@@ -7,12 +7,13 @@
   var CS=window.CHECKINSYNC;
   var DOMAINS={effectiveness:'Эффективность',skills:'Навыки',body:'Сила и движение',calm:'Спокойствие',health:'Здоровье',care:'Уход и комфорт'};
   var STATUS={active:'В работе',paused:'На паузе',achieved:'Достигнута',archived:'В архиве'};
-  var G={goals:[],sessions:[],checkins:[],user:null,epoch:0,ok:false,error:'',loading:null,saving:false,practicePending:null};
+  var confirmedGoalRejections=new WeakSet();
+  var G={goals:[],sessions:[],checkins:[],user:null,epoch:0,ok:false,error:'',loading:null,saving:false,practicePending:null,goalPending:null};
   var UI={tab:'goals',showArchived:false,goal:null,practice:null,checkin:null,checkinDirty:{},checkinDrafts:{},checkinConflict:null,checkinPhase:''};
   function emptyGoal(){return{id:null,title:'',domain:'skills',metric:'manual',target_value:'1',current_value:'0',unit:'раз',started_on:T(),due_day:'',note:'',link_task_ids:[],link_habit_ids:[]};}
   function emptyPractice(){return{id:null,skill_name:'',goal_id:'',day:T(),minutes:'20',focus:'',result:''};}
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.user=user;UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   async function load(){
     var user=X.ME;if(!user)return;
@@ -25,7 +26,7 @@
           q(sb.from('growth_goals').select('*').eq('owner',user).order('created_at',{ascending:false}).limit(300)),
           q(sb.from('skill_sessions').select('*').eq('owner',user).gte('day',since).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(2000)),
           q(sb.from('daily_checkins').select('*').eq('owner',user).gte('day',since).order('day',{ascending:false}).limit(100)),
-          readPracticePending(user,epoch).catch(function(){})
+          readPracticePending(user,epoch).catch(function(){}),readGoalPending(user,epoch).catch(function(){})
         ]);
         if(!sameGrowthUser(user)||G.epoch!==epoch)return;
         var historical=G.checkins.filter(function(r){return r.day<since;});
@@ -34,12 +35,13 @@
     })();G.loading=pending;
     try{await pending;}finally{if(G.loading===pending)G.loading=null;}
   }
-  async function refreshAfterWrite(){if(G.loading)await G.loading;await load();}
+  async function refreshAfterWrite(user,epoch){if(G.loading)await G.loading;if(!user||sameGrowthUser(user,epoch))await load();}
   function ensure(){if(G.user!==X.ME)resetUser(X.ME);if(!G.ok&&!G.loading&&!G.error)load().then(X.render);}
   function text(n){return String(n==null?'':n);}
   function num(v){if(v===''||v==null)return null;var n=Number(String(v).replace(',','.'));return Number.isFinite(n)?n:null;}
   function realDay(day){return /^\d{4}-\d{2}-\d{2}$/.test(day)&&!isNaN(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day;}
   function practiceKey(user){return 'zd-practice-pending-v1:'+user;}
+  function goalPendingKey(user){return 'zd-goal-pending-v1:'+user;}
   var practiceDb=null;
   function openPracticeDb(){
     if(practiceDb)return practiceDb;
@@ -54,14 +56,15 @@
     }).catch(function(e){practiceDb=null;throw e;});
     return practiceDb;
   }
-  async function practiceStorage(user,op,value){
-    var key=practiceKey(user);
+  async function submissionStorage(user,op,value,goal){
+    var key=goal?goalPendingKey(user):practiceKey(user);
+    var decode=goal?function(raw){return decodeGoalPending(raw,user);}:decodePracticePending;
     if(!window.indexedDB){
       // Fallback for environments without IndexedDB. Never bypass a failed transaction.
       var previous=localStorage.getItem(key);
       if(op==='read')return previous;
       if(op==='add'){if(previous!==null)throw new Error('Сначала проверь предыдущую отправку.');localStorage.setItem(key,JSON.stringify(value));}
-      else if(decodePracticePending(previous)?.id===value)localStorage.removeItem(key);
+      else if(decode(previous)?.id===value)localStorage.removeItem(key);
       return;
     }
     var db=await openPracticeDb();
@@ -76,7 +79,7 @@
       req.onsuccess=function(){
         raw=req.result??null;
         if(op==='remove'&&raw!==null){
-          try{if(decodePracticePending(raw)?.id===value)store.delete(key);}
+          try{if(decode(raw)?.id===value)store.delete(key);}
           catch(e){tx.abort();}
         }
       };
@@ -94,7 +97,7 @@
     throw new Error('Не удалось прочитать состояние записи в браузере. Новая запись не отправлена.');
   }
   async function readPracticePending(user,epoch){
-    var p=decodePracticePending(await practiceStorage(user,'read'));
+    var p=decodePracticePending(await submissionStorage(user,'read'));
     if(sameGrowthUser(user,epoch))G.practicePending=p;
     return p;
   }
@@ -116,6 +119,13 @@
     var list=function(rows,key,name){var displayed=rows.slice();d[key].forEach(function(id){if(!displayed.some(function(r){return r.id===id;})){var missing={id:id};missing[name]='Связь удалена или недоступна — можно убрать';displayed.push(missing);}});return displayed.map(function(row){return '<label class="chip"><input type="checkbox" id="gr-link-'+key+'-'+row.id+'" data-gr-link="'+key+'" value="'+E(row.id)+'"'+(d[key].indexOf(row.id)>=0?' checked':'')+(G.saving?' disabled':'')+'> '+E(row[name])+(row.archived_at||row.finished?' · в архиве':row.done?' · выполнено':'')+'</label>';}).join('');};
     return '<div class="growth-wide"><div class="gl">Связанные задачи</div><div class="growth-links chips">'+(list(tasks,'link_task_ids','title')||'<span class="muted">Нет открытых личных задач. Их можно добавить в разделе «Задачи».</span>')+'</div></div><div class="growth-wide"><div class="gl">Привычки, которые помогают цели</div><div class="growth-links chips">'+(list(habits,'link_habit_ids','name')||'<span class="muted">Обычных привычек пока нет.</span>')+'</div></div>';
   }
+  function pendingGoalForm(p){
+    return '<form class="growth-card growth-form" data-gr-form="goal" data-goal-pending="'+E(p.id)+'">'+
+      '<h2 class="growth-wide">Проверить отправку цели</h2><p class="growth-wide"><b>'+E(p.row.title)+'</b></p>'+
+      '<p class="growth-note growth-wide">Приложение проверит сохранение. Если записи ещё нет, отправит тот же вариант без повторного ввода.</p>'+
+      '<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+
+      (G.saving?'Проверяю…':'Проверить и при необходимости повторить')+'</button></div></form>';
+  }
   function goalForm(){
     var d=UI.goal||(UI.goal=emptyGoal());
     return '<form class="growth-card growth-form" data-gr-form="goal"><h2 class="growth-wide">'+(d.id?'Изменить цель':'Новая цель')+'</h2>'+field('goal','title','Наблюдаемый результат',d.title,{wide:true,attrs:'required maxlength="160" placeholder="Например: сыграть песню без подсказок"'})+
@@ -136,7 +146,7 @@
     return '<article class="growth-card"><div class="meta"><span>'+E(DOMAINS[g.domain]||g.domain)+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2><div class="growth-number">'+E(Math.round(value*10)/10)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
       (g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
-  function goalsView(){var goals=G.goals.filter(function(g){return UI.showArchived||g.status!=='archived';});return '<div class="growth-health-hint">Не нужно улучшать всё одновременно. Выбери 1–3 важные цели, привяжи посильные действия и оставь место восстановлению. Уход и внешний вид — по твоим критериям комфорта, без оценок привлекательности.</div><div class="growth-actions">'+button('grArchive',UI.showArchived?'Скрыть архив':'Показать архив')+button('grAsk','Помощник: выбрать следующий шаг')+'</div><div class="growth-grid">'+(goals.map(goalCard).join('')||'<div class="growth-empty">Целей пока нет. Начни с одного конкретного результата — например, освоить песню, регулярно тренироваться или спокойнее завершать день.</div>')+'</div>'+goalForm();}
+  function goalsView(){var goals=G.goals.filter(function(g){return UI.showArchived||g.status!=='archived';});return '<div class="growth-health-hint">Не нужно улучшать всё одновременно. Выбери 1–3 важные цели, привяжи посильные действия и оставь место восстановлению. Уход и внешний вид — по твоим критериям комфорта, без оценок привлекательности.</div><div class="growth-actions">'+button('grArchive',UI.showArchived?'Скрыть архив':'Показать архив')+button('grAsk','Помощник: выбрать следующий шаг')+'</div>'+(G.goalPending?pendingGoalForm(G.goalPending):'')+'<div class="growth-grid">'+(goals.map(goalCard).join('')||'<div class="growth-empty">Целей пока нет. Начни с одного конкретного результата — например, освоить песню, регулярно тренироваться или спокойнее завершать день.</div>')+'</div>'+(G.goalPending?'':goalForm());}
   function pendingPracticeForm(p){
     var r=p.row,g=G.goals.find(function(goal){return goal.id===r.goal_id;});
     return '<form class="growth-card growth-form" data-gr-form="practice" data-practice-pending="'+E(p.id)+'"><h2 class="growth-wide">Проверить запись практики</h2>'+
@@ -213,11 +223,55 @@
     return h+(UI.tab==='skills'?practiceView():UI.tab==='checkin'?checkinView():UI.tab==='review'?reviewView():goalsView())+'</section>';
   }
   function currentUser(){if(!X.ME||G.user!==X.ME)throw new Error('Сначала войди в свой аккаунт');return X.ME;}
-  async function onceInsert(table,row,draft){var user=currentUser();if(!draft.id)draft.id=crypto.randomUUID();var old=await q(sb.from(table).select('*').eq('id',draft.id).eq('owner',user).maybeSingle());if(old)return old;try{return await q(sb.from(table).insert(Object.assign({},row,{id:draft.id,owner:user})).select().single());}catch(e){var saved=await q(sb.from(table).select('*').eq('id',draft.id).eq('owner',user).maybeSingle());if(saved)return saved;throw e;}}
+  async function onceInsert(table,row,draft,user,epoch,checkFirst){
+    function active(){return sameGrowthUser(user,epoch);}
+    if(!active())return null;
+    if(!draft.id)draft.id=crypto.randomUUID();
+    var find=function(){return q(sb.from(table).select('*').eq('id',draft.id).eq('owner',user).maybeSingle());};
+    function confirmed(rec){
+      if(rec&&(rec.owner!==user||rec.id!==draft.id))throw Error('Не удалось подтвердить запись.');
+      return rec;
+    }
+    if(checkFirst){
+      var old=await find();if(!active())return null;
+      if(old)return confirmed(old);
+    }
+    try{
+      var saved=await q(sb.from(table).insert(Object.assign({},row,{id:draft.id,owner:user})).select().single());
+      if(!active())return null;
+      if(!saved)throw Error('Не удалось подтвердить запись.');
+      return confirmed(saved);
+    }catch(e){
+      if(!active())return null;
+      var checked=await find();if(!active())return null;
+      if(checked)return confirmed(checked);
+      if(/^(22[0-9A-Z]{3}|23502|23503|23514|42501)$/.test(e?.code||'')){
+        var rejected=Error('Сервер отклонил цель. Проверь данные и связи.');
+        confirmedGoalRejections.add(rejected);throw rejected;
+      }
+      throw e;
+    }
+  }
   function validateGoal(d){var target=num(d.target_value),value=num(d.current_value);if(!d.title.trim())throw new Error('Сформулируй наблюдаемый результат');if(!DOMAINS[d.domain]||['manual','practice_minutes'].indexOf(d.metric)<0)throw new Error('Выбери направление и способ подсчёта');if(!(target>0&&target<=1000000))throw new Error('Цель должна быть больше нуля');if(d.metric==='manual'&&!(value>=0&&value<=10000000))throw new Error('Проверь текущий результат');if(d.due_day&&(!realDay(d.due_day)||d.due_day<d.started_on))throw new Error('Срок не может быть раньше начала цели');if(d.link_task_ids.length>20||d.link_habit_ids.length>20)throw new Error('Свяжи не больше 20 задач и привычек');return{title:d.title.trim().slice(0,160),domain:d.domain,metric:d.metric,target_value:target,current_value:d.metric==='practice_minutes'?0:value,unit:d.metric==='practice_minutes'?'мин':d.unit.trim().slice(0,40)||'раз',started_on:d.started_on,due_day:d.due_day||null,note:d.note.slice(0,2000),link_task_ids:d.link_task_ids.slice(),link_habit_ids:d.link_habit_ids.slice()};}
-  async function saveGoal(d,user){
+  function decodeGoalPending(raw,user){
+    if(raw===null)return null;
+    try{
+      var p=JSON.parse(raw),r=p&&p.row,uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+      if(p.owner===user&&uuid.test(p.id)&&r&&realDay(r.started_on)&&typeof r.title==='string'&&
+         typeof r.note==='string'&&typeof r.unit==='string'&&Array.isArray(r.link_task_ids)&&Array.isArray(r.link_habit_ids)&&
+         r.link_task_ids.concat(r.link_habit_ids).every(function(id){return typeof id==='string'&&uuid.test(id);}))
+        return {id:p.id,owner:user,row:Object.assign({status:'active'},validateGoal(r))};
+    }catch(e){}
+    throw Error('Браузер не смог прочитать квитанцию цели. Новая запись не отправлена.');
+  }
+  async function readGoalPending(user,epoch){
+    var p=decodeGoalPending(await submissionStorage(user,'read',null,true),user);
+    if(sameGrowthUser(user,epoch))G.goalPending=p;
+    return p;
+  }
+  async function saveGoal(d,user,epoch){
     var row=validateGoal(d),base=d.base_goal;
-    if(!base)return onceInsert('growth_goals',Object.assign({status:'active'},row),d);
+    if(!base)throw Error('Для новой цели нужна квитанция отправки.');
     // Send only edits: a stale form must not undo newer measurements or links.
     var original=validateGoal(base),changes={};
     Object.keys(row).forEach(function(key){
@@ -239,7 +293,7 @@
     });
     var saved=await q(query.select().maybeSingle());
     if(!saved){
-      await refreshAfterWrite();
+      await refreshAfterWrite(user,epoch);
       throw new Error('Цель или её связи уже изменились. Открой цель снова, чтобы не потерять новые данные.');
     }
     return saved;
@@ -254,7 +308,7 @@
   }
   async function clearPracticePending(user,id,epoch){
     if(!sameGrowthUser(user,epoch))return;
-    await practiceStorage(user,'remove',id);
+    await submissionStorage(user,'remove',id);
     if(sameGrowthUser(user,epoch))await readPracticePending(user,epoch);
   }
   async function sendPractice(user,p,retry,epoch){
@@ -297,7 +351,7 @@
             UI.practice=emptyPractice();X.toast('Практика записана');await refreshAfterWrite();return;
           }
           pending={id:crypto.randomUUID(),row:row};
-          try{await practiceStorage(user,'add',pending);}
+          try{await submissionStorage(user,'add',pending);}
           catch(e){throw new Error('Браузер не смог сохранить черновик. Практика не отправлена.');}
           if(!active())return;
           G.practicePending=pending;
@@ -373,33 +427,80 @@
   async function save(kind,retryId){
     if(kind==='practice')return savePractice(retryId);
     if(kind==='checkin')return saveCheckin(false);
-    if(kind!=='goal'||G.saving)return;
-    G.saving=true;X.render();try{await saveGoal(UI.goal,currentUser());UI.goal=emptyGoal();X.toast('Цель сохранена');await refreshAfterWrite();}catch(e){X.err(e);}finally{G.saving=false;X.render();}
+    if(kind!=='goal'||G.saving||!sameGrowthUser(X.ME))return;
+    var user=currentUser(),epoch=G.epoch,d=UI.goal,token={};
+    function active(){return sameGrowthUser(user,epoch);}
+    G.saving=token;X.render();
+    try{
+      var p=await readGoalPending(user,epoch);
+      if(!active())return;
+      if(retryId&&p?.id!==retryId)throw Error('Квитанция изменилась. Проверь текущий список целей.');
+      if(p&&!retryId)throw Error('Сначала проверь предыдущую отправку цели.');
+      if(d.base_goal&&!retryId){
+        await saveGoal(d,user,epoch);
+      }else{
+        if(!p){
+          p={id:crypto.randomUUID(),owner:user,row:Object.assign({status:'active'},validateGoal(d))};
+          try{await submissionStorage(user,'add',p,true);}
+          catch(e){throw Error('Браузер не сохранил черновик. Цель не отправлена.');}
+          if(!active())return;
+          G.goalPending=p;X.render();
+        }
+        try{if(!await onceInsert('growth_goals',p.row,p,user,epoch,!!retryId))return;}
+        catch(e){
+          if(!active())return;
+          if(confirmedGoalRejections.has(e)){
+            // Only a definitive INSERT rejection followed by a successful empty read
+            // can turn the pending send back into an editable, unsent draft.
+            await submissionStorage(user,'remove',p.id,true);
+            if(!active())return;
+            var remaining=await readGoalPending(user,epoch);
+            if(!active())return;
+            if(retryId&&!remaining&&UI.goal===d)UI.goal=Object.assign(emptyGoal(),p.row,{due_day:p.row.due_day||''});
+            throw e;
+          }
+          throw Error('Сохранение цели не подтверждено. Можно проверить и повторить с теми же данными.');
+        }
+        if(!active())return;
+        await submissionStorage(user,'remove',p.id,true);
+        if(!active())return;
+        await readGoalPending(user,epoch);
+      }
+      if(!active())return;
+      if(UI.goal===d)UI.goal=emptyGoal();
+      X.toast('Цель сохранена');
+      await refreshAfterWrite(user,epoch);
+    }catch(e){if(active())X.err(e);}
+    finally{if(G.saving===token){G.saving=false;X.render();}}
   }
   function summaryText(){if(!G.ok||G.user!==X.ME)return 'Цели: данные ещё не загружены.';var r=reviewData();return 'Цели (наблюдаемый результат, не оценка человека):\n'+G.goals.filter(function(g){return g.status!=='archived';}).slice(0,12).map(function(g){return g.id+' | '+g.title+' | '+DOMAINS[g.domain]+' | '+g.current_value+'/'+g.target_value+' '+g.unit+' | '+STATUS[g.status]+(g.due_day?' | до '+g.due_day:'');}).join('\n')+'\nЗа последние 7 дней записано '+r.minutes+' минут практики, '+r.checkins.length+' проверок состояния. '+(r.energy.value!=null?'Средняя энергия по отметкам: '+r.energy.value+'/5. ':'')+(r.stress.value!=null?'Среднее напряжение: '+r.stress.value+'/5. ':'')+'Последние наблюдения: '+r.checkins.slice(0,3).map(function(c){return c.day+': '+c.win+'; помешало: '+c.obstacle+'; следующий шаг: '+c.next_step;}).join('\n');}
   function homeCard(){ensure();return '<section class="growth-card"><div class="growth-actions"><div><b>Цели без перегруза</b><div class="muted">'+(G.ok?activeGoals().length+' '+X.plural(activeGoals().length,'активная цель','активные цели','активных целей')+' · цели, практика и восстановление':'Цели, практика и восстановление в одном месте')+'</div></div>'+button('grOpen','Открыть цели')+'</div></section>';}
   async function exportData(){var user=currentUser(),out={schemaVersion:1,exported_at:new Date().toISOString(),goals:[],skill_sessions:[],daily_checkins:[],coverage:{}};for(var table of ['growth_goals','skill_sessions','daily_checkins']){var all=[],more=false;for(var page=0;page<20;page++){var rows=await q(sb.from(table).select('*').eq('owner',user).order('id').range(page*500,page*500+499));if(X.ME!==user)throw new Error('Аккаунт изменился во время экспорта');all=all.concat(ownRows(rows,user));if(rows.length<500){more=false;break;}more=true;}out[table==='growth_goals'?'goals':table]=all;out.coverage[table]={rows:all.length,truncated:more};}return out;}
   async function addGoalProposal(d,opts){
-    if(G.user!==X.ME)await load();var user=currentUser();
+    var user=X.ME,epoch=G.epoch;if(!user)throw Error('Сначала войди в свой аккаунт');
+    if(G.user!==user){await load();epoch++;}
+    if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
     var draft=Object.assign(emptyGoal(),{title:String(d.title||''),domain:d.domain,metric:d.metric||'manual',target_value:d.target_value,current_value:0,unit:d.unit||'раз',due_day:d.target_date||d.due_day||'',note:String(d.outcome||d.note||''),link_task_ids:Array.isArray(d.link_task_ids)?Array.from(new Set(d.link_task_ids)):[],link_habit_ids:Array.isArray(d.link_habit_ids)?Array.from(new Set(d.link_habit_ids)):[]});
     if(opts&&realDay(opts.startedOn)&&opts.startedOn<=T())draft.started_on=opts.startedOn;
     var row=validateGoal(draft),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if(row.link_task_ids.concat(row.link_habit_ids).some(function(id){return typeof id!=='string'||!uuid.test(id);}))throw new Error('Некорректная ссылка на действие');
-    for(var link of [['tasks',row.link_task_ids],['habits',row.link_habit_ids]]){if(!link[1].length)continue;var linked=await q(sb.from(link[0]).select('id,owner').eq('owner',user).in('id',link[1]));if(ownRows(linked,user).length!==link[1].length)throw new Error('Связанное действие недоступно. Попроси обновить предложение.');}
+    for(var link of [['tasks',row.link_task_ids],['habits',row.link_habit_ids]]){if(!link[1].length)continue;var linked=await q(sb.from(link[0]).select('id,owner').eq('owner',user).in('id',link[1]));if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');if(ownRows(linked,user).length!==link[1].length)throw new Error('Связанное действие недоступно. Попроси обновить предложение.');}
     var existing=await q(sb.from('growth_goals').select('*').eq('owner',user).limit(1000));
+    if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
     var norm=function(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();};
     var duplicate=existing.find(function(g){return g.owner===user&&g.status!=='archived'&&g.domain===row.domain&&norm(g.title)===norm(row.title);});
-    if(duplicate){await refreshAfterWrite();return{row:duplicate,existing:true};}
+    if(duplicate){await refreshAfterWrite(user,epoch);if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');return{row:duplicate,existing:true};}
     if(X.ME!==user)throw new Error('Аккаунт изменился');
     if(!d._growth_id){d._growth_id=crypto.randomUUID();X.asSave();}draft.id=d._growth_id;
-    var saved=await onceInsert('growth_goals',Object.assign({status:'active'},row),draft);await refreshAfterWrite();return{row:saved,existing:false};
+    var saved=await onceInsert('growth_goals',Object.assign({status:'active'},row),draft,user,epoch,true);if(!saved)throw Error('Аккаунт изменился');await refreshAfterWrite(user,epoch);if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');return{row:saved,existing:false};
   }
   function ask(){if(window.CYCLE)CYCLE.begin(UI.tab==='review'?'review':'growth');}
   Object.assign(A,{
     grOpen:function(){A.go('growth');},grTab:function(v){if(['goals','skills','checkin','review'].indexOf(v)>=0){UI.tab=v;if(v==='checkin'&&!UI.checkin)checkinFor(T());X.render();}},
     grReload:function(){G.error='';load().then(X.render);},grArchive:function(){UI.showArchived=!UI.showArchived;X.render();},grAsk:ask,
     grGoalEdit:function(id){
-      var goal=G.goals.find(function(g){return g.id===id;});if(!goal)return;
+      var goal=G.goals.find(function(g){return g.id===id;});if(!goal||G.saving)return;
+      if(G.goalPending){X.toast('Сначала проверь предыдущую отправку цели.');return;}
       var tasks=goal.link_task_ids||[],habits=goal.link_habit_ids||[],active=document.activeElement;
       if(active&&active.closest('[data-gr-form="goal"]'))active.blur();
       var base=Object.assign(emptyGoal(),goal,{link_task_ids:tasks.slice(),link_habit_ids:habits.slice()});
@@ -407,8 +508,25 @@
       UI.tab='goals';X.render();
       setTimeout(function(){var e=document.getElementById('gr-goal-title');if(e){e.scrollIntoView({block:'center'});e.focus();}},0);
     },
-    grGoalClear:function(){UI.goal=emptyGoal();X.render();},
-    grGoalState:async function(v){if(G.saving)return;var p=String(v).split(':'),goal=G.goals.find(function(g){return g.id===p[0];});if(!goal||!STATUS[p[1]])return;G.saving=true;X.render();try{var saved=await q(sb.from('growth_goals').update({status:p[1]}).eq('id',goal.id).eq('owner',currentUser()).select().single());G.goals[G.goals.indexOf(goal)]=saved;X.toast(STATUS[p[1]]);}catch(e){X.err(e);}finally{G.saving=false;X.render();}},
+    grGoalClear:function(){if(G.saving||G.goalPending)return;UI.goal=emptyGoal();X.render();},
+    grGoalState:async function(v){
+      if(G.saving||!sameGrowthUser(X.ME))return;
+      var user=currentUser(),epoch=G.epoch,token={},p=String(v).split(':');
+      var goal=G.goals.find(function(g){return g.id===p[0]&&g.owner===user;});if(!goal||!Object.hasOwn(STATUS,p[1])||goal.status===p[1])return;
+      G.saving=token;X.render();
+      try{
+        var saved=await q(sb.from('growth_goals').update({status:p[1]}).eq('id',goal.id).eq('owner',user).eq('status',goal.status).select().maybeSingle());
+        if(!sameGrowthUser(user,epoch))return;
+        if(!saved||saved.owner!==user||saved.id!==goal.id){
+          await refreshAfterWrite(user,epoch);
+          if(sameGrowthUser(user,epoch))X.toast('Статус уже изменился. Проверь карточку цели.');
+          return;
+        }
+        G.goals=G.goals.map(function(g){return g.id===goal.id?saved:g;});
+        X.toast(STATUS[p[1]]);
+      }catch(e){if(sameGrowthUser(user,epoch))X.err(e);}
+      finally{if(G.saving===token){G.saving=false;X.render();}}
+    },
     grCheckinToday:function(){if(G.saving)return;checkinFor(T());X.render();},
     grCheckinEdit:function(day){if(G.saving||!realDay(day))return;UI.tab='checkin';checkinFor(day);X.render();},
     grCheckinLookup:function(){if(!G.saving&&UI.checkin&&UI.checkinPhase==='error')return loadHistoricalCheckin(UI.checkin);},
@@ -448,10 +566,16 @@
     else {var d=UI[p[0]];if(d)d[p[1]]=e.target.value;if(key==='goal:metric')X.render();}}
     var link=e.target.getAttribute&&e.target.getAttribute('data-gr-link');if(link&&UI.goal){var ids=UI.goal[link]||[];UI.goal[link]=e.target.checked?Array.from(new Set(ids.concat([e.target.value]))):ids.filter(function(id){return id!==e.target.value;});}
   });
-  document.addEventListener('submit',function(e){var kind=e.target.getAttribute&&e.target.getAttribute('data-gr-form');if(!kind)return;e.preventDefault();save(kind,e.target.getAttribute('data-practice-pending'));});
+  document.addEventListener('submit',function(e){var kind=e.target.getAttribute&&e.target.getAttribute('data-gr-form');if(!kind)return;e.preventDefault();save(kind,e.target.getAttribute('data-practice-pending')||e.target.getAttribute('data-goal-pending'));});
   window.addEventListener('storage',function(e){if(X.ME&&X.UI.view==='growth'&&UI.tab==='skills'&&e.key===practiceKey(X.ME))X.render();});
   window.addEventListener('focus',function(){
-    if(X.ME&&X.UI.view==='growth'&&UI.tab==='skills')readPracticePending(X.ME).then(X.render).catch(function(){});
+    if(!X.ME||X.UI.view!=='growth'||G.saving)return;
+    var user=X.ME,epoch=G.epoch;
+    if(UI.tab==='skills')readPracticePending(user,epoch).then(X.render).catch(function(){});
+    if(UI.tab==='goals'){
+      var old=G.goalPending?.id;
+      readGoalPending(user,epoch).then(function(p){if(sameGrowthUser(user,epoch)&&old!==p?.id)X.render();}).catch(function(){});
+    }
   });
   window.GROWTH={load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},restoreNav:function(s){if(['goals','skills','checkin','review'].includes(s))UI.tab=s;},summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
     data:function(){return G.user===X.ME?{goals:G.goals.slice(),sessions:G.sessions.slice(),checkins:G.checkins.slice(),ok:G.ok,error:G.error}:{goals:[],sessions:[],checkins:[],ok:false,error:''};},

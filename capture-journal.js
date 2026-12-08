@@ -194,17 +194,40 @@
     var row=await transaction(api,'readonly',function(store,observe,result){observe(store.get([owner,'day-plan']),result);});
     return row?row.plan:legacyPlan(owner);
   }
-  async function setPlan(owner,plan) {
-    owner=uuid(owner);
-    var api=apiOrNull();
-    if(api!==null)await transaction(api,'readwrite',function(store){store.put({owner:owner,id:'day-plan',plan:plan});});
-    // Older web clients still read localStorage. A saved null prevents legacy
-    // values from reappearing even when removal from localStorage fails.
-    try {
-      if(plan===null)platform.localStorage.removeItem(planKey(owner));
-      else platform.localStorage.setItem(planKey(owner),JSON.stringify(plan));
-    }catch(error){if(api===null)throw error;}
+  function samePlan(a,b) {
+    return a===b||!!a&&!!b&&a.day===b.day&&a.available===b.available&&a.rest===b.rest;
   }
+  async function writePlan(owner,plan,expected,guarded) {
+    owner=uuid(owner);
+    var api=apiOrNull(),key=planKey(owner);
+    function mirror() {
+      if(plan===null)platform.localStorage.removeItem(key);
+      else platform.localStorage.setItem(key,JSON.stringify(plan));
+    }
+    function verdict(current) {
+      return guarded&&!samePlan(current,expected)?{applied:false,plan:current}:{applied:true,plan:plan};
+    }
+    return localSerial(key,async function(){
+      if(api===null){
+        var local=verdict(legacyPlan(owner));
+        if(local.applied)mirror();
+        return local;
+      }
+      var outcome=await transaction(api,'readwrite',function(store,observe,result){
+        observe(store.get([owner,'day-plan']),function(row){
+          var next=verdict(row?row.plan:legacyPlan(owner));
+          if(next.applied)store.put({owner:owner,id:'day-plan',plan:plan});
+          result(next);
+        });
+      });
+      // Keep reading old local data possible after a rollback. A committed null
+      // is authoritative even if removing its legacy mirror fails.
+      if(outcome.applied)try{mirror();}catch(e){}
+      return outcome;
+    });
+  }
+  async function setPlan(owner,plan) { await writePlan(owner,plan,null,false); }
+  function updatePlan(owner,plan,expected) { return writePlan(owner,plan,expected,true); }
 
   function draftKey(owner,kind){return (kind==='quick'?'zadachi-quick-text-v1:':'zadachi-draft-')+owner;}
   function safeTaskDraft(value){return value&&value.type==='task-edit'&&!value.id?value:null;}
@@ -253,5 +276,5 @@
     }catch(error){if(api===null)throw error;}
   }
 
-  return Object.freeze({list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,getDrafts:getDrafts,setDraft:setDraft});
+  return Object.freeze({list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getDrafts:getDrafts,setDraft:setDraft});
 });

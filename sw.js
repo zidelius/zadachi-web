@@ -44,19 +44,44 @@ function expired(d) {
   return typeof d.expires_at === 'number' && Date.now() >= d.expires_at;
 }
 
-async function showPush(d) {
+async function showNewPush(d, tag) {
   var data = notificationData(d.data);
-  if (!await activeEndpoint(data) || expired(d)) return;
+  var endpoint = await activeEndpoint(data);
+  if (!endpoint || expired(d)) return;
+  if (tag && data.endpoint_key && typeof data.token === 'string' && data.token &&
+      typeof self.registration.getNotifications === 'function') {
+    try {
+      var shown = await self.registration.getNotifications({ tag: tag });
+      if (shown.some(function (n) {
+        var old = notificationData(n.data);
+        return n.tag === tag && old.token === data.token && old.endpoint_key === data.endpoint_key;
+      })) return;
+    } catch (e) { /* Don't lose a fresh reminder if the platform can't list notifications. */ }
+    if (!await activeEndpoint(data, endpoint) || expired(d)) return;
+  }
   return self.registration.showNotification(d.title || 'Задачи', {
     body: d.body || '',
-    tag: d.tag || undefined,
-    renotify: !!d.tag,
+    tag: tag,
+    renotify: !!tag,
     icon: 'icon-192.png',
     badge: 'icon-192.png',
     data: data,
     actions: d.actions || [],
     requireInteraction: !!d.sticky
   });
+}
+
+var showing = new Map();
+async function showPush(d) {
+  var tag = typeof d.tag === 'string' && d.tag ? d.tag : undefined;
+  if (!tag) return showNewPush(d, tag);
+  // Serialize one notification tag: concurrent deliveries must not both see an empty list.
+  // Other reminders remain independent; visible notifications survive a worker restart.
+  var previous = showing.get(tag) || Promise.resolve();
+  var current = previous.catch(function () {}).then(function () { return showNewPush(d, tag); });
+  showing.set(tag, current);
+  try { await current; }
+  finally { if (showing.get(tag) === current) showing.delete(tag); }
 }
 
 self.addEventListener('push', function (e) {
