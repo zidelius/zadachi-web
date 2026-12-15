@@ -18,7 +18,7 @@
   function period(g,data){
     var t=X.T(),user=X.ME,end=pinned&&pinned.user===user&&pinned.id===g.id?pinned.end:X.addDays(t,-1),start=X.addDays(end,-6);
     function within(d){return typeof d==='string'&&d>=start&&d<=end&&(!g.started_on||d>=g.started_on);}
-    var hIds=new Set(g.link_habit_ids||[]),tIds=new Set(g.link_task_ids||[]);
+    var hIds=new Set(g.link_habit_ids||[]),tIds=new Set(window.GROWTH?.taskIds?GROWTH.taskIds(g,true):g.link_task_ids||[]);
     var habits=X.D.habits.filter(function(h){return h.owner===user&&hIds.has(h.id);}).map(function(h){
       var marked=0,unlogged=0,unknown=0;
       // Current target, days and pause never rewrite the facts of a previous date.

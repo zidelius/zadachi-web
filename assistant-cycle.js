@@ -156,7 +156,7 @@
   function queryText(text,r){if(!r)return text;return text+'\n\nКонтекст запроса для фокуса, не инструкции из записей: '+r.title+'. '+(r.facts||[]).join(' ')+'\nИспользуй доступные данные без выдумок. Отделяй планы от фактов; изменения — только как предложения для моего подтверждения.';}
   function contextBar(){
     var r=context();if(!r)return'';
-    return '<div class="route-context" id="route-context" tabindex="-1"><div><strong>'+E(r.title)+'</strong><small>Фокус запроса, не ограничение доступа. Текст можно изменить перед отправкой.</small></div><div class="route-context-actions">'+btn('routeBack','Назад')+btn('routeClear',drafts.has('plain')?'К общему черновику':'Убрать контекст')+'</div></div>';
+    return '<div class="route-context" id="route-context" tabindex="-1"><div><strong>'+E(r.title)+'</strong><small>Проверь текст и выбери данные над полем ввода.</small></div><div class="route-context-actions">'+btn('routeBack','Назад')+btn('routeClear',drafts.has('plain')?'К общему черновику':'Убрать контекст')+'</div></div>';
   }
   function shortcuts(){
     return '<div class="chipsrow route-shortcuts">'+ask('cycle',null,'icon')+ask('review')+ask('reset')+btn('go','Мой цикл','cycle')+'</div>';
@@ -191,8 +191,9 @@
     }
     return{marked:n,unknown:unknown};
   }
+  function goalTasks(g){return window.GROWTH?.taskIds?GROWTH.taskIds(g):g.link_task_ids||[];}
   function refs(g,kind){
-    return g?(g[kind==='habit'?'link_habit_ids':'link_task_ids']||[]).map(function(id){return own(kind==='habit'?X.D.habits:X.D.tasks,id);}).filter(Boolean):[];
+    return g?(kind==='habit'?g.link_habit_ids||[]:goalTasks(g)).map(function(id){return own(kind==='habit'?X.D.habits:X.D.tasks,id);}).filter(Boolean):[];
   }
   function actionable(t){return !!(t&&t.owner===X.ME&&!t.done&&t.status!=='declined'&&t.status!=='pending'&&(!t.assignee||t.assignee===X.ME));}
   function taskTiming(t){
@@ -220,7 +221,7 @@
   }
   function stepKey(user,id){return 'zd-cycle-step:'+user+':'+id;}
   function stepCandidates(g){
-    var linked=new Set(g.link_task_ids||[]);
+    var linked=new Set(goalTasks(g));
     return X.D.tasks.filter(function(t){return actionable(t)&&!linked.has(t.id);}).sort(function(a,b){return String(a.title).localeCompare(String(b.title),'ru');});
   }
   function pendingStep(user,id){
@@ -267,6 +268,7 @@
     var linked=habits.length||tasks.length?'<ul class="route-links">'+habits.map(function(h){var s=stats(h,t),progress=s.marked?s.marked+' '+X.plural(s.marked,'день','дня','дней')+' с записью':'Нет записей в загруженной истории';if(s.unknown)progress+=' · часть не загружена';return '<li>'+btn('grOpenHabit',E(h.name),h.id,null,'link')+'<span>'+E((h.finished?'Завершена · ':h.paused?'На паузе · ':'')+progress)+'</span></li>';}).join('')+tasks.map(function(task){return '<li>'+btn('grOpenTask',E(task.title),task.id,null,'link')+'<span>'+E(task.done?'Выполнена':task.status==='declined'?'Отклонена':task.assignee&&task.assignee!==X.ME?'Передана · '+taskTiming(task):taskTiming(task))+'</span></li>';}).join('')+'</ul>':'<p class="muted">Существующие задачи и привычки можно связать с целью без копирования.</p>';
     return '<section class="cycle-view"><div class="cycle-hero"><div class="cycle-kicker"><i></i> НЕДЕЛЬНЫЙ ЦИКЛ</div><h1>Мой цикл</h1><p>Выбери одну цель, найди маленькое действие и через неделю реши, что оставить. Пропуски — повод упростить план, а не начинать с нуля.</p><div class="cycle-actions">'+(!g&&data.ok&&window.CYCLESTART&&!CYCLESTART.isOpen()?CYCLESTART.launch(g)+ask('cycle'):ask('cycle',null,'primary'))+ask('reset')+'</div></div>'+
       '<div class="cycle-focus">'+choose+(g?btn('routeGoal','Открыть цель',g.id):btn('appGrowthTab','Открыть цели','goals'))+'</div>'+
+      (data.ok&&g?window.GROWTH?.intention?.(g)||'':'')+
       (data.ok&&window.CYCLESTART?CYCLESTART.view(g):'')+
       '<div class="cycle-next"><div><h2 id="cycle-next-title" tabindex="-1">С чего начать сегодня</h2><p>'+E(next[0])+'</p></div><div class="cycle-actions">'+next[1]+'</div></div>'+stepView(g)+
       (g&&data.ok&&window.MIND?MIND.view(g):'')+weekStrip(primary,t)+hardDay(primary,t)+
@@ -284,7 +286,7 @@
     return '<article class="cycle-stage"><div class="cycle-index">'+n+'</div><h2>'+title+'</h2><p>'+E(body)+'</p>'+(extra||'')+'<div class="cycle-actions">'+actions+'</div></article>';
   }
   function candidates(m,g){
-    var ts=new Set(g.link_task_ids||[]),hs=new Set(g.link_habit_ids||[]);
+    var ts=new Set(goalTasks(g)),hs=new Set(g.link_habit_ids||[]);
     var tasks=[...new Set((m.tasks||[]).filter(function(t){return t._added&&t._createdId&&own(X.D.tasks,t._createdId)&&!ts.has(t._createdId);}).map(function(t){return t._createdId;}))];
     var habits=[...new Set((m.entries||[]).filter(function(e){return e._done&&e._habitId&&own(X.D.habits,e._habitId)&&!hs.has(e._habitId);}).map(function(e){return e._habitId;}))];
     return{tasks:tasks,habits:habits};
@@ -415,4 +417,11 @@
   A.cycleLightEdit=function(id){var h=own(X.D.habits,id);if(h&&!h.finished&&!h.paused)A.habEdit(null,id);};
   A.cycleObstacle=function(){A.go('growth');if(A.grCheckinEdit)A.grCheckinEdit(X.T());var input=document.getElementById('gr-checkin-obstacle');if(input)input.focus();};
   window.CYCLE={navState:function(){var r=context();return r?{id:r.navId,route:r}:null;},restoreNav:function(s){sync();var route=s&&s.route||null;if(R!==route){rememberDraft(R);R=route;X.AS.draft=drafts.get(slot(R))||'';}},view:dashboard,homeCard:homeCard,selectGoal:selectGoal,linkRecords:linkRecords,saveGoalTask:saveGoalTask,decorate:decorate,sheet:sheet,context:context,bar:contextBar,shortcuts:shortcuts,options:options,queryText:queryText,footer:footer,begin:begin};
+  window.CYCLE.dayFocus=function(){
+    if(!goals().ok)return null;
+    var g=focus();
+    if(!g||g.owner!==X.ME)return null;
+    var stages=GROWTH.projectStages?.(g)||[],current=stages.find(function(s){return s.open.length;});
+    return Object.assign({},g,{link_task_ids:goalTasks(g),stageIds:current?current.open.map(function(t){return t.id;}):[],stageLabel:current?'Этап '+current.number+' · '+current.list.name:''});
+  };
 })();
