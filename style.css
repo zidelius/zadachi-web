@@ -1241,3 +1241,6 @@ select.fld:not([multiple]):not([size]){
 .toast .toast-close{width:var(--target);text-decoration:none;font-size:22px}
 .toast .toast-close[hidden]{display:none}
 .toast-close::before{content:'×'}
+
+.cal-relief{max-width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal;margin-bottom:6px}
+.wcol .cal-relief{width:100%;padding:6px 8px;min-height:var(--target);font-size:var(--text-small)}
