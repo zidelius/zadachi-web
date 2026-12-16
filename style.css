@@ -142,6 +142,10 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .wd.today b{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .wd.sel b{background:var(--ink);color:var(--bg);box-shadow:none}
 .wd i{width:5px;height:5px;border-radius:50%}
+.cal-deadline,.cal-legend b{font-weight:800;margin-left:2px;color:var(--ink)}
+.wd.sel .cal-deadline{color:inherit}
+.cal-legend{margin:8px 0}
+.month button b{white-space:nowrap}
 .wd i.y{background:var(--acc)}
 .wcols{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:16px}
 .wcol{background:var(--surf);border:1px solid var(--line);border-radius:12px;padding:10px 8px;min-height:180px;display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -152,6 +156,7 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:14px}
 .month .h{font-size:var(--text-small);color:var(--muted);text-align:center;padding-bottom:4px}
 .month button{min-height:64px;border-radius:10px;border:1px solid var(--line);background:var(--surf);padding:6px;display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left}
+@media(max-width:420px){.month button{padding-inline:2px}}
 .month button.out{opacity:.4}
 .month button.today{border-color:var(--ink)}
 .month button b{font-size:var(--text-small);font-weight:var(--weight-strong)}
