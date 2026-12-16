@@ -866,12 +866,33 @@ function habitEvidence(h,from,to){
   }
   return r;
 }
+function habitToday(h,day){
+  var count=observedHabitCount(h,day),known=habitMarkKnown(h,day),future=h.started_on&&day<h.started_on;
+  var status=h.finished?'Завершена':h.paused?'На паузе':future?'Ещё не началась':!sched(h,day)?'Сегодня не запланирована':'';
+  var short=h.finished?'архив':h.paused?'пауза':future?'старт '+fmtDM(h.started_on):status?'отдых':'';
+  return {count:count,known:known,status:status,
+    label:short?short+(count?' · '+count:''):known?count+'/'+tgt(h):'не загружено',
+    plus:known&&!h.finished&&!h.paused&&!future&&count<tgt(h),
+    minus:known&&!h.finished&&count>0};
+}
+async function adjustToday(id,delta){
+  var h=findHabit(id),day=T(),epoch=sessionEpoch;
+  if(!h||h.owner!==ME)return;
+  var state=habitToday(h,day),before=state.count,after=before+delta;
+  if(!(delta===1?state.plus:state.minus))return;
+  if(await setMark(h,day,after,before)===null||epoch!==sessionEpoch)return;
+  toast(h.name+' · записано: '+after,function(){
+    var current=findHabit(id);
+    if(epoch===sessionEpoch&&current&&current.owner===ME)return setMark(current,day,before,after);
+  });
+}
 function habitCell(h,day){
   var t=T(),n=observedHabitCount(h,day);
   if(day>t)return {cls:'outside',mark:'—',label:'Будущий день'};
   if(day===t){
-    var today=h.finished?'Завершена':h.paused?'На паузе':h.started_on&&day<h.started_on?'Ещё не началась':!sched(h,day)?'Сегодня не запланирована':'';
-    if(n)return {cls:'now fact '+(n>=tgt(h)?'full':'partial'),mark:n>=tgt(h)?'✓':'◐',label:(today?today+' · ':'')+'Сегодня записано: '+n+' из '+tgt(h)+' по текущему плану'};
+    var today=habitToday(h,day).status;
+    if(n&&today)return {cls:'now fact',mark:'✓',label:today+' · Сегодня записано: '+n};
+    if(n)return {cls:'now fact '+(n>=tgt(h)?'full':'partial'),mark:n>=tgt(h)?'✓':'◐',label:'Сегодня записано: '+n+' · план: '+tgt(h)};
     if(today)return {cls:'now outside',mark:'—',label:today};
     if(!habitMarkKnown(h,day))return {cls:'now unknown',mark:'?',label:'Сегодня: история загружена не полностью'};
     return {cls:'now',mark:'·',label:'Сегодня запланировано · без отметки'};
@@ -1209,9 +1230,9 @@ function habitsRow(){
   var hs=D.habits.filter(function(h){return !h.finished;}),t=T();
   var out='<div class="habits" aria-label="Привычки">';
   hs.forEach(function(h){
-    var c=cnt(h,t),g=tgt(h),done=c>=g,today=sched(h,t),unknown=!habitMarkKnown(h,t);
-    var lab=h.paused?'пауза':!today?'отдых':unknown?'не загружено':c+'/'+g;
-    var ring='';if(!done){var r=25,C=2*Math.PI*r,fr=c/g;ring='<svg class="bg" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="2.5"/>'+(fr>0?'<circle cx="28" cy="28" r="'+r+'" fill="none" stroke="'+esc(h.color)+'" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="'+(C*fr).toFixed(1)+' '+C.toFixed(1)+'" transform="rotate(-90 28 28)"/>':'')+'</svg>';}
+    var state=habitToday(h,t),c=state.count,g=tgt(h),today=!state.status,done=today&&c>=g;
+    var lab=state.label;
+    var ring='';if(!done&&today&&state.known){var r=25,C=2*Math.PI*r,fr=c/g;ring='<svg class="bg" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="2.5"/>'+(fr>0?'<circle cx="28" cy="28" r="'+r+'" fill="none" stroke="'+esc(h.color)+'" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="'+(C*fr).toFixed(1)+' '+C.toFixed(1)+'" transform="rotate(-90 28 28)"/>':'')+'</svg>';}
     out+='<div class="hab"><button class="ring'+(done?' done':'')+(h.paused||!today?' off':'')+'" style="--hc:'+esc(h.color)+';--on-hc:'+onColor(h.color)+'" data-a="habTap" data-lp="habit" data-id="'+h.id+'" aria-label="'+esc(h.name)+', '+lab+'">'+ring+I(h.icon)+'</button><button class="nm" data-a="habOpen" data-id="'+h.id+'" aria-label="'+esc('Открыть привычку «'+h.name+'»')+'" title="'+esc(h.name)+'"><span class="hab-name">'+esc(h.name)+'</span><b>'+lab+'</b></button></div>';
   });
   out+='<div class="hab add"><button class="ring" data-a="habNew" aria-label="Новая привычка">'+I('plus')+'</button><div class="nm">Новая</div></div></div>';
@@ -2608,10 +2629,12 @@ function habitForm(d){
   return h;
 }
 function habitDetail(hb,off){
-  var t=T(),c=cnt(hb,t),done=hDone(hb,t),base=addDays(t,off),mon=addDays(base,-dow(base));
-  var known=habitMarkKnown(hb,t),disabled=known?'':' disabled';
+  var t=T(),base=addDays(t,off),mon=addDays(base,-dow(base));
+  var state=habitToday(hb,t),c=state.count,known=state.known,disabled=state.plus?'':' disabled';
+  var amount=known?(state.status?String(c):c+'/'+tgt(hb)):'?';
+  var done=!state.status&&c>=tgt(hb);
   var sub=habitCell(hb,t).label,ev=habitEvidence(hb,mon,addDays(mon,6));
-  var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+disabled+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+(known?c+'/'+tgt(hb):'?')+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
+  var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+(state.minus?'':' disabled')+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+amount+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
   h+='<div style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'"><div class="calnav" style="margin:0 0 10px"><button class="iconbtn" data-a="hwk" data-v="-7" aria-label="Прошлая неделя">'+I('left')+'</button><b>'+fmt(addDays(mon,3),{month:'long'})+'</b><button class="iconbtn" data-a="hwk" data-v="7" aria-label="Следующая неделя"'+(off>=0?' disabled style="opacity:.3"':'')+'>'+I('right')+'</button></div><div class="hweek">';
   for(var i=0;i<7;i++){var k=addDays(mon,i),cell=habitCell(hb,k);h+='<div><small>'+WD[i]+'</small><button class="'+cell.cls+(cell.cls.indexOf('outside')>=0?' skip':'')+(k===t?' t':'')+'" data-a="habDay" data-id="'+hb.id+'" data-v="'+k+'"'+(habitCellEditable(hb,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(k)+' · '+cell.label)+'"><span>'+fromKey(k).getDate()+'</span><small aria-hidden="true">'+cell.mark+'</small></button></div>';}
   h+='</div></div>';
@@ -3217,8 +3240,8 @@ var A={
   habTap:async function(v,id){var h=findHabit(id),t=T();if(!h)return;if(h.paused||h.finished||h.started_on&&t<h.started_on||!sched(h,t)||!habitMarkKnown(h,t)){A.habOpen(v,id);return;}
     var c=cnt(h,t);if(c>=tgt(h)){if(await setMark(h,t,0)===null)return;toast('Отметка снята: '+h.name,function(){setMark(h,t,c,0);});}
     else{if(await setMark(h,t,c+1)===null)return;toast(c+1>=tgt(h)?(SET.rewards?'Отлично! ':'')+h.name+': выполнено по сегодняшнему плану':h.name+': '+(c+1)+' из '+tgt(h),function(){setMark(h,t,c,c+1);});}},
-  habPlus:function(v,id){var h=findHabit(id);if(h)setMark(h,T(),cnt(h,T())+1);},
-  habMinus:function(v,id){var h=findHabit(id);if(h)setMark(h,T(),cnt(h,T())-1);},
+  habPlus:function(v,id){return adjustToday(id,1);},
+  habMinus:function(v,id){return adjustToday(id,-1);},
   habDay:async function(v,id){
     var h=findHabit(id),owner=ME;
     if(!h||!v||!habitCellEditable(h,habitCell(h,v)))return;
