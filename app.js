@@ -1239,8 +1239,8 @@ function taskRow(t,g){
 }
 function sec(title,n,warn){return '<div class="sec'+(warn?' warn':'')+'"><h2>'+title+'</h2>'+(n?'<span class="n">'+n+'</span>':'')+'</div>';}
 function filterChips(){
-  var out='<div class="chipsrow"><button class="fchip'+(UI.filter==='all'?' on':'')+'" data-a="filter" data-v="all">Все</button>';
-  D.lists.forEach(function(l){out+='<button class="fchip'+(UI.filter===l.id?' on':'')+'" data-a="filter" data-v="'+l.id+'"><i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)+(l.hidden?' '+I('eyeoff'):'')+(isShared(l)?' '+I('users'):'')+'</button>';});
+  var out='<div class="chipsrow task-filters" role="group" aria-label="Списки задач"><button class="fchip'+(UI.filter==='all'?' on':'')+'" data-a="filter" aria-pressed="'+(UI.filter==='all')+'" data-v="all">Все</button>';
+  D.lists.forEach(function(l){out+='<button class="fchip'+(UI.filter===l.id?' on':'')+'" data-a="filter" aria-pressed="'+(UI.filter===l.id)+'" data-v="'+l.id+'"><i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)+(l.hidden?' '+I('eyeoff'):'')+(isShared(l)?' '+I('users'):'')+'</button>';});
   return out+'<button class="fchip" data-a="lists">'+I('plus')+'Списки</button></div>';
 }
 function dashTiles(groups,todays,openN){
@@ -2062,6 +2062,34 @@ function restoreListPosition(main,pc,anchors){
   if(shifts.length===2&&Math.abs(shifts[0]-shifts[1])>1)delta=Math.abs(shifts[0])<Math.abs(shifts[1])?shifts[0]:shifts[1];
   if(Math.abs(delta)>=1)listScroller(main,pc).scrollTop+=delta;
 }
+// Horizontal controls are replaced with the view. Preserve only matching strips
+// from this screen and session; never scroll the whole page to reveal a chip.
+function stripKey(el){
+  return el.classList.contains('habits')?'habits':el.querySelector('[data-a]')?.dataset.a;
+}
+function selectedChip(el){return el.querySelector('button.on,button[aria-pressed="true"]');}
+function captureStrips(main){
+  var positions=new Map();
+  if(main&&main._stripEpoch===sessionEpoch&&main._stripView===UI.view){
+    main.querySelectorAll(STRIPS).forEach(function(el){
+      var key=stripKey(el);
+      if(key)positions.set(key,{left:el.scrollLeft,choice:selectedChip(el)?.dataset.v});
+    });
+  }
+  return positions;
+}
+function restoreStrips(main,positions){
+  main._stripEpoch=sessionEpoch;main._stripView=UI.view;
+  main.querySelectorAll(STRIPS).forEach(function(el){
+    var old=positions.get(stripKey(el));
+    if(old)el.scrollLeft=old.left;
+    var active=selectedChip(el);
+    if(!active||active.dataset.v===old?.choice||el.scrollWidth<=el.clientWidth)return;
+    var box=el.getBoundingClientRect(),chip=active.getBoundingClientRect();
+    if(chip.left<box.left||chip.width>box.width)el.scrollLeft+=chip.left-box.left;
+    else if(chip.right>box.right)el.scrollLeft+=chip.right-box.right;
+  });
+}
 function render(){
   if(!appReady())return;
   if(UI.view!=='assistant')sourceDraft=null;
@@ -2071,7 +2099,7 @@ function render(){
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
   var listRoute=UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
   var listKey=listRoute?JSON.stringify([listRoute,pc,UI.taskQuery,displayedDay]):null;
-  var position=captureListPosition(mainEl,pc,listKey);
+  var position=captureListPosition(mainEl,pc,listKey),strips=captureStrips(mainEl);
   var chatState=asCapture(),chatOpen=!RECOVERY_MODE&&UI.view==='assistant'&&SET.assistant;
   if(AS.observer){AS.observer.disconnect();AS.observer=null;}
   document.body.classList.toggle('chat-open',!!chatOpen);if(!chatOpen)document.body.classList.remove('as-keyboard');
@@ -2090,6 +2118,7 @@ function render(){
     if(listKey&&mainEl&&mainEl._listRoute!==listRoute)listScroller(m2,pc).scrollTop=0;
     else m2.scrollTop=scroll;
     m2._listRoute=listRoute;
+    restoreStrips(m2,strips);
     restoreListPosition(m2,pc,position);
   }
   bindMain();
