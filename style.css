@@ -1231,3 +1231,13 @@ select.fld:not([multiple]):not([size]){
 .quiet-review{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:8px}
 .quiet-review .quiet-item{display:grid;justify-items:start;justify-content:stretch;gap:4px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:10px 12px}
 .quiet-item span{font-size:var(--text-label);color:var(--muted)}
+
+.chip:has(>.move-impact){flex:1 0 100%;box-sizing:border-box;justify-content:flex-start;border-radius:12px;padding:10px 12px}
+.move-impact{display:grid;gap:4px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.move-impact span{font-size:var(--text-label);color:var(--muted)}
+.move-impact strong{color:var(--warn);font-size:var(--text-label)}
+
+.toast:has(.toast-close:not([hidden])){gap:8px;padding:6px 6px 6px 14px}
+.toast .toast-close{width:var(--target);text-decoration:none;font-size:22px}
+.toast .toast-close[hidden]{display:none}
+.toast-close::before{content:'×'}

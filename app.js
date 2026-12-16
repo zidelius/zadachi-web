@@ -1279,11 +1279,24 @@ if('serviceWorker' in navigator){
 
 /* =================== Тост =================== */
 var undoFn=null,toastT=null;
+function dismissToast(){
+  clearTimeout(toastT);toastT=null;undoFn=null;
+  document.getElementById('toast')?.classList.remove('show');
+}
 function toast(text,undo,undoLabel){
   var el=document.getElementById('toast');if(!el)return;
   el.querySelector('span').textContent=text;undoFn=undo||null;
   var action=el.querySelector('button');action.style.display=undo?'':'none';action.textContent=undoLabel||'Отменить';
-  el.classList.add('show');clearTimeout(toastT);toastT=setTimeout(function(){el.classList.remove('show');undoFn=null;},Math.max(4000,String(text).length*70));
+  var close=el.querySelector('.toast-close');if(close)close.hidden=!undo;
+  el.classList.add('show');clearTimeout(toastT);
+  var duration=Math.max(undo?10000:4000,String(text).length*70);
+  function restart(){clearTimeout(toastT);toastT=setTimeout(dismissToast,duration);}
+  [action,close].forEach(function(button){
+    if(!button)return;
+    button.onfocus=undo?function(){clearTimeout(toastT);}:null;
+    button.onblur=undo?function(e){if(!el.contains(e.relatedTarget)&&el.classList.contains('show'))restart();}:null;
+  });
+  if(!undo||!el.contains(document.activeElement))restart();
 }
 
 /* =================== Вход =================== */
@@ -3353,6 +3366,26 @@ function refreshDeadline(root,d){
   root.querySelector('#deadline-hint').textContent=deadlineHint(d);
   root.querySelector('#deadline-controls').innerHTML=deadlineControls(d);
 }
+function compareMoveDays(t,choices){
+  var today=T(),clock=nowHM(),limits=dayLimits();
+  var others=myTasks().filter(function(x){return !x.done&&!hiddenTask(x)&&x.id!==t.id;});
+  choices.forEach(function(option){
+    var day=addDays(today,+option[0]),p=DAYPLAN.moveImpact(t,others,day,day===today?limits:null);
+    var facts=[],alerts=[];
+    var outside=others.filter(function(x){return x.deadline_date===day&&x.due_date!==day;}).length;
+    if(p.known)facts.push('По оценкам: '+p.known+' мин');
+    if(p.unknown)facts.push('Без оценки: '+p.unknown);
+    if(p.capacity!==null){
+      facts.push('Доступно: '+p.capacity+' мин');
+      if(p.known>p.capacity)alerts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
+    }
+    if(outside)facts.push('Сроков вне плана: '+outside);
+    if(day===today&&t.due_time&&t.due_time.slice(0,5)<clock)alerts.push('Время начала уже прошло');
+    if(p.conflict)alerts.push(p.conflict.sameStart?'Одинаковое начало':p.conflict.minutes?'Пересечение: '+p.conflict.minutes+' мин':'Пересечение по времени');
+    option[1]='<span class="move-impact"><b>'+option[1]+(day===t.due_date?' · уже в плане':'')+'</b><span>'+facts.join(' · ')+'</span>'+
+      (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
+  });
+}
 function moveSheet(t){
   var series=t.recur&&t.recur!=='none';
   var choices=[['0','Сегодня'],['1','Завтра'],['2','Послезавтра'],['7','Через неделю']];
@@ -3365,9 +3398,13 @@ function moveSheet(t){
       if(delta>=0)option[1]+=delta?' · после срока':' · в срок';
     });
   }
+  var compare=!series&&!t.done&&mineVisible(t)&&!hiddenTask(t),expanded=compare&&UI.sheet?.compareDays;
+  if(expanded)compareMoveDays(t,choices);
   if(!(t.remind_at||[]).length)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
+    +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
+      (expanded?'<p class="gh">Открытые дела в плане с этой задачей. Лимит с учётом отдыха — только на сегодня, если задан. Нажми на день для переноса.</p>':'')+'</div>':'')
     +(series?'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
     :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+deadlineDate(t.deadline_date)+'.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
 }
@@ -3871,6 +3908,11 @@ var A={
     tpOpen('moveClock',t.due_time);
     TP.move={sheet:sheet,epoch:sessionEpoch,guard:clockGuard(t)};
   },
+  moveCompare:function(){
+    var s=UI.sheet;if(s?.type!=='move'||staleDayAction())return;
+    s.compareDays=!s.compareDays;renderSheet();
+    document.querySelector('#sheet [data-a="moveCompare"]')?.focus({preventScroll:true});
+  },
   moveOpen:function(v,id){UI.sheet={type:'move',id:id};renderSheet(true);},
   sendOpen:function(v,id){UI.sheet={type:'send',id:id};renderSheet(true);},
   sendTo:async function(v,id){closeSheet();if(v){await patchTask(id,{assignee:v,status:'pending'});toast('Отправлено: '+pname(v));}else{await patchTask(id,{assignee:null,status:'active'});toast('Задача снова твоя');}},
@@ -4025,7 +4067,8 @@ var A={
   draftClear:async function(){var s=UI.sheet,owner=ME,epoch=sessionEpoch;if(await clearDraft()&&currentSession(owner,epoch)&&UI.sheet===s){UI.sheet=null;openAdd('');}},
   remAtDel:function(v){UI.sheet.remind_at=reminderTimes(UI.sheet.remind_at||[]).filter(function(x){return x!==v;});renderSheet();},
   rwd:function(v){var s=UI.sheet,a=s.rule.days=s.rule.days||[],i=a.indexOf(+v);if(i>=0)a.splice(i,1);else a.push(+v);if(a.length&&s.due_date&&a.indexOf(dow(s.due_date))<0&&s.rule.unit==='week')s.due_date=nextWd(a);renderSheet();},
-  undo:function(){if(undoFn){var f=undoFn;undoFn=null;document.getElementById('toast').classList.remove('show');f();}},
+  toastClose:dismissToast,
+  undo:function(){if(undoFn){var f=undoFn;dismissToast();f();}},
   /* календарь */
   calHabitsMore:function(){resizeCalendarHabits(true);},
   calHabitsLess:function(){resizeCalendarHabits(false);},
