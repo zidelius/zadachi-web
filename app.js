@@ -1536,6 +1536,10 @@ function dayFold(key,label,items,group){
   return '<details class="day-fold" data-day-fold="'+key+'"'+(dayFoldState()[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
     items.map(function(t){return taskRow(t,group);}).join('')+'</details>';
 }
+function shortPlanAvailable(){
+  var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits(),[],5,[],nowHM());
+  return !!p.next&&!p.future;
+}
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
   var today=T(),slot=PlanBudget.slot,nowMin=slot&&slot.day===today?slot.minutes:null;
@@ -3142,6 +3146,11 @@ var A={
     state.skipped.add(id);render();
     document.querySelector('.day-review h2,.day-review [data-a="carryBack"]')?.focus({preventScroll:true});
   },
+  shortPlan:function(){
+    if(!shortPlanAvailable()){render();return;}
+    PlanBudget.slot={day:T(),minutes:5};
+    A.go('tasks');
+  },
   stepWindow:function(v){
     var n=Number(v),slot=PlanBudget.slot;
     if(![5,15,30].includes(n))return;
@@ -3781,6 +3790,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
   T:T,addDays:addDays,diff:diff,fromKey:fromKey,fmtLong:fmtLong,fmtDM:fmtDM,dayWord:dayWord,esc:esc,uid:uid,plural:plural,I:I,nowHM:nowHM,
   toast:toast,err:err,q:q,sb:sb,SUPA_URL:SUPA_URL,SUPA_KEY:SUPA_KEY,render:render,renderSheet:renderSheet,closeSheet:closeSheet,renderNote:renderNote,saveDraft:saveDraft,loadAll:loadAll,
   navClock:function(){return TP;},restoreClock:function(s){TP=s;tpRender();},
+  shortPlanAvailable:shortPlanAvailable,
   planForReview:function(){return DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits());},
   setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
