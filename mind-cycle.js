@@ -162,7 +162,11 @@
     try{create(k,data);editing=null;issue='';X.toast('Проверка началась. Записывай только то, что произошло.');}catch(e){editing.value=data;issue=e.message;}
     X.render();focus();
   });
-  window.MIND={view:view,facts:facts,exportData:function(){
+  window.MIND={fallback:function(g,h){
+    if(!g||!h||!(g.link_habit_ids||[]).includes(h.id))return '';
+    var p=all(g.id)[0],today=X.T();
+    return p&&p.habit===h.id&&!p.stop&&inRange(p,today)&&scheduled(p,today)&&!p.log[today]?p.minimum:'';
+  },view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },seed:function(g,record){

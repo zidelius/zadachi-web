@@ -21,7 +21,8 @@
     habits:'id owner name icon color target days remind remind_at remind_every paused finished started_on sort created_at updated_at',
     task_log:'id user_id task_id list_id title day created_at task_done_at',
     notes:'id owner title body daily archived_at created_at updated_at',
-    growth_goals:'id owner title domain metric target_value current_value unit started_on due_day status note link_task_ids link_habit_ids created_at updated_at',
+    growth_goals:'id owner title aspiration domain life_area metric target_value current_value unit started_on due_day status note link_list_ids link_task_ids link_habit_ids created_at updated_at',
+    goal_measurements:'id owner goal_id recorded_at metric unit current_value target_value previous_metric previous_unit previous_value previous_target',
     skill_sessions:'id owner goal_id skill_name day minutes focus result created_at',
     daily_checkins:'id owner day sleep_hours energy stress win obstacle next_step created_at updated_at',
     meals:'id owner title day at kind grams kcal protein fat carbs micros note planned task_id stock_item_id stock_qty stock_unit created_at',
@@ -125,6 +126,7 @@
     var marks={};rel[0].rows.forEach(function(r){if(!marks[r.habit_id])marks[r.habit_id]={};marks[r.habit_id][r.day]=r.count;});
     var goals=p[5].rows.map(function(r){
       var x=project('growth_goals',r);
+      x.link_list_ids=(Array.isArray(x.link_list_ids)?x.link_list_ids:[]).filter(function(id){return lIds.has(id);});
       x.link_task_ids=(Array.isArray(x.link_task_ids)?x.link_task_ids:[]).filter(function(id){return tIds.has(id);});
       x.link_habit_ids=(Array.isArray(x.link_habit_ids)?x.link_habit_ids:[]).filter(function(id){return hIds.has(id);});
       return x;
@@ -146,6 +148,16 @@
     function loaded(table,rows,ready){
       var found=ready?own(rows,user).map(function(r){return project(table,r);}):null;
       c[table]={source:ready?'loaded_only':'unavailable',complete:false,count:found?found.length:null};return found;
+    }
+    // Older servers have no measurement table. Never report an unavailable journal as empty.
+    try{
+      var history=await ownerRows('goal_measurements',user,'Замеры целей');
+      var records=history.rows.map(function(r){var x=project('goal_measurements',r);redactLink(x,'goal_id',gIds);return x;});
+      out.growth.goal_measurements=records;
+      c.goal_measurements=countOf(history,records);
+    }catch(e){
+      mustUser(user);out.growth.goal_measurements=null;
+      c.goal_measurements={source:'unavailable',complete:false,count:null};
     }
     out.meals=loaded('meals',H.meals,H.ok===true);out.workouts=loaded('workouts',H.workouts,H.ok===true);
     out.body_log=loaded('body_log',H.body,H.ok===true);out.pantry=loaded('pantry',H.pantry,H.ok===true);

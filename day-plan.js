@@ -16,18 +16,21 @@
   }
   function score(t,day){return t.deadline_date&&t.deadline_date<=day?1:0;}
   function byDeadline(a,b,rank){return a.deadline_date.localeCompare(b.deadline_date)||rank(a,b);}
-  function compare(a,b,day){
+  function compare(a,b,day,focus,stage){
     return score(b,day)-score(a,day)||priority(b)-priority(a)
       ||String(a.due_time||'99').localeCompare(String(b.due_time||'99'))
       ||String(a.deadline_date||'9').localeCompare(String(b.deadline_date||'9'))
+      ||Number(focus.has(b.id))-Number(focus.has(a.id))
+      ||Number(stage.has(b.id))-Number(stage.has(a.id))
       ||String(a.created_at||'').localeCompare(String(b.created_at||''))
       ||String(a.id).localeCompare(String(b.id));
   }
   function firstIncomplete(t){
     return (t.subs||[]).find(function(s){return !s.done&&String(s.t||'').trim();})||null;
   }
-  function build(tasks,day,limits){
-    var rank=function(a,b){return compare(a,b,day);};
+  function build(tasks,day,limits,focusIds,nowMinutes,stageIds){
+    var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
+    var rank=function(a,b){return compare(a,b,day,focus,stage);};
     var open=tasks.filter(function(t){return !t.done;});
     var planned=open.filter(function(t){return t.due_date===day;}).sort(rank);
     var deadlines=open.filter(function(t){return t.deadline_date&&t.deadline_date<=day&&t.due_date!==day;})
@@ -43,18 +46,23 @@
       .sort(function(a,b){return byDeadline(a,b,rank);})[0]||null;
     var next=deadline||planned[0]||null;
     var nextReason=deadline?'deadline':next?'planned':'empty';
+    var windowMin=minutes(nowMinutes,1);
+    var budget=windowMin===null?capacity:capacity===null?windowMin:Math.min(capacity,windowMin);
     if(capacity===0){next=null;nextReason='rest';}
-    else if(next&&capacity!==null&&minutes(next.estimate_min,1)>capacity){
+    else if(next&&budget!==null&&(minutes(next.estimate_min,1)>budget||windowMin!==null&&minutes(next.estimate_min,1)===null)){
       // Do not suggest a smaller optional task in place of a hard deadline.
       // If nothing has a known fit, an unestimated step is possible, not a promise.
-      var smaller=deadline?null:(planned.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=capacity;})
+      var smaller=deadline?null:(planned.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
         ||planned.find(function(t){return minutes(t.estimate_min,1)===null;}));
-      if(smaller)next=smaller;
+      if(smaller) {
+        next=smaller;
+        if(windowMin!==null&&minutes(next.estimate_min,1)===null)nextReason='review';
+      }
       else nextReason='review';
     }
     return {planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:!!deadline,
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
-      known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
+      budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
   function match(t,query){
     function norm(x){return String(x||'').toLocaleLowerCase('ru').replace(/ё/g,'е');}
