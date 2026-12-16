@@ -3286,6 +3286,12 @@ function sendSheet(t){
   if(t.assignee&&t.assignee!==ME)h+='<button class="btn2" data-a="sendTo" data-id="'+t.id+'" data-v="">Забрать задачу себе</button>';
   return h+'<div class="gh">Человек увидит задачу во «Входящих» и сможет принять или отклонить её. Ты будешь видеть, выполнена ли она.</div>';
 }
+function focusEmptyAfterOpening(input,delay){
+  var previous=document.activeElement;
+  setTimeout(function(){
+    if(input.isConnected&&!input.value&&!TP&&document.activeElement===previous&&!input.closest('[inert]'))input.focus();
+  },delay);
+}
 function renderSheet(first){
   var root=document.getElementById('sheet');var s=UI.sheet;
   if(ApkPanel&&ApkPanel.sheet!==s)resetApkPanel();
@@ -3324,7 +3330,7 @@ function renderSheet(first){
   root.querySelector('.sb').scrollTop=prev;
   bindSheet();bindDetailForms(root);FORMUI.fitAll(root);
   if(step)focusCardStep(root,step.task,step.sub,false);
-  if(first){var f=root.querySelector('#d-title,#d-name,#d-lname');if(f&&!s.id&&!f.value)setTimeout(function(){f.focus();},200);}
+  if(first){var f=root.querySelector('#d-title,#d-name,#d-lname');if(f&&!s.id&&!f.value)focusEmptyAfterOpening(f,200);}
 }
 function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача';}
 function bindSheet(){
@@ -4252,7 +4258,7 @@ function renderNote(){
   ti.addEventListener('input',upd);bo.addEventListener('input',upd);
   if(window.NOTEFILES)NOTEFILES.after();
   FORMUI.fitAll(root);
-  if(!n.title&&!n.body&&!(window.NOTEFILES&&NOTEFILES.has(n)))setTimeout(function(){ti.focus();},150);
+  if(!n.title&&!n.body&&!(window.NOTEFILES&&NOTEFILES.has(n)))focusEmptyAfterOpening(ti,150);
 }
 async function saveNote(n){
   var owner=ME,key=noteKey(n.id);
@@ -4430,6 +4436,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
   toast:toast,err:err,q:q,sb:sb,SUPA_URL:SUPA_URL,SUPA_KEY:SUPA_KEY,render:render,renderSheet:renderSheet,closeSheet:closeSheet,renderNote:renderNote,saveDraft:saveDraft,loadAll:loadAll,
   navClock:function(){return TP;},restoreClock:function(s){TP=s;tpRender();},
   wide:wide,shortPlanAvailable:shortPlanAvailable,
+  personalPlanTask:function(t){return !!t&&t.owner===ME&&(!t.list_id||!!listOf(t)&&!isShared(listOf(t)))&&!hiddenTask(t)&&mineVisible(t)&&!t.done;},
   planForReview:function(){return DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits());},
   setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};

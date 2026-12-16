@@ -591,6 +591,8 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .cycle-start-fields>div,.growth-form>.growth-wide{min-width:0}
 .goal-stages{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;overflow-wrap:anywhere}
 .goal-stages>button.btn2{display:grid;justify-items:start;gap:4px;text-align:left;white-space:normal;min-height:44px}
+.goal-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.goal-choice .goal-alternative{min-width:0;max-width:100%;width:100%;flex:1 1 155px;box-sizing:border-box;text-overflow:ellipsis}
 .goal-stages>button span{font-size:var(--text-label);color:var(--muted)}
 .project-edit{display:flex;align-items:center;gap:6px}
 .project-edit span{flex:1;min-width:0}
