@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -414,15 +414,43 @@
     return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(Math.round(value*10)/10)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
       (g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+historyView(g)+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id)+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
+  var goalSearch='',goalLimit=6,goalTarget='';
+  function revealGoal(id){
+    goalSearch='';goalLimit=6;goalTarget=id||'';
+  }
+  function visibleGoals(){
+    return G.goals.filter(function(g){return (UI.showArchived||g.status!=='archived')&&(!areaFilter||areaOf(g)===areaFilter);});
+  }
+  function goalList(rows){
+    var query=goalSearch.trim();
+    if(query){
+      var projects=new Map(X.D.lists.filter(function(l){return l.owner===X.ME&&!l.hidden;}).map(function(l){return [l.id,l.name];}));
+      rows=rows.filter(function(g){
+        var stages=(g.link_list_ids||[]).map(function(id){return projects.get(id);});
+        return DAYPLAN.match({title:g.title,details:[g.aspiration,g.note,areaOf(g)].concat(stages).join(' ')},query);
+      });
+    }
+    if(!rows.length)return '<div class="growth-empty" role="status">'+(query?'Ничего не найдено. Измени запрос или очисти поиск.':areaFilter?'В этом направлении пока нет целей.':'Начни с одного результата — например, спеть песню без подсказок.')+'</div>';
+    var index=goalTarget?rows.findIndex(function(g){return g.id===goalTarget;}):-1;
+    if(index>=6)rows.unshift(rows.splice(index,1)[0]);
+    var shown=rows.slice(0,goalLimit);
+    return (query||rows.length>6?'<p class="growth-note" role="status">Показано '+shown.length+' из '+rows.length+'</p>':'')+
+      '<div class="growth-grid">'+shown.map(goalCard).join('')+'</div>'+
+      (shown.length<rows.length?button('grGoalsMore','Ещё '+Math.min(6,rows.length-shown.length)):'');
+  }
+  function updateGoalList(){
+    var list=document.getElementById('gr-goal-list');
+    if(list)list.innerHTML=goalList(visibleGoals());
+  }
   function goalsView(){
-    var controls=areaControls(),goals=G.goals.filter(function(g){return (UI.showArchived||g.status!=='archived')&&(!areaFilter||areaOf(g)===areaFilter);});
+    var controls=areaControls(),goals=visibleGoals();
     var draft=UI.goal,editing=goalHasInput(draft);
     return controls+'<div class="growth-actions goal-toolbar">'+
       (G.goalPending?'':button('grToForm',editing?'К черновику':'+ Новая цель',null,'btn'))+
       button('grArchive',UI.showArchived?'Скрыть архив':'Архив')+'</div>'+
       (G.goalPending?pendingGoalForm(G.goalPending):'')+
-      '<div class="growth-grid">'+(goals.map(goalCard).join('')||'<div class="growth-empty">'+
-        (areaFilter?'В этом направлении пока нет целей.':'Начни с одного результата — например, спеть песню без подсказок.')+'</div>')+'</div>'+
+      (goals.length>6||goalSearch?'<label><span class="gl">Найти цель</span><input type="search" class="fld" id="gr-goal-search" placeholder="Название, смысл, заметка или проект" value="'+E(goalSearch)+'" maxlength="160" autocomplete="off"></label>':'')+
+      '<div id="gr-goal-list">'+goalList(goals)+'</div>'+
       (G.goalPending?'':goalForm())+'<div class="growth-actions">'+button('grAsk','Помощник: выбрать следующий шаг')+'</div>';
   }
   function pendingPracticeForm(p){
@@ -957,7 +985,7 @@
         await readGoalPending(user,epoch);
       }
       if(!active())return;
-      if(UI.goal===d){if(areaFilter&&areaOf(d)!==areaFilter)areaFilter='';finishEdit('goal');}
+      if(UI.goal===d){revealGoal(p?.id||d.id);if(areaFilter&&areaOf(d)!==areaFilter)areaFilter='';finishEdit('goal');}
       X.toast('Цель сохранена');
       await refreshAfterWrite(user,epoch);
     }catch(e){if(active())X.err(e);}
@@ -1024,7 +1052,7 @@
     grReload:function(){G.error='';load().then(X.render);},grArchive:function(){UI.showArchived=!UI.showArchived;X.render();},grAsk:ask,
     grProjectGoal:function(id){
       if(!sameGrowthUser(X.ME)||!G.goals.some(function(g){return g.id===id&&g.owner===X.ME;}))return;
-      areaFilter='';UI.tab='goals';A.go('growth');
+      areaFilter='';revealGoal(id);UI.tab='goals';A.go('growth');
       var card=document.getElementById('goal-card-'+id);
       if(card){card.scrollIntoView?.({block:'center'});card.focus({preventScroll:true});}
     },
@@ -1110,6 +1138,7 @@
       var next=Array.from(list.querySelectorAll('input')).find(function(input){return !before.has(input.value);});
       next?.focus({preventScroll:true});
     },
+    grGoalsMore:function(){goalLimit+=6;updateGoalList();},
     grPracticeMore:function(){practiceLimit+=10;updatePracticeList();},
     grPracticeEdit:function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!startEdit('practice',s))return;UI.practice=Object.assign(emptyPractice(),s,{goal_id:s.goal_id||'',base_practice:Object.assign({},s)});UI.tab='skills';X.render();focusEntry('practice');},
     grPracticeForGoal:function(id){
@@ -1145,6 +1174,7 @@
     if(search&&UI.goal){
       var state=pickerState(UI.goal,search);state.query=e.target.value;state.limit=8;updateLinks(search);return;
     }
+    if(e.target.id==='gr-goal-search'){revealGoal();goalSearch=e.target.value;updateGoalList();return;}
     if(e.target.id==='gr-practice-search'){practiceSearch=e.target.value;practiceLimit=10;updatePracticeList();return;}
     var key=e.target.getAttribute&&e.target.getAttribute('data-gr-field');if(!key)return;var p=key.split(':');
     if(p[0]==='checkin'){setCheckinField(p[1],e.target.value);return;}
