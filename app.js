@@ -786,6 +786,25 @@ function quickDeadline(word){
   if(!dm[3]&&year+tail<today)year++;
   return asDay(year+tail)?year+tail:null;
 }
+var durationWords=['ноль','один','два','три','четыре','пять','шесть','семь','восемь','девять','десять','одиннадцать','двенадцать','тринадцать','четырнадцать','пятнадцать','шестнадцать','семнадцать','восемнадцать','девятнадцать'];
+var durationTens={двадцать:20,тридцать:30,сорок:40,пятьдесят:50,шестьдесят:60,семьдесят:70,восемьдесят:80,девяносто:90};
+function durationNumber(raw){
+  if(/^\d/.test(raw))return Number(raw.replace(',','.'));
+  var words=raw.toLowerCase().split(/\s+/),last=words.pop();
+  if(last==='одна'||last==='одну')last='один';
+  if(last==='две')last='два';
+  if(durationTens[last])return durationTens[last];
+  return (durationTens[words[0]]||0)+durationWords.indexOf(last);
+}
+var quickDuration=(function(){
+  var units=durationWords.slice(1,10).concat(['одна','одну','две']).join('|');
+  var number='(?:\\d{1,4}|(?:'+Object.keys(durationTens).join('|')+')(?:\\s+(?:'+units+'))?|'+durationWords.concat(['одна','одну','две']).join('|')+')';
+  var minute='\\s*мин(?:ут[аыу]?)?',cue='(^|[\\s,;])(?:оценка|длительность|займ[её]т)(?:\\s*[:—-])?\\s*';
+  var special='(полчаса|четверть\\s+часа|полтора\\s+часа|час\\s+с\\s+половиной)';
+  var hour='(?:('+number+'(?:[.,]5)?)(\\s+с\\s+половиной)?\\s*ч(?:ас(?:а|ов)?)?|час)';
+  var extra='(?:\\s+(?:и\\s+)?('+number+')'+minute+')?';
+  return new RegExp(cue+'(?:'+special+'|'+hour+extra+'|('+number+')'+minute+')(?=[\\s,;.!?]|$)','giu');
+})();
 function quickMeta(raw){
   var deadline=null,minutes=null,prio=0;
   var s=raw.replace(/(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|(?:до|к|не\s+позднее)\s+)([а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+((?:в\s+)?\d{1,2}:\d{2}|в\s+\d{1,2}|в\s+(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))?(?=[\s,;.!?]|$)/giu,function(all,sep,day,limit){
@@ -799,9 +818,14 @@ function quickMeta(raw){
     });
     return ' до '+clock+' ';
   });
-  s=s.replace(/(^|[\s,;])(?:оценка|длительность|займ[её]т)\s*[:—-]?\s*(\d{1,4})\s*(мин(?:ут[аы]?)?|ч(?:ас(?:а|ов)?)?)(?=[\s,;.!?]|$)/giu,function(all,sep,n,u){
-    var v=+n*(/^ч/i.test(u)?60:1);
-    if(minutes||!v||v>1440)return all;
+  // Only an explicit estimate cue changes the task. Plain durations stay in its title.
+  s=s.replace(quickDuration,function(all,sep,special,hours,half,tail,mins){
+    if(minutes)return all;
+    var h=hours?durationNumber(hours):1,m=tail?durationNumber(tail):0;
+    if(m>=60||m<0||h<0||half&&tail||!Number.isInteger(h)&&(half||tail))return all;
+    var v=special?(/^полчаса$/i.test(special)?30:/^четверть/i.test(special)?15:90)
+      :mins?durationNumber(mins):h*60+(half?30:m);
+    if(!Number.isInteger(v)||v<1||v>1440)return all;
     minutes=v;return ' ';
   });
   s=s.replace(/(^|[\s,;])(?:приоритет\s*[:—-]?\s*(высокий|важно|срочно|[123])|(срочно|очень важно|важно)\s*:)(?=[\s,;.!?]|$)/giu,function(all,sep,label,prefix){
