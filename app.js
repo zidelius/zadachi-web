@@ -2347,7 +2347,7 @@ function applyTime(k,v){var s=UI.sheet;if(!s)return;
 /* циферблат: сначала час, сразу потом минуты */
 var TP=null;
 function tpCurrent(k){var s=UI.sheet||{};if(k==='due_time')return s.due_time;if(k==='q_from')return SET.quiet.from;if(k==='q_to')return SET.quiet.to;if(k==='h_from')return SET.hours.from;if(k==='h_to')return SET.hours.to;if(k==='def_at')return SET.def.at;return null;}
-function tpTitle(k){return {due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
+function tpTitle(k){return {moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
 function tpOpen(k,cur){var v=cur||tpCurrent(k)||'09:00',p=v.split(':');TP={key:k,h:+p[0]||0,m:+p[1]||0,step:'h',fine:false};tpRender();}
 function tpRender(){
   var root=document.getElementById('tp');if(!root){root=document.createElement('div');root.id='tp';document.body.appendChild(root);}
@@ -2366,11 +2366,11 @@ function tpRender(){
     +'<div class="tphd">'+esc(tpTitle(TP.key))+'</div>'
     +'<div class="tpshow"><button class="'+(TP.step==='h'?'on':'')+'" data-a="tpStep" data-v="h">'+pad(TP.h)+'</button><span>:</span><button class="'+(TP.step==='m'?'on':'')+'" data-a="tpStep" data-v="m">'+pad(TP.m)+'</button></div>'
     +'<div class="tpdial"><div class="tphand" style="height:'+hr+'px;transform:rotate('+hand+'deg)"></div><div class="tpdot"></div>'+btn+'</div>'
-    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':'Выбери минуты — время сразу встанет')+'</div>'
+    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':TP.key==='moveClock'?'Выбери минуты — время сразу сохранится':'Выбери минуты — время сразу встанет')+'</div>'
     +(TP.step==='m'?'<div class="row2"><button class="btn2" data-a="tpFine" data-v="-1">−1 мин</button><button class="btn2" data-a="tpFine" data-v="1">+1 мин</button><button class="btn2" data-a="tpOk">Готово</button></div>':'')
     +'<div class="row2"><button class="btn2" data-a="tpClose2">Отмена</button></div></div></div>';
 }
-function tpDone(){var k=TP.key,v=pad(TP.h)+':'+pad(TP.m);TP=null;tpRender();applyTime(k,v);}
+function tpDone(){var k=TP.key,move=TP.move,v=pad(TP.h)+':'+pad(TP.m);TP=null;tpRender();if(k==='moveClock')return moveClockTime(move,v);applyTime(k,v);}
 function customChip(key,cur,presets,unit){var c=cur!==''&&cur!=null&&presets.map(String).indexOf(String(cur))<0;return '<button class="chip'+(c?' on':'')+'" data-a="custom" data-k="'+key+'" data-v="'+unit+'">'+(c?cur+' '+unit:'Своё…')+'</button>';}
 function timeChip(key,cur,presets,label){var c=cur&&presets.indexOf(cur)<0;return '<label class="chip'+(c?' on':'')+'">'+(c?cur:label||'Другое время')+'<input type="time" data-in="'+key+'" value="'+(cur||'09:00')+'" aria-label="'+(label||'Другое время')+'"></label>';}
 function colorChips(cur,key,list){var c=list.indexOf(cur)<0;return '<div class="swatches">'+list.map(function(x){return '<button class="sw'+(x===cur?' on':'')+'" style="--c:'+x+'" data-a="set" data-k="'+key+'" data-v="'+x+'" aria-label="Цвет '+x+'"></button>';}).join('')+'<label class="sw any'+(c?' on':'')+'" style="'+(c?'background:'+esc(cur):'')+'" aria-label="Свой цвет"><input type="color" data-in="'+key+'" value="'+(c?esc(cur):'#888888')+'"></label></div>';}
@@ -2649,11 +2649,36 @@ function listsSheet(){
   if(!D.lists.length)return '<div class="empty">Списков пока нет.</div>';
   return '<div class="fields">'+D.lists.map(function(l){var n=myTasks().filter(function(t){return t.list_id===l.id&&!t.done;}).length;return '<button class="lrow" data-a="listEdit" data-id="'+l.id+'"><i class="dot" style="--c:'+esc(l.color)+'"></i><b>'+esc(l.name)+'</b>'+(l.hidden?I('eyeoff'):'')+(isShared(l)?I('users'):'')+'<span class="muted" style="font-size:13px">'+n+'</span>'+I('right')+'</button>';}).join('')+'</div>';
 }
+function canMoveClock(t){
+  return t&&!t.done&&t.owner===ME&&(!t.assignee||t.assignee===ME)&&!isShared(listOf(t))&&
+    (!t.recur||t.recur==='none')&&t.due_date>=T()&&!!t.due_time&&!(t.remind_at||[]).length;
+}
+function clockGuard(t){
+  return {due_date:t.due_date,due_time:t.due_time,action_revision:t.action_revision||null,done:false};
+}
+async function moveClockTime(context,value){
+  if(!context||UI.sheet!==context.sheet||sessionEpoch!==context.epoch)return;
+  var id=context.sheet.id,t=findTask(id),guard=context.guard;
+  if(!canMoveClock(t)||!sameValue(guard,clockGuard(t))){
+    toast('Задача уже изменилась. Открой её снова.');return;
+  }
+  if(value===guard.due_time.slice(0,5))return;
+  if(guard.due_date===T()&&value<nowHM()){toast('Это время уже прошло. Выбери другое время или день.');return;}
+  if(!await patchTask(id,{due_time:value},guard))return;
+  var saved=findTask(id);
+  if(!saved||context.epoch!==sessionEpoch||saved.due_time?.slice(0,5)!==value)return;
+  var after=clockGuard(saved);
+  if(UI.sheet===context.sheet)closeSheet();
+  toast('План: '+dayWord(after.due_date).toLowerCase()+' в '+value,function(){
+    return patchTask(id,{due_time:guard.due_time},after);
+  });
+}
 function moveSheet(t){
   var series=t.recur&&t.recur!=='none';
   var choices=[['0','Сегодня'],['1','Завтра'],['2','Послезавтра'],['7','Через неделю']];
   if(!(t.remind_at||[]).length)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
+    +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
     +(series?'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
     :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+fmtDM(t.deadline_date)+'.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
 }
@@ -3034,6 +3059,14 @@ var A={
     return setTaskArchived(id,true);
   },
   restoreTask:function(v,id){return setTaskArchived(id,false);},
+  moveClock:function(v,id,el){
+    var t=findTask(id),sheet=UI.sheet;
+    if(sheet?.type!=='move'||sheet.id!==id||!canMoveClock(t)||JSON.stringify(clockGuard(t))!==el.dataset.guard){
+      toast('Задача уже изменилась. Открой её снова.');return;
+    }
+    tpOpen('moveClock',t.due_time);
+    TP.move={sheet:sheet,epoch:sessionEpoch,guard:clockGuard(t)};
+  },
   moveOpen:function(v,id){UI.sheet={type:'move',id:id};renderSheet(true);},
   sendOpen:function(v,id){UI.sheet={type:'send',id:id};renderSheet(true);},
   sendTo:async function(v,id){closeSheet();if(v){await patchTask(id,{assignee:v,status:'pending'});toast('Отправлено: '+pname(v));}else{await patchTask(id,{assignee:null,status:'active'});toast('Задача снова твоя');}},
