@@ -402,7 +402,12 @@
     var stages=projectSummary(rows,current,stageActionButton(action,g,current,options)),h='';
     (g.link_task_ids||[]).forEach(function(id){if(options.some(function(t){return t.id===id;}))return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME&&!X.hiddenTask(t))h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
     (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+E(X.habitToday?.(habit,T()).linked||'Открыть привычку'),id,'chip');});
-    return h?stages+'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':stages||'<div class="growth-note">Пока без связанных задач и привычек. Добавь одно небольшое действие в настройках цели.</div>';
+    var links=stages+(h?'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':'');
+    if(g.status==='active'&&g.owner===X.ME&&window.CYCLE?.goalStepView){
+      var form=CYCLE.goalStepView(g);
+      if(form||!action)return links+(form||button('cycleStepOpen','Добавить следующий шаг',g.id,'btn'));
+    }
+    return links||'<div class="growth-note">Нет доступных связанных действий.</div>';
   }
   // Load on demand, independently of the main goals query (older servers still work).
   var historyPanel=null;
