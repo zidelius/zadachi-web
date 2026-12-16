@@ -74,6 +74,9 @@
     var wrap=root.querySelector('.wrap'),top=wrap.querySelector('.top');
     var label='Помощник раздела: '+scenes[key][1];
     var html=X.recovery?'':'<button type="button" class="route-launch" data-a="routeAsk" data-v="'+E(key)+'" aria-label="'+E(label)+'" title="'+E(label)+'">'+X.I('spark')+'<span aria-hidden="true">ИИ</span></button>';
+    if(key==='habits'&&window.PLANBOT&&!X.recovery){
+      html='<button type="button" class="route-launch" data-a="habitHelp" aria-expanded="'+X.UI.habitHelp+'" aria-label="Помощник по привычкам" title="Помощник по привычкам">'+X.I('spark')+'<span aria-hidden="true">ИИ</span></button>';
+    }
     if(window.MIND&&focus()&&['calendar','habits','diary','notes','growth','skills','review'].includes(key)&&top){
       html='<button type="button" class="route-launch cycle-return" data-a="mindJump" aria-label="Открыть проверку в Моём цикле" title="Мой цикл">'+X.I('repeat')+'<span aria-hidden="true">Цикл</span></button>'+html;
     }

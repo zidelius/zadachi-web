@@ -131,7 +131,7 @@ function mergeSnapshotRows(rows,changes){
 function appReady(){return !!ME&&readyEpoch===sessionEpoch;}
 function emptyData(){return {nmembers:[],profiles:[],lists:[],members:[],tasks:[],archivedTasks:[],log:[],habits:[],marks:{},notes:[],archivedNotes:[],templates:[],comments:{},history:{log:null,marks:null}};}
 var D=emptyData();
-var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,sheet:null,quick:''};
+var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,sheet:null,quick:''};
 var SET_DEF={theme:'light',accent:'#141414',layout:'auto',autoMove:true,quiet:{from:'23:00',to:'08:00'},hours:{from:'09:00',to:'21:00'},rewards:true,assistant:false,showTpl:true,def:{date:'none',time:'none',at:'09:00',every:10,times:0}};
 var SET=JSON.parse(JSON.stringify(SET_DEF));
 function prof(id){return D.profiles.filter(function(p){return p.id===id;})[0];}
@@ -1845,17 +1845,38 @@ function diaryView(){
 }
 function habitsView(){
   var h='<div class="top"><div><div class="date">'+fmtLong(T())+'</div><h1 class="dh">Привычки</h1></div><button class="btn2" data-a="habNew">'+I('plus')+'Новая</button></div>';
-  if(window.PLANBOT)h+=PLANBOT.habitsPanel();
-  var hs=D.habits.filter(function(x){return !x.finished;});
+  if(window.PLANBOT&&UI.habitHelp&&!RECOVERY_MODE)h+=PLANBOT.habitsPanel();
+  var hs=listedHabits();
   if(!hs.length)return h+'<div class="empty">Привычек пока нет. Нажми «Новая».</div>';
-  var t=T(),ND=isPC()?14:7,mon=addDays(t,-(ND-1));
-  h+='<p class="hint">Сводка за 7 завершённых дней. ✓ — есть отметка, ◐ — часть сегодняшнего плана, · — без отметки, ? — неполные данные, — вне плана сегодня или до начала.</p>';
+  if(hs.length>10||UI.habitQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="habit-q" role="searchbox" placeholder="Найти привычку" aria-label="Найти привычку"',UI.habitQuery)+clearSearchButton('habit-q',UI.habitQuery)+'</div>';
+  if(hs.length>3||UI.habitPending)h+='<button type="button" class="fchip'+(UI.habitPending?' on':'')+'" data-a="habitPending" aria-pressed="'+UI.habitPending+'">Осталось сегодня'+(UI.habitPending?' · снять фильтр':'')+'</button>';
+  return h+'<div id="habit-results">'+habitResults()+'</div>';
+}
+function listedHabits(){
+  return D.habits.filter(function(x){return x.owner===ME&&!x.finished;});
+}
+function habitResults(){
+  var t=T(),ND=isPC()?14:7,mon=addDays(t,-(ND-1)),h='';
+  var matches=listedHabits().filter(function(x){return !UI.habitQuery||DAYPLAN.match({title:x.name},UI.habitQuery);});
+  var rows=matches.filter(function(x){
+    if(!UI.habitPending)return true;
+    var state=habitToday(x,t);
+    return !state.status&&(!state.known||state.count<tgt(x));
+  });
+  if(!rows.length)return '<p class="hint" role="status">'+(!matches.length?'Ничего не найдено. Измени запрос или очисти поиск.':UI.habitQuery?'В найденных привычках на сегодня ничего не осталось.':'На сегодня больше нет запланированных повторов.')+'</p>';
+  var spot=UI.habitSpot?rows.findIndex(function(x){return x.id===UI.habitSpot;}):-1;
+  if(spot>=10)rows.unshift(rows.splice(spot,1)[0]);
+  var hs=rows.slice(0,UI.habitLimit);
+  if(UI.habitQuery||UI.habitPending||rows.length>10)h+='<p class="hint" role="status">Показано '+hs.length+' из '+rows.length+'</p>';
+  h+='<button class="habit-help" data-a="habitLegend" aria-expanded="'+UI.habitLegend+'">'+(UI.habitLegend?'Скрыть пояснения':'Что значат отметки?')+'</button>';
+  if(UI.habitLegend)h+='<p class="hint">Сводка за 7 завершённых дней. ✓ — есть отметка, ◐ — часть сегодняшнего плана, · — без отметки, ? — неполные данные, — вне плана сегодня или до начала.</p>';
   if(isPC()){h+='<div class="habhead"><div class="habdays">';for(var q2=0;q2<ND;q2++){var dq=addDays(mon,q2);h+='<span class="'+(dq===t?'now':'')+'">'+WD[dow(dq)]+'<b>'+fromKey(dq).getDate()+'</b></span>';}h+='</div></div>';}
   hs.forEach(function(x){var evidence=habitEvidence(x),today=habitCell(x,t);
-    h+='<div class="task habrow"><button class="tb" data-a="habOpen" data-id="'+x.id+'"><span class="tt" style="display:flex;align-items:center;gap:10px"><span style="color:'+esc(x.color)+'">'+I(x.icon)+'</span>'+esc(x.name)+'</span><span class="meta"><span>'+esc(x.paused?'На паузе':'План сейчас: '+daysText(x))+'</span><span>'+esc(habitEvidenceLabel(evidence))+'</span></span><span class="meta"><span>'+esc(x.paused&&today.label==='На паузе'?'Сегодня новых действий нет':today.label)+'</span></span></button><div class="habdays">';
+    h+='<div class="task habrow" data-habit-row="'+esc(x.id)+'"><button class="tb" data-a="habOpen" data-id="'+x.id+'"><span class="tt" style="display:flex;align-items:center;gap:10px"><span style="color:'+esc(x.color)+'">'+I(x.icon)+'</span>'+esc(x.name)+'</span><span class="meta"><span>'+esc(x.paused?'На паузе':'План сейчас: '+daysText(x))+'</span><span>'+esc(habitEvidenceLabel(evidence))+'</span></span><span class="meta"><span>'+esc(x.paused&&today.label==='На паузе'?'Сегодня новых действий нет':today.label)+'</span></span></button><div class="habdays">';
     for(var i=0;i<ND;i++){var d=addDays(mon,i),cell=habitCell(x,d);
-      h+='<button class="'+cell.cls+'" data-a="habDay" data-id="'+x.id+'" data-v="'+d+'"'+(habitCellEditable(x,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(d)+' · '+cell.label)+'" style="--hc:'+esc(x.color)+';--on-hc:'+onColor(x.color)+'"><span aria-hidden="true">'+cell.mark+'</span></button>';}
+      h+='<button class="'+cell.cls+'" data-a="habDay" data-id="'+x.id+'" data-v="'+d+'"'+(habitCellEditable(x,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(d)+' · '+cell.label)+'" style="--hc:'+esc(x.color)+';--on-hc:'+onColor(x.color)+'">'+(isPC()?'':'<small aria-hidden="true">'+(d===t?'Сег.':fromKey(d).getDate())+'</small>')+'<span aria-hidden="true">'+cell.mark+'</span></button>';}
     h+='</div></div>';});
+  if(hs.length<rows.length)h+='<button type="button" class="btn2" data-a="habitMore">Ещё '+Math.min(rows.length-hs.length,10)+'</button>';
   return h;
 }
 function notesView(){
@@ -2247,16 +2268,16 @@ function captureListPosition(main,pc,key){
   var x=box.left+box.width/2,anchors=new Map();
   [0.15,0.35,0.55,0.72].forEach(function(f){
     var y=(pc?box.top:0)+height*f;
-    var row=document.elementsFromPoint(x,y).find(function(el){return el.matches('.task[data-swipe]')&&main.contains(el);});
-    if(row)anchors.set(row.dataset.swipe,{top:row.getBoundingClientRect().top,group:row.dataset.planGroup});
+    var row=document.elementsFromPoint(x,y).find(function(el){return el.matches('.task[data-swipe],.habrow[data-habit-row]')&&main.contains(el);});
+    if(row)anchors.set(row.dataset.swipe||row.dataset.habitRow,{top:row.getBoundingClientRect().top,group:row.dataset.planGroup});
   });
   return anchors.size?anchors:null;
 }
 function restoreListPosition(main,pc,anchors){
   if(!anchors)return;
   var shifts=[];
-  main.querySelectorAll('.task[data-swipe]').forEach(function(row){
-    var a=anchors.get(row.dataset.swipe);
+  main.querySelectorAll('.task[data-swipe],.habrow[data-habit-row]').forEach(function(row){
+    var a=anchors.get(row.dataset.swipe||row.dataset.habitRow);
     if(!a||row.dataset.planGroup!==a.group)return;
     var box=row.getBoundingClientRect();
     if(box.height)shifts.push(box.top-a.top);
@@ -2304,8 +2325,8 @@ function render(){
   var estimates=app.querySelector('.day-estimates');
   if(estimates&&estimates._state===PlanBudget.estimates&&estimates._state)estimates._state.open=estimates.open;
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
-  var listRoute=UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
-  var listKey=listRoute?JSON.stringify([listRoute,pc,UI.view==='inbox'?UI.inboxQuery:UI.taskQuery,displayedDay]):null;
+  var listRoute=UI.view==='habits'?JSON.stringify([sessionEpoch,UI.view,UI.habitPending]):UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
+  var listKey=listRoute?JSON.stringify([listRoute,pc,UI.view==='habits'?UI.habitQuery:UI.view==='inbox'?UI.inboxQuery:UI.taskQuery,displayedDay]):null;
   var position=captureListPosition(mainEl,pc,listKey),strips=captureStrips(mainEl);
   var chatState=asCapture(),chatOpen=!RECOVERY_MODE&&UI.view==='assistant'&&SET.assistant;
   if(AS.observer){AS.observer.disconnect();AS.observer=null;}
@@ -2488,9 +2509,10 @@ function bindSearch(id,key,container,results){
     if(!input.isConnected)return;
     UI[key]=input.value;
     if(key==='inboxQuery')UI.inboxLimit=20;
+    if(key==='habitQuery'){UI.habitLimit=10;UI.habitSpot=null;}
     clear.style.display=input.value?'':'none';
     document.getElementById(container).innerHTML=results();
-    if(key==='taskQuery'||key==='inboxQuery'){
+    if(key==='taskQuery'||key==='inboxQuery'||key==='habitQuery'){
       var main=input.closest('.main');
       main._listKey=JSON.stringify([main._listRoute,isPC(),UI[key],displayedDay]);
     }
@@ -2513,6 +2535,7 @@ function bindMain(){
   bindSearch('task-q','taskQuery','task-results',function(){return taskResults(UI.filter==='all'?null:findList(UI.filter));});
   bindSearch('inbox-q','inboxQuery','inbox-results',function(){return inboxResults(personalInbox());});
   bindSearch('archive-q','archiveQuery','archive-results',archiveResults);
+  bindSearch('habit-q','habitQuery','habit-results',habitResults);
   bindSearch('nq','q','nlist',notesList);
   var af=document.getElementById('asform');if(af){var ai=document.getElementById('asin');var sizeInput=function(){ai.style.height='42px';ai.style.height=Math.max(42,Math.min(ai.scrollHeight,160))+'px';};sizeInput();
     ai.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();af.requestSubmit?af.requestSubmit():af.dispatchEvent(new Event('submit',{cancelable:true}));}});
@@ -3208,7 +3231,15 @@ async function saveHabit(){
         toast('Предыдущая версия привычки уже есть. Сохрани изменения в этой форме.');return false;
       }
     }
-    if(UI.sheet===s)closeSheet();
+    if(UI.sheet===s){
+      closeSheet();
+      if(UI.view==='habits'){
+        UI.habitPending=false;
+        if(!DAYPLAN.match({title:row.name},UI.habitQuery))UI.habitQuery='';
+        var pos=listedHabits().filter(function(x){return DAYPLAN.match({title:x.name},UI.habitQuery);}).findIndex(function(x){return x.id===id;});
+        if(pos>=UI.habitLimit)UI.habitSpot=id;
+      }
+    }
     render();toast(editing?'Сохранено':'Привычка создана');return true;
   }catch(e){if(ME===owner)err(e);return false;}
   finally{taskSaving.delete(s);if(UI.sheet===s)renderSheet();}
@@ -3239,6 +3270,10 @@ var A={
   toLogin:function(){authScreen('login');},toReset:function(){authScreen('reset');},
   retryBoot:function(){if(document.getElementById('load-failure'))return start();},
   go:function(v){UI.view=v;if(v==='tasks'){UI.filter='all';UI.tasksMode='today';UI.taskQuery='';}UI.sel=null;render();try{window.scrollTo(0,0);}catch(e){}},
+  habitHelp:function(){UI.habitHelp=!UI.habitHelp;render();},
+  habitLegend:function(){UI.habitLegend=!UI.habitLegend;render();},
+  habitMore:function(){if(UI.view==='habits'){UI.habitLimit+=10;render();}},
+  habitPending:function(){if(UI.view==='habits'){UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
   inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
   taskMode:function(v){UI.view='tasks';UI.filter='all';UI.tasksMode=v==='all'?'all':'today';UI.taskQuery='';UI.sel=null;var sc=document.querySelector('.main');if(sc)sc.scrollTop=0;render();},
   filter:function(v){UI.view='tasks';UI.tasksMode='all';UI.filter=v;UI.sel=null;render();},
@@ -3462,7 +3497,13 @@ var A={
   habitDraftClear:function(){clearDraft('habit-edit');startHabit();},
   habOpen:function(v,id){UI.sheet={type:'habit',id:id,off:0};renderSheet(true);},
   habTap:async function(v,id){var h=findHabit(id),t=T();if(!h)return;if(h.paused||h.finished||h.started_on&&t<h.started_on||!sched(h,t)||!habitMarkKnown(h,t)){A.habOpen(v,id);return;}
-    var c=cnt(h,t);if(c>=tgt(h)){if(await setMark(h,t,0)===null)return;toast('Отметка снята: '+h.name,function(){setMark(h,t,c,0);});}
+    var c=cnt(h,t);
+    if(c>=tgt(h)&&c>1){
+      if(UI.sheet?.type==='habit'&&UI.sheet.id===id)toast('Чтобы убрать один повтор, нажми «−».');
+      else A.habOpen(v,id);
+      return;
+    }
+    if(c>=tgt(h)){if(await setMark(h,t,0)===null)return;toast('Отметка снята: '+h.name,function(){setMark(h,t,c,0);});}
     else{if(await setMark(h,t,c+1)===null)return;toast(c+1>=tgt(h)?(SET.rewards?'Отлично! ':'')+h.name+': выполнено по сегодняшнему плану':h.name+': '+(c+1)+' из '+tgt(h),function(){setMark(h,t,c,c+1);});}},
   habPlus:function(v,id){return adjustToday(id,1);},
   habMinus:function(v,id){return adjustToday(id,-1);},
@@ -3471,6 +3512,7 @@ var A={
     if(!h||!v||!habitCellEditable(h,habitCell(h,v)))return;
     if(v===T())return A.habTap(v,id);
     var old=observedHabitCount(h,v),after=old?0:1;
+    if(old>1&&!confirm('Снять все отметки за '+fmtLong(v)+'? «'+h.name+'» · записано: '+old+'.'))return;
     // Calendar history is a fact; today's target must never fill a past day.
     if(await setMark(h,v,after,old)===null)return;
     toast((old?'Отметка снята':'Записано: 1')+' · '+fmtDM(v),function(){if(ME===owner)return setMark(h,v,old,after);});
@@ -3870,6 +3912,7 @@ function hidePreviousSession(){
   sessionEpoch++;readyEpoch=-1;ME=null;unsubscribe();
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;displayedDay=null;
   window.GROWTH?.clearSession?.();
+  window.PLANBOT?.clearSession?.();
   clearPasswordFlow();if(window.SITENAV)SITENAV.stop();
   clearTimeout(reloadTimer);clearTimeout(noteTimer);clearTimeout(toastT);clearTimeout(saveSetTimer);undoFn=null;
   var status=document.getElementById('toast');if(status)status.classList.remove('show');
@@ -3879,7 +3922,7 @@ function hidePreviousSession(){
   PlanBudget=emptyPlanBudget();
   SettingsState=emptySettingsState();
   DataLoads=emptyDataLoads();
-  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,quick:''});
+  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,quick:''});
   closeSheet();renderNote();
   if(window.NOTEFILES)NOTEFILES.restoreNav(null);
   authScreen('login');
