@@ -547,7 +547,7 @@ function recurText(t){
 }
 var RECUR=[['none','Не повторять'],['hourly','Каждый час'],['daily','Каждый день'],['weekdays','По будням'],['days','По дням недели'],['everyN','Каждые N дней'],['weekly','Каждую неделю'],['monthly','Каждый месяц']];
 function remindAll(t){var x=reminderTimes(t.remind_at||[]);if(!t.due_date)return x.length?'Каждый день в '+x.join(', ')+', пока не выполню':'Нет';var a=t.due_time?remindText(t.remind_every,t.remind_times):'';if(t.due_time)x=x.filter(function(at){return at!==t.due_time.slice(0,5);});if(x.length)a=(a?a+'; ':'')+'ещё в '+x.join(', ');return a||'Нет';}
-function remindText(e,n){if(!e)return'Одно напоминание';if(!n)return'Каждые '+e+' мин, пока не выполню';return n+' '+plural(n,'раз','раза','раз')+' с шагом '+e+' мин';}
+function remindText(e,n){if(!e)return'Одно напоминание';if(!n)return'Каждые '+e+' мин, пока не выполню';return 'После первого — ещё '+n+' '+plural(n,'раз','раза','раз')+' с шагом '+e+' мин';}
 var TASK_WRITING=new Set(),pendingPlanEdit=new Map();
 function hasScheduleFields(fields){
   return ['due_date','due_time','recur','recur_n','recur_days','rule'].some(function(k){return Object.prototype.hasOwnProperty.call(fields,k);});
@@ -860,6 +860,41 @@ function taskQuietTimes(t){
   if(t.due_date&&t.due_time)times.push(t.due_time);
   return Array.from(new Set(times.map(quietMinute).filter(Boolean))).sort();
 }
+// Same wall-clock slots as SyncModel and push: the cap excludes the first
+// reminder. A skipped slot still counts; a repeat never rolls past midnight.
+function repeatWindow(t){
+  var step=Number(t.remind_every),limit=Number(t.remind_times||0);
+  if(!t.due_date||t.due_date<T()||!t.due_time||t.done||t.archived_at||
+    ['pending','archived','declined','done'].includes(t.status)||t.assignee&&t.assignee!==ME||
+    !Number.isSafeInteger(step)||step<1||!Number.isSafeInteger(limit)||limit<0)return null;
+  var start=parseTime(String(t.due_time).slice(0,5));
+  if(!start)return null;
+  var base=Number(start.slice(0,2))*60+Number(start.slice(3)),room=Math.floor((1439-base)/step);
+  var count=limit?Math.min(limit,room):room,slots=new Set([start]),duplicate=false;
+  for(var i=1;i<=count;i++){
+    var at=base+step*i;
+    slots.add(pad(Math.floor(at/60))+':'+pad(at%60));
+  }
+  reminderTimes(t.remind_at||[]).forEach(function(time){
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return;
+    if(slots.has(time))duplicate=true;
+    slots.add(time);
+  });
+  var allowed=[],quiet=[];
+  Array.from(slots).sort().forEach(function(time){(quietMinute(time)?quiet:allowed).push(time);});
+  return {allowed:allowed,quiet:quiet,duplicate:duplicate,cut:limit?limit-count:0};
+}
+function repeatPreview(t){
+  var r=repeatWindow(t);if(!r)return '';
+  function times(rows){
+    return rows.slice(0,4).join(', ')+(rows.length>4?' и ещё '+(rows.length-4):'');
+  }
+  var facts=[r.allowed.length?'По расписанию: '+times(r.allowed):'Все напоминания попадают в тихие часы'];
+  if(r.quiet.length&&r.allowed.length)facts.push('В тихие часы пропускаются: '+times(r.quiet));
+  if(r.cut)facts.push('За пределами дня: '+r.cut+' из '+Number(t.remind_times)+'. Эти повторы не переносятся');
+  if(r.duplicate)facts.push('Совпадающие напоминания считаются один раз');
+  return '<div class="sum repeat-preview"><b>В день плана, пока задача не выполнена</b><span>'+facts.map(esc).join('</span><span>')+'</span></div>';
+}
 function taskReminderSummary(t){
   var quiet=taskQuietTimes(t);
   return remindAll(t)+(quiet.length?' · Тихие часы: без уведомления в '+quiet.join(', '):'');
@@ -896,6 +931,11 @@ function quickPreview(value){
   if(p.title&&p.due_date&&!hiddenTask(p)&&(p.due_time||dayLimits(p.due_date))){
     var impact=planImpact(p,p.due_date,impactOthers(p));
     alerts=impact.alerts;
+  }
+  if(p.remind_times>0&&p.remind_every>0&&p.due_time){
+    var repeats=repeatWindow(p);
+    if(repeats&&repeats.cut)alerts.push('Повторы за пределами дня: '+repeats.cut);
+    if(repeats&&repeats.quiet.length&&!quietMinute(p.due_time))alerts.push('Пропуски в тихие часы: '+repeats.quiet.length);
   }
   warning=[warning,taskQuietHint(p.due_time),alerts.join(' · ')].filter(Boolean).join(' ');
   return '<b>'+esc(p.title||'Добавь название')+'</b><span>'+esc(bits.join(' · '))+'</span>'+
@@ -2941,7 +2981,7 @@ function taskDetail(t){
   var hf='<div class="fields">'+rows.map(function(r){return '<div class="fr">'+I(r[0])+'<span>'+r[1]+'</span><b style="font-weight:500;text-align:right">'+esc(r[2])+'</b></div>';}).join('')+'</div>';
   var hd='';if(t.details)hd='<div style="white-space:pre-line;line-height:1.5">'+esc(t.details)+'</div>';
   var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+subs.map(function(s){return '<div class="si'+(s.done?' done':'')+'"><button class="sbox'+(s.done?' on':'')+'" data-a="subChk" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'">'+(s.done?I('check'):'')+'</button><span>'+esc(s.t)+'</span><button class="x" data-a="subDel" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="Удалить пункт">'+I('x')+'</button></div>';}).join('')+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
-  h+=hsub+hf+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
+  h+=hsub+hf+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
   var cm=D.comments[t.id];
   h+='<div><div class="gl">Комментарии</div>'+(cm?cm.map(function(c){return '<div class="cmt" style="margin-bottom:10px"><span class="av">'+esc(pname(c.user_id).slice(0,1))+'</span><div><small>'+esc(pname(c.user_id))+' · '+new Date(c.created_at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small><br>'+esc(c.body)+'</div></div>';}).join('')||'<div class="muted" style="font-size:14px;margin-bottom:8px">Пока нет</div>':'<div class="muted" style="font-size:14px">Загружаю…</div>')+'<form class="inrow" data-cform="'+t.id+'">'+FORMUI.line('class="fld" name="c" placeholder="Комментарий" aria-label="Комментарий"',detailDraft(t.id,'comment').text)+'<button class="btn" aria-label="Отправить комментарий">'+I('send')+'</button></form></div>';
   if(!cm)loadComments(t.id);
@@ -3270,9 +3310,10 @@ function taskForm(d){
     h+=timeChoice('Время','due_time',d.due_time,['08:00','09:00','12:00','15:00','18:00','21:00'],'Без времени','Можно вписать своё: 7, 730 или 7:30');
     if(d.due_time){
       h+=chips('Повторять напоминание',[0,5,10,15,30,60].map(function(x){return[x,x?x+' мин':'Нет'];}),d.remind_every,'remind_every','',customChip('remind_every',d.remind_every,[0,5,10,15,30,60],'мин'));
-      if(d.remind_every)h+=chips('Сколько раз',[2,3,5,10,0].map(function(x){return[x,x?x+' '+plural(x,'раз','раза','раз'):'Пока не выполню'];}),d.remind_times,'remind_times','Тихие часы: с '+SET.quiet.from+' до '+SET.quiet.to+'. Меняется в настройках.',customChip('remind_times',d.remind_times,[2,3,5,10,0],'раз'));
+      if(d.remind_every)h+=chips('Сколько повторов после первого сигнала',[2,3,5,10,0].map(function(x){return[x,x?x+' '+plural(x,'раз','раза','раз'):'Пока не выполню'];}),d.remind_times,'remind_times','Тихие часы: с '+SET.quiet.from+' до '+SET.quiet.to+'. Меняется в настройках.',customChip('remind_times',d.remind_times,[2,3,5,10,0],'раз'));
     }
     h+=remAtBlock(d,'Ещё напомнить в','Впиши время и нажми Enter. Например, 7, 8 и 9, чтобы напомнить три раза утром.');
+    h+=repeatPreview(d);
     h+=recurBlock(d);
   }else{
     h+=remAtBlock(d,'Напоминать каждый день в','Без плана, но с напоминаниями: будут приходить каждый день в эти часы, пока не отметишь задачу выполненной.');
