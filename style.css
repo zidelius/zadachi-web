@@ -560,7 +560,8 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .day-next{font-size:var(--text-card);line-height:1.35;overflow-wrap:anywhere}
 .growth-actions.goal-toolbar{margin:8px 0 14px}
 .growth-actions.goal-toolbar>.btn{flex:1 1 auto}
-.area-chips .fchip{max-width:90%;white-space:normal;overflow-wrap:anywhere;flex-shrink:0}
+.task-filters .fchip.on{text-decoration:underline;text-underline-offset:4px}
+.task-filters .fchip,.area-chips .fchip{max-width:90%;white-space:normal;overflow-wrap:anywhere;flex-shrink:0}
 .day-stage{overflow-wrap:anywhere}
 .goal-why{overflow-wrap:anywhere;line-height:1.45;margin:5px 0 10px;font-size:14px}
 .goal-why span{font-weight:600;opacity:.8;margin-right:5px}
