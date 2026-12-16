@@ -2348,8 +2348,8 @@ function assistantView(){
     });
     (m.moves||[]).forEach(function(mv,vi){var tk=findTask(mv.task_id);if(!tk||tk.owner!==ME)return;
       var stamp=mv.due_date===null?'снять день плана':asDay(mv.due_date)?'на '+dayWord(mv.due_date).toLowerCase():'некорректная дата';
-      var stale=mv._stale||!mv._before||tk.done,needsEditor=tk.recur&&tk.recur!=='none'||mv.due_date===null&&(tk.remind_at||[]).length;
-      h+='<div class="prop"><div style="flex:1;min-width:0"><b>'+esc(tk.title)+'</b><div class="meta"><span>'+I('move')+esc(stamp)+'</span>'+(mv.reason?'<span>'+esc(mv.reason)+'</span>':'')+'</div></div>'+(mv._done?'<span class="badge">перенесено</span>':needsEditor?'<span class="badge">Измени расписание в задаче</span>':stale?'<span class="badge">Нужно новое предложение</span>':'<button class="btn2" data-a="asMove" data-v="'+mi+':'+vi+'"'+(AS_TASK_MOVING.has(tk.id)?' disabled':'')+'>Перенести</button>')+'</div>';});
+      var stale=mv._stale||!mv._before||tk.done||!asMatchesDate(tk,mv._before),needsEditor=tk.recur&&tk.recur!=='none'||mv.due_date===null&&(tk.remind_at||[]).length;
+      h+='<div class="prop"><div style="flex:1;min-width:0"><b>'+esc(tk.title)+'</b><div class="meta"><span>'+I('move')+esc(stamp)+'</span>'+(mv.reason?'<span>'+esc(mv.reason)+'</span>':'')+'</div>'+(!stale&&!needsEditor&&!mv._done&&mv.due_date!==tk.due_date?planPreview(tk,mv.due_date,true):'')+'</div>'+(mv._done?'<span class="badge">перенесено</span>':needsEditor?'<span class="badge">Измени расписание в задаче</span>':stale?'<span class="badge">Нужно новое предложение</span>':'<button class="btn2" data-a="asMove" data-v="'+mi+':'+vi+'"'+(AS_TASK_MOVING.has(tk.id)?' disabled':'')+'>Перенести</button>')+'</div>';});
     if(window.HEALTH)h+=HEALTH.asCards(m,mi);
     if(m.plan_title&&window.PLANBOT)h+=PLANBOT.planFooter(m,mi);
     else if(open>1)h+='<button class="btn2" style="margin-top:8px" data-a="asAddAll" data-v="'+mi+'">Добавить все ('+open+')</button>';if(window.CYCLE)h+=CYCLE.footer(m,mi);
@@ -2442,6 +2442,10 @@ function asDay(v){
 function asTaskDate(t){
   return{due_date:t.due_date||null,due_time:t.due_time||null,recur:t.recur||'none'};
 }
+function asMatchesDate(task,before){
+  var current=asTaskDate(task);
+  return Object.keys(before).every(function(k){return current[k]===before[k];});
+}
 function asMoves(rows,baseline){
   if(!Array.isArray(rows))return[];
   return rows.filter(function(row){return row&&baseline.has(row.task_id);}).map(function(row){
@@ -2496,7 +2500,7 @@ async function asMoveTask(v){
   var f={due_date:mv.due_date};
   if(f.due_date===null)f.due_time=null;
   function applied(row){return row&&!row.done&&Object.keys(f).every(function(k){return asTaskDate(row)[k]===f[k];});}
-  function expected(row){return row&&!row.done&&Object.keys(mv._before).every(function(k){return asTaskDate(row)[k]===mv._before[k];});}
+  function expected(row){return row&&!row.done&&asMatchesDate(row,mv._before);}
   function stale(){mv._stale=true;asSave();toast('Задача уже изменилась. Попроси новое предложение.');}
   AS_TASK_MOVING.add(id);render();
   try{
@@ -3230,6 +3234,7 @@ function taskForm(d){
   if(!d.recur||d.recur==='none'||d.deadline_date)h+='<div><label><span class="gl">Крайний срок</span><input class="fld" type="date" id="d-deadline" value="'+esc(d.deadline_date||'')+'"></label><div id="deadline-hint" class="gh" aria-live="polite">'+deadlineHint(d)+'</div><div id="deadline-controls">'+deadlineControls(d)+'</div>'+'</div>';
   else h+='<p class="gh">У серии есть расписание. Отдельный крайний срок задаётся у разовой задачи.</p>';
   h+='<label><span class="gl">Оценка времени, минут</span><input class="fld" id="d-estimate" type="number" min="1" max="1440" step="1" value="'+esc(d.estimate_min==null?'':d.estimate_min)+'" inputmode="numeric" placeholder="Необязательно"></label>';
+  h+='<div id="task-impact" aria-live="polite">'+planPreview(d,d.due_date,false)+'</div>';
   if(d.due_date){
     h+=timeChoice('Время','due_time',d.due_time,['08:00','09:00','12:00','15:00','18:00','21:00'],'Без времени','Можно вписать своё: 7, 730 или 7:30');
     if(d.due_time){
@@ -3449,22 +3454,38 @@ function moveEstimatePicker(s){
       return '<button type="button" data-a="moveEstimate" data-v="'+n+'" aria-pressed="'+(value===n)+'">'+n+'</button>';
     }).join('')+'</div>'+(value?'<p class="gh" role="status">Сохраню '+value+' мин при выборе дня. <button class="link" type="button" data-a="moveEstimate" data-v="clear">Сбросить</button></p>':'')+'</div>';
 }
+function planImpact(t,day,others){
+  var today=T(),clock=nowHM(),limits=dayLimits(day);
+  var p=DAYPLAN.moveImpact(t,others,day,limits);
+  var facts=[],alerts=[];
+  var outside=others.filter(function(x){return x.deadline_date===day&&x.due_date!==day;}).length;
+  if(p.known)facts.push('По оценкам: '+p.known+' мин');
+  if(p.unknown)facts.push('Без оценки: '+p.unknown);
+  if(p.capacity!==null){
+    facts.push('Доступно: '+p.capacity+' мин');
+    if(p.known>p.capacity)alerts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
+  }
+  if(outside)facts.push('Сроков вне плана: '+outside);
+  if(day===today&&t.due_time&&t.due_time.slice(0,5)<clock)alerts.push('Время начала уже прошло');
+  if(p.conflict)alerts.push(p.conflict.sameStart?'Одинаковое начало':p.conflict.minutes?'Пересечение: '+p.conflict.minutes+' мин':'Пересечение по времени');
+  return {facts:facts,alerts:alerts,limits:limits};
+}
+function impactOthers(t){
+  return myTasks().filter(function(x){return !x.done&&!hiddenTask(x)&&x.id!==t.id;});
+}
+function planPreview(t,day,assistant){
+  if(!asDay(day)||!mineVisible(t)||t.done||hiddenTask(t))return '';
+  var others=impactOthers(t),impact=planImpact(t,day,others),alerts=impact.alerts;
+  if(assistant&&asDay(t.deadline_date)&&day>t.deadline_date)alerts.push('После срока: '+esc(deadlineDate(t.deadline_date)));
+  if(!impact.limits&&!alerts.length&&impact.facts.length<2&&!assistant&&!others.some(function(x){return x.due_date===day;}))return '';
+  if(impact.limits&&+impact.limits.rest)impact.facts.push('На отдых: '+Number(impact.limits.rest)+' мин');
+  return '<span class="move-impact"><span>День с этой задачей · '+impact.facts.join(' · ')+'</span>'+
+    (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
+}
 function compareMoveDays(t,choices){
-  var today=T(),clock=nowHM();
-  var others=myTasks().filter(function(x){return !x.done&&!hiddenTask(x)&&x.id!==t.id;});
+  var today=T(),others=impactOthers(t);
   choices.forEach(function(option){
-    var day=addDays(today,+option[0]),p=DAYPLAN.moveImpact(t,others,day,dayLimits(day));
-    var facts=[],alerts=[];
-    var outside=others.filter(function(x){return x.deadline_date===day&&x.due_date!==day;}).length;
-    if(p.known)facts.push('По оценкам: '+p.known+' мин');
-    if(p.unknown)facts.push('Без оценки: '+p.unknown);
-    if(p.capacity!==null){
-      facts.push('Доступно: '+p.capacity+' мин');
-      if(p.known>p.capacity)alerts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
-    }
-    if(outside)facts.push('Сроков вне плана: '+outside);
-    if(day===today&&t.due_time&&t.due_time.slice(0,5)<clock)alerts.push('Время начала уже прошло');
-    if(p.conflict)alerts.push(p.conflict.sameStart?'Одинаковое начало':p.conflict.minutes?'Пересечение: '+p.conflict.minutes+' мин':'Пересечение по времени');
+    var day=addDays(today,+option[0]),impact=planImpact(t,day,others),facts=impact.facts,alerts=impact.alerts;
     option[1]='<span class="move-impact"><b>'+option[1]+(day===t.due_date?' · уже в плане':'')+'</b><span>'+facts.join(' · ')+'</span>'+
       (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
   });
@@ -3573,7 +3594,7 @@ function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
-  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var sn=root.querySelector('#s-name');if(sn)sn.addEventListener('change',function(){var v=sn.value.trim();var me=prof(ME);if(me)me.name=v;q(sb.from('profiles').update({name:v}).eq('id',ME)).then(function(){render();toast('Имя сохранено');}).catch(err);});
   root.querySelectorAll('input[data-tin]').forEach(function(el){if(true)return;
     var done=false;function apply(){if(done)return;var raw=el.value.trim(),k=el.getAttribute('data-tin');if(!raw)return;var v=parseTime(raw);
