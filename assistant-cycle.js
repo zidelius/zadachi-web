@@ -198,7 +198,7 @@
   function refs(g,kind){
     return g?(kind==='habit'?g.link_habit_ids||[]:goalTasks(g)).map(function(id){return own(kind==='habit'?X.D.habits:X.D.tasks,id);}).filter(Boolean):[];
   }
-  function actionable(t){return !!(t&&t.owner===X.ME&&!t.done&&t.status!=='declined'&&t.status!=='pending'&&(!t.assignee||t.assignee===X.ME));}
+  function actionable(t){return !!(t&&t.owner===X.ME&&!X.hiddenTask(t)&&!t.done&&t.status!=='declined'&&t.status!=='pending'&&(!t.assignee||t.assignee===X.ME));}
   function taskTiming(t){
     return (t.due_date?'План: '+X.fmtDM(t.due_date):'Без дня в плане')+(t.deadline_date?' · Срок: '+X.fmtDM(t.deadline_date):'');
   }
@@ -249,7 +249,7 @@
       (step.error?'<p class="err" role="alert">'+E(step.error)+'</p>':'')+
       (choices.length&&!pending?'<form id="cycle-step-link"><div class="cycle-start-fields"><label for="cycle-step-existing"><span>Есть подходящая задача?</span><select id="cycle-step-existing" name="task" class="fld" required'+locked+'><option value="">Выбрать существующую задачу</option>'+choices.map(function(t){return '<option value="'+E(t.id)+'"'+(t.id===display?' selected':'')+'>'+E(t.title+' · '+taskTiming(t))+'</option>';}).join('')+'</select></label></div><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать с целью</button></div><p class="muted">Дата и другие настройки выбранной задачи не изменятся.</p></form>':'')+
       (choices.length&&!pending?'<details class="cycle-advanced"'+(step.newOpen?' open':'')+'><summary>Создать новую задачу</summary>':'')+
-      '<form id="cycle-step-create">'+(pending?'<p class="muted">'+(known?'Задача уже сохранена. Проверь связь с целью.':'Проверь сохранение уже отправленной задачи. Повтор не создаст копию.')+'</p><p><b>'+E(known?known.title:pending.title)+'</b>'+(known?E(' · '+taskTiming(known)):pending.day?' · '+E(X.fmtDM(pending.day)):'')+'</p>':
+      '<form id="cycle-step-create">'+(pending?'<p class="muted">'+(known?'Задача уже сохранена. Проверь связь с целью.':'Проверь сохранение уже отправленной задачи. Повтор не создаст копию.')+'</p><p><b>'+E(known&&X.hiddenTask(known)?'Задача в скрытом списке':known?known.title:pending.title)+'</b>'+(known?(X.hiddenTask(known)?'':E(' · '+taskTiming(known))):pending.day?' · '+E(X.fmtDM(pending.day)):'')+'</p>':
       '<div class="cycle-start-fields"><label for="cycle-step-new"><span>Что сделать</span>'+FORMUI.line('id="cycle-step-new" name="title" class="fld" maxlength="200" required'+locked,step.title)+'</label><label for="cycle-step-day"><span>День выполнения (необязательно)</span><input id="cycle-step-day" name="day" type="date" class="fld" min="'+E(X.T())+'" value="'+E(step.day)+'"'+locked+'></label></div>')+
       '<div class="cycle-actions"><button type="submit" class="'+(choices.length&&!pending?'btn2':'btn')+'"'+locked+'>'+E(step.saving?'Сохраняю…':pending?'Проверить и связать':'Добавить задачу')+'</button></div></form>'+(choices.length&&!pending?'</details>':'')+'</section>';
   }
@@ -299,9 +299,12 @@
   function stage(n,title,body,actions,extra){
     return '<article class="cycle-stage"><div class="cycle-index">'+n+'</div><h2>'+title+'</h2><p>'+E(body)+'</p>'+(extra||'')+'<div class="cycle-actions">'+actions+'</div></article>';
   }
+  function visibleTask(id){
+    var task=own(X.D.tasks,id);return task&&!X.hiddenTask(task)?task:null;
+  }
   function candidates(m,g){
     var ts=new Set(goalTasks(g)),hs=new Set(g.link_habit_ids||[]);
-    var tasks=[...new Set((m.tasks||[]).filter(function(t){return t._added&&t._createdId&&own(X.D.tasks,t._createdId)&&!ts.has(t._createdId);}).map(function(t){return t._createdId;}))];
+    var tasks=[...new Set((m.tasks||[]).filter(function(t){return t._added&&t._createdId&&visibleTask(t._createdId)&&!ts.has(t._createdId);}).map(function(t){return t._createdId;}))];
     var habits=[...new Set((m.entries||[]).filter(function(e){return e._done&&e._habitId&&own(X.D.habits,e._habitId)&&!hs.has(e._habitId);}).map(function(e){return e._habitId;}))];
     return{tasks:tasks,habits:habits};
   }
@@ -319,7 +322,7 @@
     var g=await X.q(X.sb.from('growth_goals').select('id,status,link_task_ids,link_habit_ids').eq('id',goalId).eq('owner',user).maybeSingle());
     if(X.ME!==user)throw new Error('Аккаунт изменился');
     if(!g||g.status!=='active')throw new Error('Цель больше не активна');
-    if(!ids.tasks.every(function(id){return own(X.D.tasks,id);})||!ids.habits.every(function(id){return own(X.D.habits,id);}))throw new Error('Часть записей больше недоступна');
+    if(!ids.tasks.every(visibleTask)||!ids.habits.every(function(id){return own(X.D.habits,id);}))throw new Error('Часть записей больше недоступна');
     var taskLinks=g.link_task_ids||[],habitLinks=g.link_habit_ids||[];
     var patch={link_task_ids:Array.from(new Set(taskLinks.concat(ids.tasks))),link_habit_ids:Array.from(new Set(habitLinks.concat(ids.habits)))};
     if(patch.link_task_ids.length===taskLinks.length&&patch.link_habit_ids.length===habitLinks.length){
