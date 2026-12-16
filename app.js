@@ -1234,7 +1234,8 @@ function taskRow(t,g){
   if(t.assignee&&t.assignee!==ME)m.push('<span>'+I('send')+esc(pname(t.assignee))+' · '+(t.status==='pending'?'ждёт':t.status==='declined'?'отклонено':t.done?'сделано':'принято')+'</span>');
   if(t.done&&t.done_by&&t.done_by!==ME)m.push('<span>сделал(а) '+esc(pname(t.done_by))+'</span>');
   var pr=t.prio?'<span class="prio p'+t.prio+'" aria-label="Приоритет '+t.prio+'"></span>':'';
-  return '<div class="task'+(UI.sel===t.id?' sel':'')+'" data-swipe="'+t.id+'"><button class="chk'+(t.done?' on':'')+(over?' over':'')+'" data-a="chk" data-id="'+t.id+'" aria-label="'+(t.done?'Вернуть в работу: ':'Выполнено: ')+esc(t.title)+'"><span>'+(t.done?I('check'):'')+'</span></button><button class="tb" data-a="open" data-lp="move" data-id="'+t.id+'"><span class="tt'+(t.done?' done':'')+'">'+esc(t.title)+'</span>'+(m.length&&!t.done?'<span class="meta">'+m.join('')+'</span>':'')+'</button>'+pr+'</div>';
+  var positionKey=[g,t.done?1:0,t.prio,t.due_date,t.due_time,t.deadline_date].join('|');
+  return '<div class="task'+(UI.sel===t.id?' sel':'')+'" data-plan-group="'+esc(positionKey)+'" data-swipe="'+t.id+'"><button class="chk'+(t.done?' on':'')+(over?' over':'')+'" data-a="chk" data-id="'+t.id+'" aria-label="'+(t.done?'Вернуть в работу: ':'Выполнено: ')+esc(t.title)+'"><span>'+(t.done?I('check'):'')+'</span></button><button class="tb" data-a="open" data-lp="move" data-id="'+t.id+'"><span class="tt'+(t.done?' done':'')+'">'+esc(t.title)+'</span>'+(m.length&&!t.done?'<span class="meta">'+m.join('')+'</span>':'')+'</button>'+pr+'</div>';
 }
 function sec(title,n,warn){return '<div class="sec'+(warn?' warn':'')+'"><h2>'+title+'</h2>'+(n?'<span class="n">'+n+'</span>':'')+'</div>';}
 function filterChips(){
@@ -2011,6 +2012,37 @@ function archiveView(){
 function mainContent(){
   switch(UI.view){case'cycle':return window.CYCLE?CYCLE.view():'';case'growth':return window.GROWTH?GROWTH.view():'<div class="empty">Раздел целей загружается. Обнови страницу.</div>';case'guide':return window.APPTOOLS?APPTOOLS.guide():'';case'inbox':return inboxView();case'calendar':return calView();case'diary':return diaryView();case'archive':return archiveView();case'habits':return habitsView();case'food':return window.HEALTH?HEALTH.foodView():'';case'fit':return window.HEALTH?HEALTH.fitView():'';case'well':return window.WELL?WELL.view():'';case'support':return window.WELL?WELL.supportView():'';case'notes':return notesView();case'more':return moreView();case'assistant':return assistantView();default:return tasksView();}
 }
+// Keep a visible row steady when sync or a plan change inserts content above it.
+// Sample the viewport, not every task in a long list. Ignore rows moved to another group.
+function listScroller(main,pc){return pc?main:(document.scrollingElement||document.documentElement);}
+function captureListPosition(main,pc,key){
+  if(!main||!key||main._listKey!==key||!document.elementsFromPoint)return null;
+  var sc=listScroller(main,pc);
+  if(sc.scrollTop<1)return null;
+  var box=main.getBoundingClientRect(),height=pc?main.clientHeight:window.innerHeight;
+  var x=box.left+box.width/2,anchors=new Map();
+  [0.15,0.35,0.55,0.72].forEach(function(f){
+    var y=(pc?box.top:0)+height*f;
+    var row=document.elementsFromPoint(x,y).find(function(el){return el.matches('.task[data-swipe]')&&main.contains(el);});
+    if(row)anchors.set(row.dataset.swipe,{top:row.getBoundingClientRect().top,group:row.dataset.planGroup});
+  });
+  return anchors.size?anchors:null;
+}
+function restoreListPosition(main,pc,anchors){
+  if(!anchors)return;
+  var shifts=[];
+  main.querySelectorAll('.task[data-swipe]').forEach(function(row){
+    var a=anchors.get(row.dataset.swipe);
+    if(!a||row.dataset.planGroup!==a.group)return;
+    var box=row.getBoundingClientRect();
+    if(box.height)shifts.push(box.top-a.top);
+  });
+  if(!shifts.length)return;
+  shifts.sort(function(a,b){return a-b;});
+  var delta=shifts[Math.floor(shifts.length/2)];
+  if(shifts.length===2&&Math.abs(shifts[0]-shifts[1])>1)delta=Math.abs(shifts[0])<Math.abs(shifts[1])?shifts[0]:shifts[1];
+  if(Math.abs(delta)>=1)listScroller(main,pc).scrollTop+=delta;
+}
 function render(){
   if(!appReady())return;
   if(UI.view!=='assistant')sourceDraft=null;
@@ -2018,6 +2050,9 @@ function render(){
   var app=document.getElementById('app');
   app.querySelectorAll('details[data-day-fold]').forEach(rememberDayFold);
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
+  var listRoute=UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
+  var listKey=listRoute?JSON.stringify([listRoute,pc,UI.taskQuery,displayedDay]):null;
+  var position=captureListPosition(mainEl,pc,listKey);
   var chatState=asCapture(),chatOpen=!RECOVERY_MODE&&UI.view==='assistant'&&SET.assistant;
   if(AS.observer){AS.observer.disconnect();AS.observer=null;}
   document.body.classList.toggle('chat-open',!!chatOpen);if(!chatOpen)document.body.classList.remove('as-keyboard');
@@ -2031,7 +2066,13 @@ function render(){
   var fab=UI.view==='calendar'||UI.view==='tasks'&&(UI.tasksMode!=='today'||UI.filter!=='all');
   app.innerHTML='<div class="shell">'+(pc?'<aside class="side">'+sidebar()+'</aside>':'')+'<main class="main'+(chatOpen?' chat-main':'')+'"><div class="wrap'+(chatOpen?' chat-wrap':'')+'">'+(RECOVERY_MODE?'<p class="recovery-note"><b>Резервная версия.</b> ИИ временно выключен. Записи доступны, настройки напоминаний сохранены.</p>':'')+mainContent()+'</div></main>'+detail+'</div>'+(pc?'':bottomNav()+(fab?'<button class="fab" data-a="add" aria-label="Новая задача">'+I('plus')+'</button>':''));
   if(window.CYCLE)CYCLE.decorate(app);
-  var m2=app.querySelector('.main');if(m2)m2.scrollTop=scroll;
+  var m2=app.querySelector('.main');if(m2){
+    m2._listKey=listKey;
+    if(listKey&&mainEl&&mainEl._listRoute!==listRoute)listScroller(m2,pc).scrollTop=0;
+    else m2.scrollTop=scroll;
+    m2._listRoute=listRoute;
+    restoreListPosition(m2,pc,position);
+  }
   bindMain();
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
     if(el){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
