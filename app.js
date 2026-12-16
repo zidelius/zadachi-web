@@ -745,7 +745,7 @@ function myTasks(){return D.tasks.filter(mineVisible);}
 function quickDeadline(word){
   var today=T(),offset=['сегодня','завтра','послезавтра'].indexOf(word);
   if(offset>=0)return addDays(today,offset);
-  var weekdays=[/^понедельник[а]?$/, /^вторник[а]?$/, /^сред[ауы]$/, /^четверг[а]?$/, /^пятниц[ауы]$/, /^суббот[ауы]$/, /^воскресень[ея]$/];
+  var weekdays=[/^понедельник[ау]?$/, /^вторник[ау]?$/, /^сред[ауые]$/, /^четверг[ау]?$/, /^пятниц[ауые]$/, /^суббот[ауые]$/, /^воскресень[еяю]$/];
   var i=weekdays.findIndex(function(re){return re.test(word);});
   if(i>=0)return addDays(today,(i-dow(today)+7)%7||7);
   var dm=word.match(/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?$/);
@@ -756,10 +756,16 @@ function quickDeadline(word){
 }
 function quickMeta(raw){
   var deadline=null,minutes=null,prio=0;
-  var s=raw.replace(/(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|до\s+)([а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?=[\s,;.!?]|$)/giu,function(all,sep,day){
+  var s=raw.replace(/(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|(?:до|к|не\s+позднее)\s+)([а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+((?:в\s+)?\d{1,2}:\d{2}|в\s+\d{1,2}|в\s+(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))?(?=[\s,;.!?]|$)/giu,function(all,sep,day,limit){
     var value=quickDeadline(day.toLowerCase());
     if(!value||deadline)return all;
-    deadline=value;return ' ';
+    deadline=value;
+    if(!limit)return ' ';
+    var clock=limit.replace(/^в\s+/i,'').replace(/^[а-яё]+/i,function(word){
+      var hour=['','один','два','три','четыре','пять','шесть','семь','восемь','девять','десять','одиннадцать','двенадцать'].indexOf(word.toLowerCase());
+      return hour>0?String(hour):word;
+    });
+    return ' до '+clock+' ';
   });
   s=s.replace(/(^|[\s,;])(?:оценка|длительность|займ[её]т)\s*[:—-]?\s*(\d{1,4})\s*(мин(?:ут[аы]?)?|ч(?:ас(?:а|ов)?)?)(?=[\s,;.!?]|$)/giu,function(all,sep,n,u){
     var v=+n*(/^ч/i.test(u)?60:1);
@@ -774,6 +780,7 @@ function quickMeta(raw){
   if(deadline||minutes||prio)s=s.replace(/(?:[,;]\s*)+[.!?]?\s*$/g,'').replace(/[,;]\s*(?=[,;])/g,'');
   return {text:s,deadline:deadline,minutes:minutes,prio:prio};
 }
+function quickLimit(title){return /(^|[\s,;])(?:до|к|не\s+позднее|срок|дедлайн)\s+(?:\d{1,2}:\d\d|\d{1,2}(?=\s*$|\s+(?:утра|вечера|дня|ночи))|[а-яё]+\s+(?:утра|вечера|дня|ночи))/i.test(title);}
 function quickPreview(value){
   var p=parseQuick(value),bits=[];
   if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:''));
@@ -781,7 +788,7 @@ function quickPreview(value){
   if(p.estimate_min)bits.push(p.estimate_min+' мин');
   if(p.prio)bits.push(['','Важно','Очень важно','Срочно'][p.prio]);
   if(p.recur!=='none')bits.push('Повтор: '+recurText(p));
-  if(/(^|\s)до\s+\d{1,2}:\d\d/i.test(p.title))bits.push('Время после «до» осталось в названии, без напоминания');
+  if(quickLimit(p.title))bits.push('Время срока осталось в названии, без отдельного напоминания');
   if(!bits.length)return '';
   var warning=p.deadline_date&&p.recur!=='none'?'Выбери срок или повтор в карточке.':
     p.deadline_date&&p.due_date>p.deadline_date?'План позже срока. Проверь даты.':'';
@@ -795,10 +802,13 @@ function parseQuick(s){
   var meta=quickMeta(s.trim()),t=meta.text.trim(),date=null,time=null,m,rec=null,rule=null;
   t=t.replace(/(^|\s)(сегодня|завтра|послезавтра|утра|вечера|ночи|дня|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|\d{1,2}:\d{2})[,;.!?](?=\s|$)/gi,'$1$2 ');
   t=t.replace(/(^|\s)(?:план(?:\s+на)?|на)\s+(сегодня|завтра|послезавтра)(?=\s|$)/gi,'$1$2');
-  var weekly=t.match(/(^|\s)по\s+(понедельникам|вторникам|средам|четвергам|пятницам|субботам|воскресеньям)(?=[\s,;.]|$)/i);
+  var dayNames=['понедельникам','вторникам','средам','четвергам','пятницам','субботам','воскресеньям'];
+  var weekday='(?:'+dayNames.join('|')+')';
+  var weekly=t.match(new RegExp('(^|\\s)по\\s+('+weekday+'(?:(?:\\s*,\\s*|\\s+и\\s+)(?:по\\s+)?'+weekday+')*)(?=[\\s,;.!?]|$)','i'));
   if(weekly){
-    var wd=['понедельникам','вторникам','средам','четвергам','пятницам','субботам','воскресеньям'].indexOf(weekly[2].toLowerCase());
-    date=addDays(T(),(wd-dow(T())+7)%7);rec='custom';rule={unit:'week',every:1,days:[wd],mode:'date',nth:1,wd:wd,from:'date'};
+    var selected=dayNames.map(function(name,i){return weekly[2].toLowerCase().includes(name)?i:-1;}).filter(function(i){return i>=0;});
+    var start=T(),offset=Math.min.apply(null,selected.map(function(i){return (i-dow(start)+7)%7;}));
+    date=addDays(start,offset);var wd=dow(date);rec='custom';rule={unit:'week',every:1,days:selected,mode:'date',nth:1,wd:wd,from:'date'};
     t=t.replace(weekly[0],' ');
   }
   var DAYRE=['понедельник','вторник','сред[ау]','четверг','пятниц[ау]','суббот[ау]','воскресенье'];
@@ -813,7 +823,7 @@ function parseQuick(s){
   // A time limit is not a planned start. Preserve it in the title until timed deadlines are supported.
   var protectedTimes=[],marker='§';
   while(t.includes(marker))marker+='§';
-  t=t.replace(/(^|\s)((?:до|срок|дедлайн)\s+(\d{1,2}(?:[:.]\d{1,2})?|одиннадцати|двенадцати|одного|двух|тр[её]х|четыр[её]х|пяти|шести|семи|восьми|девяти|десяти))(?=\s|$|[,;.!?])/gi,function(all,sep,part){
+  t=t.replace(/(^|\s)((?:до|к|не\s+позднее|срок|дедлайн)\s+(\d{1,2}(?:[:.]\d{1,2})?|одиннадцати|двенадцати|одного|двух|тр[её]х|четыр[её]х|пяти|шести|семи|восьми|девяти|десяти|(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))(?=\s|$|[,;.!?])/gi,function(all,sep,part){
     protectedTimes.push(part);return sep+marker;
   });
   var NUMW={'час':1,'один':1,'одиннадцать':11,'два':2,'двенадцать':12,'три':3,'четыре':4,'пять':5,'шесть':6,'семь':7,'восемь':8,'девять':9,'десять':10};
@@ -2090,7 +2100,7 @@ async function submitCapture(value,force){
   if(!owner||!value||Capture.working)return;
   var p=parseQuick(value);if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(p.deadline_date&&p.recur!=='none'){openQuickDetails(value,force);return;}
-  if(!p.due_date&&scope!=='inbox'){var dd={};defaultsInto(dd);p.due_date=dd.due_date;if(!p.due_time){p.due_time=dd.due_time;p.remind_every=dd.due_time?dd.remind_every:0;p.remind_times=dd.remind_times;}}
+  if(!p.due_date&&!p.deadline_date&&!quickLimit(p.title)&&scope!=='inbox'){var dd={};defaultsInto(dd);p.due_date=dd.due_date;if(!p.due_time){p.due_time=dd.due_time;p.remind_every=dd.due_time?dd.remind_every:0;p.remind_times=dd.remind_times;}}
   if(p.recur!=='none'&&!p.due_date)p.due_date=T();
   if(scope==='tasks'&&filter!=='all')p.list_id=filter;
   Capture.working=true;
@@ -2165,7 +2175,7 @@ async function loadComments(id){
 function taskActions(t){
   if(t.assignee===ME&&t.owner!==ME&&t.status==='pending')return '<div class="row2"><button class="btn" data-a="accept" data-id="'+t.id+'">Принять</button><button class="btn2" data-a="decline" data-id="'+t.id+'">Отклонить</button></div>';
   var h='<button class="btn" data-a="chk" data-id="'+t.id+'">'+(t.done?'Вернуть в работу':I('check')+'Выполнено')+'</button><div class="row2">';
-  if(!t.done)h+='<button class="btn2" data-a="moveOpen" data-id="'+t.id+'">'+I('move')+(t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести':'Запланировать')+'</button>';
+  if(!t.done)h+='<button class="btn2" data-a="moveOpen" data-id="'+t.id+'">'+I('move')+(t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести':'В план')+'</button>';
   h+='<button class="btn2" data-a="edit" data-id="'+t.id+'">'+I('edit')+'Изменить</button>';
   if(t.owner===ME&&others().length)h+='<button class="btn2" data-a="sendOpen" data-id="'+t.id+'">'+I('send')+(t.assignee&&t.assignee!==ME?'Кому':'Отправить')+'</button>';
   if(t.owner===ME)h+='<button class="btn2" data-a="del" data-id="'+t.id+'">В архив</button>';
@@ -2704,7 +2714,7 @@ function openQuickDetails(value,force){
   if(p.deadline_date)extra.deadline_date=p.deadline_date;
   if(p.estimate_min)extra.estimate_min=p.estimate_min;
   if(p.prio)extra.prio=p.prio;
-  if(p.due_date){extra.due_date=p.due_date;extra.due_time=p.due_time;}
+  if(p.due_date||p.deadline_date||quickLimit(p.title)){extra.due_date=p.due_date;extra.due_time=p.due_time;if(!p.due_time)extra.remind_every=extra.remind_times=0;}
   if(p.recur!=='none'){extra.recur=p.recur;extra.rule=p.rule;extra.due_date=p.due_date||T();}
   openAdd(p.title,extra);saveDraft(true);
 }
