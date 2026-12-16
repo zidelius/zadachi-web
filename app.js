@@ -1330,6 +1330,14 @@ function flexiblePlanTask(p,excess,focusIds){
   });
   return best;
 }
+function dayOverlap(pair){
+  if(!pair)return '';
+  var label=pair.sameStart?'Два дела начинаются одновременно':pair.minutes?'Пересечение: '+pair.minutes+' мин по оценкам':'Второе дело начинается до расчётного конца первого';
+  return '<div class="day-warning day-overlap"><b>'+label+'</b>'+
+    [pair.first,pair.second].map(function(t){
+      return '<button type="button" class="day-goal" data-a="open" data-id="'+esc(t.id)+'">'+esc(t.due_time.slice(0,5))+' · '+esc(t.title)+'</button>';
+    }).join('')+'</div>';
+}
 function dayLoad(p,focusIds){
   var out='',hasPlan=!!p.planned.length,hasDue=!!p.deadlines.length;
   var dueWork=(hasPlan?'план и ':'')+'задачи с подошедшим сроком';
@@ -1473,7 +1481,7 @@ function todayView(){
   }
   if(p.capacity!==null)out+='<p class="gh">На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.</p>';
   if(PlanBudget.error)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
-  out+=dayLoad(p,focusIds)+'</section>';
+  out+=dayOverlap(p.overlap)+dayLoad(p,focusIds)+'</section>';
   if(p.deadlines.length){
     out+=sec('Срок подошёл · вне плана',String(p.deadlines.length),true);
     p.deadlines.forEach(function(t){out+=taskRow(t,'deadline');});
