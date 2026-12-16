@@ -94,8 +94,40 @@
   var UI={tab:'goals',showArchived:false,goal:null,practice:null,checkin:null,checkinDirty:{},checkinDrafts:{},checkinConflict:null,checkinPhase:''};
   function emptyGoal(){return{id:null,title:'',aspiration:'',domain:'skills',metric:'manual',target_value:'1',current_value:'0',unit:'раз',started_on:T(),due_day:'',note:'',link_list_ids:[],link_task_ids:[],link_habit_ids:[]};}
   function emptyPractice(){return{id:null,skill_name:'',goal_id:'',day:T(),minutes:'20',focus:'',result:''};}
+  // One new entry per form, kept only in the current user's session.
+  var held={};
+  function changedFields(d,base,fields){
+    return fields.some(function(k){return String(d[k]??'')!==String(base[k]??'');});
+  }
+  function goalHasInput(d){
+    var blank=emptyGoal();
+    return d&&(d.id||d.areaEdited||d.customArea||changedFields(d,blank,Object.keys(blank).filter(function(k){return k!=='domain';})));
+  }
+  function focusEntry(kind){
+    var e=document.getElementById(kind==='goal'?'gr-goal-title':'gr-practice-skill_name');
+    if(e){e.scrollIntoView?.({block:'center'});e.focus({preventScroll:true});}
+  }
+  function startEdit(kind,row){
+    var d=UI[kind],goal=kind==='goal',base=d?.base_goal||d?.base_practice;
+    if(base){
+      var fields=goal?Object.keys(emptyGoal()).concat('life_area'):Object.keys(emptyPractice());
+      var same=d.id===row.id;
+      if(same&&!d.editConflict&&!changedFields(row,base,fields)){focusEntry(kind);return false;}
+      if(changedFields(d,base,fields)&&!confirm(same?'Запись изменилась. Отменить свои правки и открыть свежую версию?':'Отменить несохранённые правки и открыть другую запись?'))return false;
+    }else if(d&&(goal?goalHasInput(d):practiceHasInput(d)||d.goal_id))held[kind]=d;
+    if(document.activeElement?.closest('[data-gr-form]'))document.activeElement.blur();
+    return true;
+  }
+  function finishEdit(kind){
+    if(held[kind]){UI[kind]=held[kind];delete held[kind];return;}
+    if(kind==='practice'){UI.practice=emptyPractice();return;}
+    UI.goal=emptyGoal();if(areaFilter)changeArea(UI.goal,areaFilter);
+  }
+  function draftNotice(kind){
+    return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
+  }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   // A server can cap every response below the requested range. Advance by the
   // rows actually received. Never show a partial total after a failed page.
@@ -298,14 +330,14 @@
   }
   function goalForm(){
     var d=UI.goal||(UI.goal=emptyGoal());
-    return '<form class="growth-card growth-form" data-gr-form="goal"><h2 class="growth-wide">'+(d.id?'Изменить цель':'Новая цель')+'</h2>'+field('goal','title','Наблюдаемый результат',d.title,{wide:true,attrs:'required maxlength="160" placeholder="Например: сыграть песню без подсказок"'})+
+    return '<form class="growth-card growth-form" data-gr-form="goal"><h2 class="growth-wide">'+(d.id?'Изменить цель':'Новая цель')+'</h2>'+draftNotice('goal')+field('goal','title','Наблюдаемый результат',d.title,{wide:true,attrs:'required maxlength="160" placeholder="Например: сыграть песню без подсказок"'})+
       '<div class="growth-wide">'+field('goal','aspiration','Ради чего · необязательно',d.aspiration,{attrs:'maxlength="160" placeholder="Например: выступить со своей программой"'})+reuseWhy('gr-goal-aspiration',fieldDisabled('goal','aspiration'))+'</div>'+
       areaField(d)+select('goal','metric','Как считать прогресс',d.metric,[['manual','Я отмечаю измеренный результат'],['practice_minutes','Минуты из журнала практики']])+
       field('goal','target_value','Целевое значение',d.target_value,{attrs:'type="number" min="0.01" max="1000000" step="any" required'})+
       field('goal','unit','Единица результата',d.metric==='practice_minutes'?'мин':d.unit,{attrs:'maxlength="40"'+(d.metric==='practice_minutes'?' disabled':'')})+
       field('goal','current_value','Измеренный результат сейчас',d.metric==='practice_minutes'?'считается из практики':d.current_value,{attrs:d.metric==='practice_minutes'?'disabled':'type="number" min="0" max="10000000" step="any" required'})+
       field('goal','due_day','Ориентир по сроку — необязательно',d.due_day,{attrs:'type="date" min="'+d.started_on+'"'})+
-      area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear','Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
+      area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear',d.id?'Отменить редактирование':'Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
   }
   function goalLinks(g){
     var stages=projectSummary(g),h='';(g.link_task_ids||[]).forEach(function(id){var t=X.findStoredTask(id);if(t&&t.owner===X.ME)h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
@@ -374,7 +406,7 @@
   }
   function goalsView(){
     var controls=areaControls(),goals=G.goals.filter(function(g){return (UI.showArchived||g.status!=='archived')&&(!areaFilter||areaOf(g)===areaFilter);});
-    var draft=UI.goal,editing=draft?.id||draft?.title||draft?.note;
+    var draft=UI.goal,editing=goalHasInput(draft);
     return controls+'<div class="growth-actions goal-toolbar">'+
       (G.goalPending?'':button('grToForm',editing?'К черновику':'+ Новая цель',null,'btn'))+
       button('grArchive',UI.showArchived?'Скрыть архив':'Архив')+'</div>'+
@@ -392,7 +424,7 @@
       '<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Проверяю…':'Проверить и при необходимости повторить')+'</button></div></form>';
   }
   function practiceView(){var d=UI.practice||(UI.practice=emptyPractice()),p=visiblePracticePending(),week=G.sessions.filter(function(s){return s.day>=X.addDays(T(),-6)&&s.day<=T();}),mins=week.reduce(function(n,s){return n+Number(s.minutes);},0);
-    var form=p?pendingPracticeForm(p):'<form class="growth-card growth-form" data-gr-form="practice"><h2 class="growth-wide">'+(d.id?'Исправить запись практики':'Записать реальную практику')+'</h2>'+field('practice','skill_name','Навык',d.skill_name,{attrs:'required maxlength="120" placeholder="Вокал, монтаж, язык…"'})+select('practice','goal_id','Связанная цель',d.goal_id,goalOptions(d.goal_id))+field('practice','day','Дата занятия',d.day,{attrs:'type="date" max="'+T()+'" required'})+field('practice','minutes','Сколько минут занимался',d.minutes,{attrs:'type="number" min="1" max="240" step="1" required'})+area('practice','focus','Что именно отрабатывал',d.focus)+area('practice','result','Что получилось и что пробовать дальше',d.result)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(d.id?'Сохранить исправление':'Записать занятие')+'</button>'+(d.id?button('grPracticeClear','Отменить редактирование'):'')+'</div><div class="growth-note growth-wide">Записывай фактическое время, не запланированное. Короткое занятие тоже учитывается; отдых не обнуляет накопленную практику.</div></form>';
+    var form=p?pendingPracticeForm(p):'<form class="growth-card growth-form" data-gr-form="practice"><h2 class="growth-wide">'+(d.id?'Исправить запись практики':'Записать реальную практику')+'</h2>'+draftNotice('practice')+field('practice','skill_name','Навык',d.skill_name,{attrs:'required maxlength="120" placeholder="Вокал, монтаж, язык…"'})+select('practice','goal_id','Связанная цель',d.goal_id,goalOptions(d.goal_id))+field('practice','day','Дата занятия',d.day,{attrs:'type="date" max="'+T()+'" required'})+field('practice','minutes','Сколько минут занимался',d.minutes,{attrs:'type="number" min="1" max="240" step="1" required'})+area('practice','focus','Что именно отрабатывал',d.focus)+area('practice','result','Что получилось и что пробовать дальше',d.result)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(d.id?'Сохранить исправление':'Записать занятие')+'</button>'+(d.id?button('grPracticeClear','Отменить редактирование'):'')+'</div><div class="growth-note growth-wide">Записывай фактическое время, не запланированное. Короткое занятие тоже учитывается; отдых не обнуляет накопленную практику.</div></form>';
     return '<div class="growth-stats"><div class="growth-stat"><b>'+mins+'</b><span>минут практики за 7 дней</span></div><div class="growth-stat"><b>'+week.length+'</b><span>записанных занятий</span></div></div>'+form+'<h2>Последние занятия</h2><div class="growth-grid">'+(G.sessions.slice(0,30).map(function(s){var goal=G.goals.find(function(g){return g.id===s.goal_id;});return '<article class="growth-card growth-log"><div class="meta">'+E(X.dayWord(s.day))+' · '+s.minutes+' мин'+(goal?' · '+E(goal.title):'')+'</div><b>'+E(s.skill_name)+'</b>'+(s.focus?'<p>'+E(s.focus)+'</p>':'')+(s.result?'<p class="muted">'+E(s.result)+'</p>':'')+(p?'' : '<div class="growth-actions">'+button('grPracticeEdit','Исправить',s.id)+button('grPracticeDelete','Удалить запись',s.id)+'</div>')+'</article>';}).join('')||'<div class="growth-empty">За последние 90 дней занятий пока не записано. Это отсутствие данных, а не оценка твоих навыков.</div>')+'</div>';
   }
   var CHECKIN_LABELS={sleep_hours:'Сон, часов',energy:'Энергия',stress:'Напряжение',win:'Что получилось',obstacle:'Что помешало',next_step:'Следующий шаг'};
@@ -687,6 +719,7 @@
     });
     var saved=await q(query.select().maybeSingle());
     if(!saved){
+      d.editConflict=true;
       await refreshAfterWrite(user,epoch);
       throw new Error('Цель или её связи уже изменились. Открой цель снова, чтобы не потерять новые данные.');
     }
@@ -740,9 +773,22 @@
         if(!pending){
           var row=practiceRow(d);
           if(d.id){
-            await q(sb.from('skill_sessions').update(row).eq('id',d.id).eq('owner',user).select('id').single());
+            var base=d.base_practice,changes={};
+            Object.keys(row).forEach(function(k){if(row[k]!==base[k])changes[k]=row[k];});
+            if(Object.keys(changes).length){
+              var update=sb.from('skill_sessions').update(changes).eq('id',d.id).eq('owner',user);
+              // Keep free text out of URL filters. Compare structured fields at write time.
+              ['minutes','day','goal_id'].forEach(function(k){
+                if(Object.hasOwn(changes,k))update=base[k]==null?update.is(k,null):update.eq(k,base[k]);
+              });
+              if(!await q(update.select('id').maybeSingle())){
+                if(!active())return;
+                d.editConflict=true;await refreshAfterWrite(user,epoch);
+                throw Error('Запись изменилась или удалена. Проверь журнал перед повторной правкой.');
+              }
+            }
             if(!active())return;
-            UI.practice=emptyPractice();X.toast('Практика записана');await refreshAfterWrite();return;
+            finishEdit('practice');X.toast('Практика записана');await refreshAfterWrite();return;
           }
           pending={id:crypto.randomUUID(),row:row};
           try{await submissionStorage(user,'add',pending);}
@@ -861,7 +907,7 @@
         await readGoalPending(user,epoch);
       }
       if(!active())return;
-      if(UI.goal===d){UI.goal=emptyGoal();if(areaFilter&&areaOf(d)!==areaFilter)areaFilter='';else if(areaFilter)changeArea(UI.goal,areaFilter);}
+      if(UI.goal===d){if(areaFilter&&areaOf(d)!==areaFilter)areaFilter='';finishEdit('goal');}
       X.toast('Цель сохранена');
       await refreshAfterWrite(user,epoch);
     }catch(e){if(active())X.err(e);}
@@ -953,7 +999,7 @@
     },
     grArea:function(name){
       areaFilter=name||'';
-      if(UI.goal&&!UI.goal.id&&!UI.goal.title&&!UI.goal.note&&!UI.goal.customArea&&!UI.goal.areaEdited){
+      if(UI.goal&&!goalHasInput(UI.goal)){
         if(name)changeArea(UI.goal,name);else changeArea(UI.goal,DOMAINS.skills);
       }
       X.render();
@@ -962,14 +1008,14 @@
     grGoalEdit:function(id){
       var goal=G.goals.find(function(g){return g.id===id;});if(!goal||G.saving)return;
       if(G.goalPending){X.toast('Сначала проверь предыдущую отправку цели.');return;}
-      var tasks=goal.link_task_ids||[],habits=goal.link_habit_ids||[],active=document.activeElement;
-      if(active&&active.closest('[data-gr-form="goal"]'))active.blur();
+      var tasks=goal.link_task_ids||[],habits=goal.link_habit_ids||[];
+      if(!startEdit('goal',goal))return;
       var base=Object.assign(emptyGoal(),goal,{link_task_ids:tasks.slice(),link_habit_ids:habits.slice()});
       UI.goal=Object.assign({},base,{link_task_ids:tasks.slice(),link_habit_ids:habits.slice(),base_goal:base,due_day:base.due_day||''});
       UI.tab='goals';X.render();
       setTimeout(function(){var e=document.getElementById('gr-goal-title');if(e){e.scrollIntoView?.({block:'center'});e.focus();}},0);
     },
-    grGoalClear:function(){if(G.saving||G.goalPending)return;UI.goal=emptyGoal();if(areaFilter)changeArea(UI.goal,areaFilter);X.render();},
+    grGoalClear:function(){if(G.saving||G.goalPending)return;finishEdit('goal');X.render();},
     grGoalState:async function(v){
       if(G.saving||!sameGrowthUser(X.ME))return;
       var user=currentUser(),epoch=G.epoch,token={},p=String(v).split(':');
@@ -992,7 +1038,7 @@
     grCheckinEdit:function(day){if(G.saving||!realDay(day))return;UI.tab='checkin';checkinFor(day);X.render();},
     grCheckinLookup:function(){if(!G.saving&&UI.checkin&&UI.checkinPhase==='error')return loadHistoricalCheckin(UI.checkin);},
     grCheckinUseSaved:useSavedCheckin,grCheckinKeepMine:function(){return saveCheckin(true);},
-    grPracticeEdit:function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s)return;UI.practice=Object.assign(emptyPractice(),s,{goal_id:s.goal_id||''});UI.tab='skills';X.render();},
+    grPracticeEdit:function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!startEdit('practice',s))return;UI.practice=Object.assign(emptyPractice(),s,{goal_id:s.goal_id||'',base_practice:Object.assign({},s)});UI.tab='skills';X.render();focusEntry('practice');},
     grPracticeForGoal:function(id){
       if(G.saving||G.user!==X.ME||!G.goals.some(function(g){return g.id===id&&g.owner===X.ME&&g.status==='active';}))return;
       if(visiblePracticePending()){UI.tab='skills';A.go('growth');return;}
@@ -1003,8 +1049,8 @@
       if(keep&&p.goal_id!==id)X.toast('Открытая запись не изменена. Сохрани её перед новой записью по цели.');
       var el=document.getElementById('gr-practice-skill_name');if(el)el.focus();
     },
-    grPracticeClear:function(){if(G.saving)return;UI.practice=emptyPractice();X.render();},
-    grPracticeDelete:async function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!confirm('Удалить запись «'+s.skill_name+'», '+s.minutes+' мин? Связанный счётчик минут будет пересчитан.'))return;G.saving=true;X.render();try{await q(sb.from('skill_sessions').delete().eq('id',id).eq('owner',currentUser()));if(UI.practice&&UI.practice.id===id)UI.practice=emptyPractice();await refreshAfterWrite();X.toast('Запись практики удалена');}catch(e){X.err(e);}finally{G.saving=false;X.render();}},
+    grPracticeClear:function(){if(G.saving)return;finishEdit('practice');X.render();},
+    grPracticeDelete:async function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!confirm('Удалить запись «'+s.skill_name+'», '+s.minutes+' мин? Связанный счётчик минут будет пересчитан.'))return;G.saving=true;X.render();try{await q(sb.from('skill_sessions').delete().eq('id',id).eq('owner',currentUser()));if(UI.practice&&UI.practice.id===id)finishEdit('practice');await refreshAfterWrite();X.toast('Запись практики удалена');}catch(e){X.err(e);}finally{G.saving=false;X.render();}},
     grOpenTask:function(id){if(!X.D.tasks.some(function(t){return t.id===id&&t.owner===X.ME;}))return;A.go('tasks');A.open(null,id);},grOpenHabit:function(id){if(!X.D.habits.some(function(h){return h.id===id&&h.owner===X.ME;}))return;A.go('habits');A.habOpen(null,id);},
     grReviewTask:async function(value){
       if(G.saving||!sameGrowthUser(X.ME)||!G.ok)return;
