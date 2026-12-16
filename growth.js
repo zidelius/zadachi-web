@@ -370,7 +370,7 @@
     var rows=projectStages(g),current=rows.find(function(s){return s.open.length;});
     var action=g.status==='active'?stageAction(current):null;
     var stages=projectSummary(rows,current,action),h='';(g.link_task_ids||[]).forEach(function(id){if(action?.id===id)return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME)h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
-    (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+(habit.finished?'в архиве':habit.paused?'пауза':X.cnt(habit,T())+'/'+X.tgt(habit)+' сегодня'),id,'chip');});
+    (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+E(X.habitToday?.(habit,T()).linked||'Открыть привычку'),id,'chip');});
     return h?stages+'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':stages||'<div class="growth-note">Пока без связанных задач и привычек. Добавь одно небольшое действие в настройках цели.</div>';
   }
   // Load on demand, independently of the main goals query (older servers still work).
@@ -1250,7 +1250,7 @@
     },
     grPracticeClear:function(){if(G.saving)return;finishEdit('practice');X.render();},
     grPracticeDelete:async function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!confirm('Удалить запись «'+s.skill_name+'», '+s.minutes+' мин? Связанный счётчик минут будет пересчитан.'))return;G.saving=true;X.render();try{await q(sb.from('skill_sessions').delete().eq('id',id).eq('owner',currentUser()));if(UI.practice&&UI.practice.id===id)finishEdit('practice');await refreshAfterWrite();X.toast('Запись практики удалена');}catch(e){X.err(e);}finally{G.saving=false;X.render();}},
-    grOpenTask:function(id){if(!X.D.tasks.some(function(t){return t.id===id&&t.owner===X.ME;}))return;if(!X.wide||X.wide())A.go('tasks');A.open(null,id);},grOpenHabit:function(id){if(!X.D.habits.some(function(h){return h.id===id&&h.owner===X.ME;}))return;A.go('habits');A.habOpen(null,id);},
+    grOpenTask:function(id){if(!X.D.tasks.some(function(t){return t.id===id&&t.owner===X.ME;}))return;if(!X.wide||X.wide())A.go('tasks');A.open(null,id);},grOpenHabit:function(id){if(!X.D.habits.some(function(h){return h.id===id&&h.owner===X.ME;}))return;A.habOpen(null,id);},
     grReviewTask:async function(value){
       if(G.saving||!sameGrowthUser(X.ME)||!G.ok)return;
       var existing=openReviewTask(),day=X.addDays(T(),7);
