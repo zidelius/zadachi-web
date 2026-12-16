@@ -251,14 +251,31 @@
     });
     return Array.from(ids);
   }
-  function projectSummary(g){
-    var stages=projectStages(g);
+  function stageAction(stage){
+    if(!stage)return null;
+    // Show one existing task, not a promise that it fits the rest of the day.
+    var plan=DAYPLAN.build(stage.open,T(),null,[],null,[],X.nowHM());
+    return plan.next||plan.carry[0]||stage.open.slice().sort(function(a,b){
+      return Number(!!a.due_date)-Number(!!b.due_date)||
+        String(a.due_date||'').localeCompare(String(b.due_date||''))||
+        DAYPLAN.priority(b)-DAYPLAN.priority(a)||
+        String(a.deadline_date||'9').localeCompare(String(b.deadline_date||'9'));
+    })[0];
+  }
+  function stageActionButton(t){
+    if(!t)return '';
+    var sub=DAYPLAN.firstIncomplete(t),minutes=DAYPLAN.minutes(t.estimate_min,1);
+    var plan=t.due_date?'План: '+X.dayWord(t.due_date)+(t.due_time?' в '+t.due_time.slice(0,5):''):'Без даты плана';
+    var meta=plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+(minutes?' · '+minutes+' мин':'');
+    return '<button type="button" class="btn2" data-a="grOpenTask" data-v="'+E(t.id)+'"><span>Задача этапа</span><b>'+E(t.title)+'</b>'+
+      (sub?'<span>Шаг: '+E(sub.t)+'</span>':'')+'<span>'+E(meta)+'</span></button>';
+  }
+  function projectSummary(stages,current,action){
     if(!stages.length)return '';
-    var current=stages.find(function(s){return s.open.length;});
     return '<div class="goal-stages"><b>Этапы · списки задач</b>'+stages.map(function(s){
       if(!s.list)return '<p class="growth-note">Этап '+s.number+' · список недоступен. Связь можно убрать в редакторе.</p>';
       var label=s.list.hidden?'Скрыт':!s.tasks.length?'Нет личных задач':s.open.length?'Осталось: '+s.open.length+' из '+s.tasks.length:'Личные задачи выполнены';
-      return '<button type="button" class="btn2" data-a="grProject" data-v="'+E(s.id)+'"><b>'+s.number+'. '+E(s.list.name)+'</b><span>'+(s===current?'Текущий этап · ':'')+label+'</span></button>';
+      return '<button type="button" class="btn2" data-a="grProject" data-v="'+E(s.id)+'"><b>'+s.number+'. '+E(s.list.name)+'</b><span>'+(s===current?'Текущий этап · ':'')+label+'</span></button>'+(s===current?stageActionButton(action):'');
     }).join('')+'</div>';
   }
   function projectDraft(d){
@@ -350,7 +367,9 @@
       area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear',d.id?'Отменить редактирование':'Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
   }
   function goalLinks(g){
-    var stages=projectSummary(g),h='';(g.link_task_ids||[]).forEach(function(id){var t=X.findStoredTask(id);if(t&&t.owner===X.ME)h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
+    var rows=projectStages(g),current=rows.find(function(s){return s.open.length;});
+    var action=g.status==='active'?stageAction(current):null;
+    var stages=projectSummary(rows,current,action),h='';(g.link_task_ids||[]).forEach(function(id){if(action?.id===id)return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME)h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
     (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+(habit.finished?'в архиве':habit.paused?'пауза':X.cnt(habit,T())+'/'+X.tgt(habit)+' сегодня'),id,'chip');});
     return h?stages+'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':stages||'<div class="growth-note">Пока без связанных задач и привычек. Добавь одно небольшое действие в настройках цели.</div>';
   }
@@ -1153,7 +1172,7 @@
     },
     grPracticeClear:function(){if(G.saving)return;finishEdit('practice');X.render();},
     grPracticeDelete:async function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!confirm('Удалить запись «'+s.skill_name+'», '+s.minutes+' мин? Связанный счётчик минут будет пересчитан.'))return;G.saving=true;X.render();try{await q(sb.from('skill_sessions').delete().eq('id',id).eq('owner',currentUser()));if(UI.practice&&UI.practice.id===id)finishEdit('practice');await refreshAfterWrite();X.toast('Запись практики удалена');}catch(e){X.err(e);}finally{G.saving=false;X.render();}},
-    grOpenTask:function(id){if(!X.D.tasks.some(function(t){return t.id===id&&t.owner===X.ME;}))return;A.go('tasks');A.open(null,id);},grOpenHabit:function(id){if(!X.D.habits.some(function(h){return h.id===id&&h.owner===X.ME;}))return;A.go('habits');A.habOpen(null,id);},
+    grOpenTask:function(id){if(!X.D.tasks.some(function(t){return t.id===id&&t.owner===X.ME;}))return;if(!X.wide||X.wide())A.go('tasks');A.open(null,id);},grOpenHabit:function(id){if(!X.D.habits.some(function(h){return h.id===id&&h.owner===X.ME;}))return;A.go('habits');A.habOpen(null,id);},
     grReviewTask:async function(value){
       if(G.saving||!sameGrowthUser(X.ME)||!G.ok)return;
       var existing=openReviewTask(),day=X.addDays(T(),7);
