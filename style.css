@@ -227,6 +227,8 @@ body:has(.fab) .wrap{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px)
 .chip input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .gh{font-size:var(--text-label);color:var(--muted);margin-top:8px}
 .sum{border:1px solid var(--ink);border-radius:12px;padding:12px 14px;font-size:var(--text-label);display:flex;flex-direction:column;gap:4px}
+.drop-plan.sum{gap:10px;overflow-wrap:anywhere}
+.drop-plan .btn2{white-space:normal;min-height:var(--target);padding:8px}
 .sum b{font-size:var(--text-body)}
 .fields{border:1px solid var(--line);border-radius:12px;background:var(--surf)}
 .fields .fr{display:flex;align-items:center;gap:12px;min-height:46px;padding:0 14px;font-size:var(--text-label)}
