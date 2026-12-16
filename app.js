@@ -1613,9 +1613,21 @@ function rememberDayFold(el){
   state[key]=el.open;
   try{localStorage.setItem('zadachi-day-folds:'+ME,String((state.carry?1:0)+(state.done?2:0)));}catch(e){}
 }
+function foldResults(key,list){
+  var rows=list.query?list.items.filter(function(t){return DAYPLAN.match(t,list.query);}):list.items;
+  var left=rows.length-list.limit;
+  return (list.query||left>0?'<p class="meta" role="status">'+(rows.length?'Показано: '+Math.min(rows.length,list.limit)+' из '+rows.length:'Совпадений нет')+'</p>':'')+
+    rows.slice(0,list.limit).map(function(t){return taskRow(t,list.group);}).join('')+
+    (left>0?'<button class="btn2" type="button" data-a="foldMore" data-v="'+key+'">Ещё '+Math.min(left,12)+'</button>':'');
+}
 function dayFold(key,label,items,group){
-  return '<details class="day-fold" data-day-fold="'+key+'"'+(dayFoldState()[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
-    items.map(function(t){return taskRow(t,group);}).join('')+'</details>';
+  var state=dayFoldState(),prop=key+'List',list=state[prop],id=key+'-q';
+  if(!list||list.day!==T())list=state[prop]={day:T(),limit:12,query:''};
+  list.items=items;list.group=group;
+  var search=items.length>8||list.query?'<div class="search">'+I('search')+
+    FORMUI.line('id="'+id+'" role="searchbox" placeholder="Найти в разделе" aria-label="Поиск: '+label+'"',list.query)+clearSearchButton(id,list.query)+'</div>':'';
+  return '<details class="day-fold" data-day-fold="'+key+'"'+(state[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
+    search+'<div id="'+key+'-results">'+foldResults(key,list)+'</div></details>';
 }
 function shortPlanAvailable(){
   var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits(),[],5,[],nowHM());
@@ -2385,7 +2397,7 @@ function render(){
   }
   bindMain();
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
-    if(el){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
+    if(el&&(!el.closest('[data-day-fold]')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
   if(step)focusCardStep(app,step.task,step.sub,true);
   FORMUI.fitAll(app);
   if(chatOpen)asRestore(chatState);
@@ -2535,13 +2547,14 @@ async function submitCapture(value,force){
   }catch(e){if(currentSession(owner,epoch))toast('Не удалось сохранить отправку на устройстве. Задача не отправлена.');}
   finally{if(currentSession(owner,epoch)){Capture.working=false;render();}}
 }
-function bindSearch(id,key,container,results){
+function bindSearch(id,key,container,results,state){
   var input=document.getElementById(id);
   if(!input)return;
   var clear=document.getElementById('clear-'+id);
   function update(){
     if(!input.isConnected)return;
-    UI[key]=input.value;
+    (state||UI)[key]=input.value;
+    if(state)state.limit=12;
     if(key==='inboxQuery')UI.inboxLimit=20;
     if(key==='q')UI.notesLimit=15;
     if(key==='habitQuery'){UI.habitLimit=10;UI.habitSpot=null;}
@@ -2562,6 +2575,8 @@ function bindMain(){
   if(estimates)estimates._state=PlanBudget.estimates;
   document.querySelectorAll('#app details[data-day-fold]').forEach(function(el){
     el._dayFoldState=dayFoldState();
+    var key=el.dataset.dayFold,list=el._dayFoldState[key+'List'];
+    bindSearch(key+'-q','query',key+'-results',function(){return foldResults(key,list);},list);
     el.addEventListener('toggle',function(){rememberDayFold(el);});
   });
   var f=document.getElementById('quick');
@@ -3387,6 +3402,13 @@ var A={
   inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
   taskMode:function(v){UI.view='tasks';UI.filter='all';UI.tasksMode=v==='all'?'all':'today';UI.taskQuery='';UI.sel=null;var sc=document.querySelector('.main');if(sc)sc.scrollTop=0;render();},
   filter:function(v){UI.view='tasks';UI.tasksMode='all';UI.filter=v;UI.sel=null;render();},
+  foldMore:function(key){
+    if((key!=='carry'&&key!=='done')||staleDayAction())return;
+    var list=dayFoldState()[key+'List'],box=document.getElementById(key+'-results');
+    if(!box||!list||list.day!==T())return;
+    var start=list.limit;list.limit+=12;box.innerHTML=foldResults(key,list);
+    box.querySelectorAll('.task [data-a="open"]')[start]?.focus({preventScroll:true});
+  },
   dayJump:function(key){
     if(UI.view!=='tasks'||UI.tasksMode!=='today')return;
     if(key==='habits'){
