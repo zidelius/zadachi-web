@@ -78,7 +78,7 @@
       var label=!goals.length?'Нет активной цели':!days.size?'Нет записей за период':days.size+' '+X.plural(days.size,'день','дня','дней')+' с действиями';
       lines.push('<li><b>'+E(name)+'</b> · '+label+(minutes?' · практика '+minutes+' мин':'')+'</li>');
     });
-    var partial=!X.historyKnown('marks',r.start)||!X.historyKnown('log',r.start)||G.sessions.length>=1000;
+    var partial=!X.historyKnown('marks',r.start)||!X.historyKnown('log',r.start);
     var hint='';
     if(!partial&&most&&quiet){
       hint='<div class="balance-hint"><p>«'+E(most.name)+'» — '+most.count+' '+X.plural(most.count,'день','дня','дней')+' с действиями. «'+E(quiet.name)+'» — нет записей. Если это направление сейчас важно, проверь следующий шаг.</p>'+
@@ -97,6 +97,38 @@
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
   function resetUser(user){decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
+  // A server can cap every response below the requested range. Advance by the
+  // rows actually received. Never show a partial total after a failed page.
+  async function readPages(table,user,epoch,scope,max){
+    var rows=[],seen=new Set(),total=null;
+    while(true){
+      if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
+      var query=sb.from(table).select('*',{count:'exact'}).eq('owner',user);
+      if(scope)query=scope(query);
+      var end=rows.length+500;
+      if(max)end=Math.min(end,max);
+      var reply=await query.order('id',{ascending:false}).range(rows.length,end-1);
+      if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
+      if(reply.error)throw reply.error;
+      var page=reply.data;
+      if(!Array.isArray(page))throw Error('Нет данных страницы');
+      if(Number.isInteger(reply.count)){
+        if(total!==null&&total!==reply.count)throw Error('Записи изменились во время загрузки');
+        total=reply.count;
+      }
+      if(!page.length){
+        if(total!==null&&rows.length<total)throw Error('Неполная история');
+        break;
+      }
+      page.forEach(function(row){
+        if(row.owner!==user||seen.has(row.id))throw Error('Страница изменилась');
+        seen.add(row.id);rows.push(row);
+      });
+      if(total!==null&&rows.length>total)throw Error('Неверное число записей');
+      if(rows.length===total||max&&rows.length>=max)break;
+    }
+    return rows;
+  }
   async function load(){
     var user=X.ME;if(!user)return;
     if(G.user!==user)resetUser(user);
@@ -105,9 +137,9 @@
     var pending=(async function(){
       try{
         var since=X.addDays(T(),-89),rows=await Promise.all([
-          q(sb.from('growth_goals').select('*').eq('owner',user).order('created_at',{ascending:false}).limit(300)),
-          q(sb.from('skill_sessions').select('*').eq('owner',user).gte('day',since).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(2000)),
-          q(sb.from('daily_checkins').select('*').eq('owner',user).gte('day',since).order('day',{ascending:false}).limit(100)),
+          readPages('growth_goals',user,epoch,function(q){return q.order('created_at',{ascending:false});}),
+          readPages('skill_sessions',user,epoch,function(q){return q.gte('day',since).order('day',{ascending:false}).order('created_at',{ascending:false});}),
+          readPages('daily_checkins',user,epoch,function(q){return q.gte('day',since).order('day',{ascending:false});}),
           readPracticePending(user,epoch).catch(function(){}),readGoalPending(user,epoch).catch(function(){})
         ]);
         if(!sameGrowthUser(user)||G.epoch!==epoch)return;
@@ -289,7 +321,7 @@
     var state=historyPanel={id:id,rows:null,error:false};
     X.render();
     try{
-      var rows=await q(sb.from('goal_measurements').select('*').eq('owner',user).eq('goal_id',id).order('id',{ascending:false}).limit(8));
+      var rows=await readPages('goal_measurements',user,epoch,function(q){return q.eq('goal_id',id);},8);
       state.rows=ownRows(rows,user).filter(function(row){return row.goal_id===id;});
     }catch(e){state.error=true;}
     if(historyPanel===state&&sameGrowthUser(user,epoch))X.render();
@@ -444,10 +476,9 @@
     var midnight=function(d){return new Date(d+'T00:00:00').toISOString();};
     (async function(){
       try{
-        var rows=await q(sb.from('goal_measurements').select('*').eq('owner',user)
-          .gte('recorded_at',midnight(from)).lt('recorded_at',midnight(X.addDays(to,1)))
-          .order('id',{ascending:false}).limit(501));
-        state.rows=ownRows(rows,user).slice(0,500);state.partial=rows.length>500;
+        state.rows=await readPages('goal_measurements',user,epoch,function(q){
+          return q.gte('recorded_at',midnight(from)).lt('recorded_at',midnight(X.addDays(to,1)));
+        });
       }catch(e){state.error=true;}
       if(journal===state&&sameGrowthUser(user,epoch)&&UI.tab==='review'&&X.UI.view==='growth')X.render();
     })();
@@ -461,7 +492,7 @@
     });
     var items=G.goals.filter(function(g){return g.status==='active'||groups.has(g.id);}).map(function(g){
       var rows=groups.get(g.id)||[],last=rows[0],first=rows[rows.length-1];
-      var info=data.error?'История недоступна':!data.rows?'Загружаю замеры…':data.partial?'Нет в загруженной части':'Без новых замеров';
+      var info=data.error?'История недоступна':!data.rows?'Загружаю замеры…':'Без новых замеров';
       if(last){
         var changed=rows.some(function(m){return m.previous_value!=null&&(m.metric!==m.previous_metric||m.unit!==m.previous_unit);});
         if(changed)info='Менялись единицы или способ учёта. См. историю.';
@@ -476,7 +507,6 @@
     });
     return '<section class="growth-card period-goals"><h2>Что изменилось</h2>'+
       (items.length?'<ul>'+items.join('')+'</ul>':'<p>Нет активных целей или изменений за период.</p>')+
-      (data.partial?'<p>Показаны только последние 500 записей.</p>':'')+
       '<div class="growth-note">По дате записи. Минуты практики не измеряют уровень навыка.</div>'+
       button('grTab','К целям и истории','goals')+'</section>';
   }
@@ -560,7 +590,7 @@
     }).join('')+'</div><div class="date">'+E(X.fmtDM(r.start))+(T()!==r.start?' — '+E(X.fmtDM(T())):'')+'</div>'+
       '<div class="period-grid">'+goalFacts(r)+periodFacts(r)+'</div>'+balance(r)+
       '<div class="growth-stats"><div class="growth-stat"><b>'+(r.sessions.length?r.minutes+' мин':'Нет записей')+'</b><span>практика</span><small>'+
-      (G.sessions.length>=1000?'Выборка может быть неполной':r.sessions.length+' '+X.plural(r.sessions.length,'занятие','занятия','занятий'))+'</small></div>'+
+      (r.sessions.length+' '+X.plural(r.sessions.length,'занятие','занятия','занятий'))+'</small></div>'+
       stat('отмеченный сон в среднем',r.sleep,' ч')+stat('энергия по ощущениям',r.energy,' / 5')+stat('напряжение по ощущениям',r.stress,' / 5')+
       '</div><section class="growth-card"><h2>Что попробовать дальше</h2>'+
       decisionView(prior)+
@@ -851,7 +881,7 @@
     var row=validateGoal(draft),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if(row.link_task_ids.concat(row.link_habit_ids).some(function(id){return typeof id!=='string'||!uuid.test(id);}))throw new Error('Некорректная ссылка на действие');
     for(var link of [['tasks',row.link_task_ids],['habits',row.link_habit_ids]]){if(!link[1].length)continue;var linked=await q(sb.from(link[0]).select('id,owner').eq('owner',user).in('id',link[1]));if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');if(ownRows(linked,user).length!==link[1].length)throw new Error('Связанное действие недоступно. Попроси обновить предложение.');}
-    var existing=await q(sb.from('growth_goals').select('*').eq('owner',user).limit(1000));
+    var existing=await readPages('growth_goals',user,epoch);
     if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
     var norm=function(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();};
     var duplicate=existing.find(function(g){return g.owner===user&&g.status!=='archived'&&g.domain===row.domain&&norm(g.title)===norm(row.title);});
