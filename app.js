@@ -982,7 +982,9 @@ function habitToday(h,day){
   var count=observedHabitCount(h,day),known=habitMarkKnown(h,day),future=h.started_on&&day<h.started_on;
   var status=h.finished?'Завершена':h.paused?'На паузе':future?'Ещё не началась':!sched(h,day)?'Сегодня не запланирована':'';
   var short=h.finished?'архив':h.paused?'пауза':future?'старт '+fmtDM(h.started_on):status?'отдых':'';
-  return {count:count,known:known,status:status,
+  var linked=status?(future&&!h.finished&&!h.paused?'Старт '+deadlineDate(h.started_on):status)+(count?' · записано: '+count:''):
+    !known?'Отметки не загружены':count>=tgt(h)?'План выполнен · '+count+'/'+tgt(h):'Сегодня: '+count+'/'+tgt(h);
+  return {count:count,known:known,status:status,linked:linked,
     label:short?short+(count?' · '+count:''):known?count+'/'+tgt(h):'не загружено',
     plus:known&&!h.finished&&!h.paused&&!future&&count<tgt(h),
     minus:known&&!h.finished&&count>0};
@@ -4429,7 +4431,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
   navClock:function(){return TP;},restoreClock:function(s){TP=s;tpRender();},
   wide:wide,shortPlanAvailable:shortPlanAvailable,
   planForReview:function(){return DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits());},
-  setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
+  setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});
