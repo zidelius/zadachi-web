@@ -904,6 +904,10 @@ button[aria-busy="true"]{cursor:progress}
 .growth-stat>span,.growth-stat>small{display:block;margin-top:4px;color:var(--muted);font-size:var(--text-small);line-height:1.4}
 .growth-number{font-size:1.75rem;font-weight:var(--weight-strong);line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .growth-number>span{font-size:var(--text-label);font-weight:400}
+.goal-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.growth-links .chip{min-width:0;padding:7px 11px;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.growth-links .chip input{position:static;opacity:1;width:18px;height:18px;flex:none;margin:0;accent-color:var(--ink)}
+.growth-links .chip:has(:checked){border-color:var(--ink);font-weight:var(--weight-strong)}
 .growth-links{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 .growth-empty,.growth-note,.growth-health-hint{color:var(--muted);font-size:var(--text-small);line-height:1.5;overflow-wrap:anywhere}
 .growth-empty{text-align:center;padding:24px 12px}
