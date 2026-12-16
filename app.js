@@ -845,7 +845,7 @@ function quickMeta(raw){
 function quickLimit(title){return /(^|[\s,;])(?:до|к|не\s+позднее|срок|дедлайн)\s+(?:\d{1,2}:\d\d|\d{1,2}(?=\s*$|\s+(?:утра|вечера|дня|ночи))|[а-яё]+\s+(?:утра|вечера|дня|ночи))/i.test(title);}
 function quietMinute(time){
   if(!time||!SET.quiet)return '';
-  var at=parseTime(String(time).slice(0,5)),from=parseTime(SET.quiet.from),to=parseTime(SET.quiet.to);
+  var at=parseTime(String(time).replace(/^(\d{1,2}:\d{2}):\d{2}$/,'$1')),from=parseTime(SET.quiet.from),to=parseTime(SET.quiet.to);
   if(!at||!from||!to||from===to)return '';
   var quiet=from<to?at>=from&&at<to:at>=from||at<to;
   return quiet?at:'';
@@ -2864,7 +2864,7 @@ function applyTime(k,v){var s=UI.sheet;if(!s)return;
 /* циферблат: сначала час, сразу потом минуты */
 var TP=null;
 function tpCurrent(k){var s=UI.sheet||{};if(k==='due_time')return s.due_time;if(k==='q_from')return SET.quiet.from;if(k==='q_to')return SET.quiet.to;if(k==='h_from')return SET.hours.from;if(k==='h_to')return SET.hours.to;if(k==='def_at')return SET.def.at;return null;}
-function tpTitle(k){return {habitShift:'Изменить напоминание',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
+function tpTitle(k){return {taskShift:'Изменить напоминание',habitShift:'Изменить напоминание',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
 function tpOpen(k,cur,shift){var v=cur||tpCurrent(k)||'09:00',p=v.split(':');TP={key:k,shift:shift,h:+p[0]||0,m:+p[1]||0,step:'h',fine:false};tpRender();}
 function tpRender(){
   var root=document.getElementById('tp');if(!root){root=document.createElement('div');root.id='tp';document.body.appendChild(root);}
@@ -2890,19 +2890,21 @@ function tpRender(){
 }
 function tpDone(){
   var k=TP.key,move=TP.move,v=pad(TP.h)+':'+pad(TP.m);
-  if(k==='habitShift'){
-    var shift=TP.shift,s=UI.sheet;
-    if(!shift||s!==shift.sheet||shift.epoch!==sessionEpoch||s.type!=='habit-edit'||taskSaving.has(s)||
-       hasMedicalSchedule(s.id)||!quietMinute(shift.old)||!s.times.includes(shift.old)){
+  if(k==='habitShift'||k==='taskShift'){
+    var shift=TP.shift,s=UI.sheet,habit=k==='habitShift';
+    var times=reminderTimes((habit?s?.times:s?.remind_at)||[]);
+    if(!shift||!s||s!==shift.sheet||shift.epoch!==sessionEpoch||s.type!==(habit?'habit-edit':'task-edit')||taskSaving.has(s)||
+       habit&&hasMedicalSchedule(s.id)||!quietMinute(shift.old)||!times.includes(shift.old)){
       TP=null;tpRender();return;
     }
-    if(quietMinute(v)||s.times.includes(v)){
+    if(quietMinute(v)||times.includes(v)||!habit&&s.due_date&&reminderTimes([s.due_time]).includes(v)){
       TP.error=v+(quietMinute(v)?' — ещё тихие часы. Выбери другое время.':' уже выбрано. Укажи другое время.');
       TP.step='h';tpRender();return;
     }
-    s.times=reminderTimes(s.times.map(function(x){return x===shift.old?v:x;}));
+    s[habit?'times':'remind_at']=reminderTimes(times.map(function(x){return x===shift.old?v:x;}));
+    if(!habit)s.tpl=null;
     TP=null;tpRender();if(!s.id)saveDraft(true);renderSheet();
-    var chip=document.querySelector('#sheet [data-a="htime"][data-v="'+v+'"]');
+    var chip=document.querySelector('#sheet [data-a="'+(habit?'htime':'remAtDel')+'"][data-v="'+v+'"]');
     chip?.focus({preventScroll:true});chip?.scrollIntoView?.({block:'nearest'});return;
   }
   TP=null;tpRender();if(k==='moveClock')return moveClockTime(move,v);applyTime(k,v);
@@ -3072,6 +3074,13 @@ function recurBlock(d){
   return h;
 }
 function remAtBlock(d,label,hint){return '<div><div class="gl">'+label+'</div><div class="chips">'+reminderTimes(d.remind_at||[]).map(function(x){return '<button class="chip on" data-a="remAtDel" data-v="'+esc(x)+'" aria-label="Убрать напоминание в '+esc(x)+'">'+esc(x)+' '+I('x')+'</button>';}).join('')+timeField('remind_add','','добавить: 7:00')+'</div><div class="gh">'+hint+'</div></div>';}
+function taskQuietChoices(d){
+  var times=reminderTimes(d.remind_at||[]).filter(quietMinute);
+  if(!times.length||d.done||d.assignee&&d.assignee!==ME)return '';
+  return '<div class="chips">'+times.map(function(time){
+    return '<button type="button" class="chip" data-a="replaceQuietTask" data-v="'+esc(time)+'">Изменить напоминание '+esc(time)+'</button>';
+  }).join('')+'</div>';
+}
 var droppingPlan=new WeakSet();
 function dropPlanPanel(d){
   if(!droppingPlan.has(d))return '';
@@ -3147,6 +3156,7 @@ function taskForm(d){
     h+=remAtBlock(d,'Напоминать каждый день в','Без плана, но с напоминаниями: будут приходить каждый день в эти часы, пока не отметишь задачу выполненной.');
     h+=chips('Повтор',RPRE.filter(function(x){return x[0]!=='hourly';}),'none','recur','Выбери повтор, например «Каждую неделю» → пт, и задача будет появляться в эти дни.');
   }
+  h+=taskQuietChoices(d);
   h+='<label><div class="gl">Описание</div><textarea class="fld" id="d-details" placeholder="Подробности, ссылки, адрес" aria-label="Описание">'+esc(d.details||'')+'</textarea></label>';
   if(!d.id)h+='<div id="template-tools">'+templateTools(d)+'</div>';
   return h;
@@ -3214,6 +3224,51 @@ function listForm(d){
   }
   return h;
 }
+// Проверяем явно заданные часы, а не историю отправок или расчётные повторы.
+function quietReviewRows(){
+  var day=T(),rows=[];
+  myTasks().forEach(function(t){
+    if(t.owner!==ME||t.done||t.archived_at||['pending','archived','done'].includes(t.status)||
+       t.list_id&&(!listOf(t)||hiddenTask(t)||isShared(listOf(t))))return;
+    var times=taskQuietTimes(t);
+    if(t.due_date&&t.due_date<day){
+      if(!(t.remind_every>0&&!t.remind_times))return;
+      times=[quietMinute(t.due_time)].filter(Boolean);
+    }
+    if(times.length)rows.push({kind:'task',id:t.id,title:t.title,times:times});
+  });
+  if(window.WELL?.plansReady?.()){
+    var reserved=new Set(WELL.plans().map(function(p){return p.habit_id;}));
+    listedHabits().forEach(function(h){
+      if(h.paused||reserved.has(h.id))return;
+      var times=reminderTimes([h.remind].concat(h.remind_at||[])).filter(quietMinute);
+      if(times.length)rows.push({kind:'habit',id:h.id,title:h.name,times:times});
+    });
+  }
+  return rows.sort(function(a,b){return a.times[0].localeCompare(b.times[0])||String(a.title).localeCompare(String(b.title),'ru');});
+}
+function quietReview(s){
+  if(parseTime(SET.quiet.from)===parseTime(SET.quiet.to))return '<p class="gh">Начало и конец совпадают — тихие часы выключены.</p>';
+  var rows=quietReviewRows(),n=rows.length,limit=s.quietLimit||6;
+  var note=window.WELL?.plansReady?.()?'':'<p class="gh">Расписания привычек не удалось проверить.</p>';
+  if(!n)return note+(s.quietOpen?'<p tabindex="-1" id="quiet-summary" role="status">Больше нет пересечений в проверенных расписаниях.</p>':'');
+  return note+'<div class="quiet-review"><button class="btn2" type="button" id="quiet-summary" data-a="quietToggle" aria-expanded="'+!!s.quietOpen+'">'+
+    (s.quietOpen?'Свернуть':'Проверить')+' · расписаний в тихие часы: '+n+'</button>'+
+    (s.quietOpen?'<p class="gh">Личные задачи и обычные привычки. Показаны заданные времена без интервальных повторов. Нажми, чтобы изменить.</p>'+
+      rows.slice(0,limit).map(function(r){
+        return '<button class="btn2 quiet-item" type="button" data-a="quietEdit" data-v="'+r.kind+'" data-id="'+esc(r.id)+'"><span>'+
+          (r.kind==='habit'?'Привычка':'Задача')+' · '+esc(r.times.join(', '))+'</span><b>'+esc(r.title)+'</b></button>';
+      }).join('')+(n>limit?'<button class="btn2" type="button" data-a="quietMore">Ещё '+Math.min(6,n-limit)+'</button>':''):'')+'</div>';
+}
+var quietParents=new WeakMap();
+function returnQuiet(editor){
+  var parent=quietParents.get(editor);
+  if(!parent||parent.owner!==ME||UI.sheet!==editor)return false;
+  UI.sheet=parent.sheet;window.SITENAV?.returning();renderSheet(true);
+  var anchor=document.getElementById('quiet-summary');
+  if(anchor){anchor.focus({preventScroll:true});anchor.scrollIntoView?.({block:'center'});}
+  return true;
+}
 function settingsForm(){
   var me=prof(ME)||{};
   var h='<label><div class="gl">Имя</div><input class="fld" id="s-name" value="'+esc(me.name||'')+'" aria-label="Имя"></label>';
@@ -3235,7 +3290,7 @@ function settingsForm(){
   if(+df.every)h+=chips('Сколько раз',[2,3,5,10,0].map(function(x){return[x,x?x+' '+plural(x,'раз','раза','раз'):'Пока не выполню'];}),+df.times,'sd_times','',customChip('def_times',+df.times,[2,3,5,10,0],'раз'));
   h+=chips('Шаблоны в окне новой задачи',[['1','Показывать'],['0','Скрыть']],SET.showTpl===false?'0':'1','s_showTpl');
   h+='</div>';
-  h+='<div><div class="gl">Тихие часы</div><div class="chips" style="align-items:center">с '+timeField('q_from',SET.quiet.from,'23:00')+' до '+timeField('q_to',SET.quiet.to,'08:00')+'</div><p class="gh">В это время уведомления пропускаются. Отдельно настроенные медицинские напоминания остаются включёнными. На одном телефоне выбери один канал: Android или браузер.</p><div id="setting-sync" class="gh" role="status">'+settingsStatus()+'</div></div>';
+  h+='<div><div class="gl">Тихие часы</div><div class="chips" style="align-items:center">с '+timeField('q_from',SET.quiet.from,'23:00')+' до '+timeField('q_to',SET.quiet.to,'08:00')+'</div><p class="gh">В это время уведомления пропускаются. Отдельно настроенные медицинские напоминания остаются включёнными. На одном телефоне выбери один канал: Android или браузер.</p><div id="setting-sync" class="gh" role="status">'+settingsStatus()+'</div>'+quietReview(UI.sheet)+'</div>';
   h+='<div><div class="gl">Задачи «каждый час» напоминают</div><div class="chips" style="align-items:center">с '+timeField('h_from',SET.hours.from,'09:00')+' до '+timeField('h_to',SET.hours.to,'21:00')+'</div></div>';
   h+='<div id="my-template-list">'+templateNames()+'</div>';
   h+='<div class="row2"><button class="btn2" data-a="lists">'+I('list')+'Управлять списками</button><button class="btn2" data-a="passOpen">'+I('gear')+'Сменить пароль</button></div>';
@@ -3331,6 +3386,8 @@ function renderSheet(first){
   var root=document.getElementById('sheet');var s=UI.sheet;
   if(ApkPanel&&ApkPanel.sheet!==s)resetApkPanel();
   if(s?.type==='settings'&&!ApkPanel)checkApkRelease(s);
+  var quietFocus=!first&&s?.type==='settings'&&root.contains(document.activeElement)&&
+    document.activeElement.closest('.quiet-review, #quiet-summary')?document.activeElement:null;
   var step=first?null:focusedSubstep(root);
   if(window.SITENAV)SITENAV.sync();
   if(!s){root.innerHTML='';return;}
@@ -3364,6 +3421,12 @@ function renderSheet(first){
   root.innerHTML='<div class="ov" data-a="ovClose"><div class="sh" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="hd"><h3>'+esc(title)+'</h3><button class="iconbtn" data-a="close" aria-label="Закрыть">'+I('x')+'</button></div><div class="sb"'+(taskSaving.has(s)?' inert aria-busy="true"':'')+'>'+body+'</div>'+(foot?'<div class="sf">'+foot+'</div>':'')+'</div></div>';
   root.querySelector('.sb').scrollTop=prev;
   bindSheet();bindDetailForms(root);FORMUI.fitAll(root);
+  if(quietFocus){
+    var match=Array.from(root.querySelectorAll('.quiet-item')).find(function(el){
+      return el.dataset.id===quietFocus.dataset.id&&el.dataset.v===quietFocus.dataset.v;
+    });
+    (match||root.querySelector('#quiet-summary'))?.focus({preventScroll:true});
+  }
   if(step)focusCardStep(root,step.task,step.sub,false);
   if(first){var f=root.querySelector('#d-title,#d-name,#d-lname');if(f&&!s.id&&!f.value)focusEmptyAfterOpening(f,200);}
 }
@@ -3487,7 +3550,7 @@ function saveDraft(quiet){
     if(!quiet)toast('Черновик привычки сохранён');
   }catch(e){}
 }
-function userClose(){var s=UI.sheet;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
+function userClose(){var s=UI.sheet;if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
 function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='none';
   d.due_date=df.date==='today'?t:df.date==='tomorrow'?addDays(t,1):null;
   if(d.due_date&&df.time==='fixed')d.due_time=df.at||'09:00';else if(d.due_date&&df.time==='next'){var hh=new Date().getHours()+1;d.due_time=hh<=23?pad(hh)+':00':null;}else d.due_time=null;
@@ -3605,8 +3668,9 @@ async function saveHabit(){
       }
     }
     if(UI.sheet===s){
-      closeSheet();
-      if(UI.view==='habits'){
+      var fromQuiet=returnQuiet(s);
+      if(!fromQuiet)closeSheet();
+      if(!fromQuiet&&UI.view==='habits'){
         UI.habitPending=false;
         if(!DAYPLAN.match({title:row.name},UI.habitQuery))UI.habitQuery='';
         var pos=listedHabits().filter(function(x){return DAYPLAN.match({title:x.name},UI.habitQuery);}).findIndex(function(x){return x.id===id;});
@@ -3898,7 +3962,7 @@ var A={
       }
       var r=await patchTask(s.id,f,{action_revision:s.action_revision||null});
       if(!r||!currentSession(owner,epoch))return;
-      if(UI.sheet===s)closeSheet();
+      if(UI.sheet===s&&!returnQuiet(s))closeSheet();
       render();toast('Сохранено');
     }catch(e){if(currentSession(owner,epoch))toast('Не удалось сохранить отправку на устройстве. Задача не отправлена.');}
     finally{taskSaving.delete(s);if(currentSession(owner,epoch)&&UI.sheet===s)renderSheet();}
@@ -4106,6 +4170,12 @@ var A={
   tpOk:function(){tpDone();},
   tpClose:function(v,id,el,e){if(e.target===el){TP=null;tpRender();}},
   tpClose2:function(){TP=null;tpRender();},
+  replaceQuietTask:function(v){
+    var s=UI.sheet;
+    if(s?.type!=='task-edit'||taskSaving.has(s)||s.done||s.assignee&&s.assignee!==ME||
+       !quietMinute(v)||!reminderTimes(s.remind_at||[]).includes(v))return;
+    tpOpen('taskShift',v,{sheet:s,old:v,epoch:sessionEpoch});
+  },
   replaceQuietHabit:function(v){
     var s=UI.sheet;
     if(s?.type!=='habit-edit'||taskSaving.has(s)||hasMedicalSchedule(s.id)||!quietMinute(v)||!s.times.includes(v))return;
@@ -4158,6 +4228,28 @@ var A={
   pushOn:function(v,id,el){el.disabled=true;pushEnable();},
   pushOff:function(){pushDisable();},
   pushTest:function(){pushTest();},
+  quietToggle:function(){
+    var s=UI.sheet;if(s?.type!=='settings')return;
+    s.quietOpen=!s.quietOpen;renderSheet();
+    document.getElementById('quiet-summary')?.focus({preventScroll:true});
+  },
+  quietMore:function(){
+    var s=UI.sheet;if(s?.type!=='settings'||!s.quietOpen)return;
+    var limit=s.quietLimit||6;s.quietLimit=limit+6;renderSheet();
+    document.querySelectorAll('#sheet .quiet-item')[limit]?.focus();
+  },
+  quietEdit:function(kind,id){
+    var s=UI.sheet;if(s?.type!=='settings'||!s.quietOpen)return;
+    var row=quietReviewRows().find(function(r){return r.kind===kind&&r.id===id;});
+    if(!row){renderSheet();toast('Расписание изменилось. Список обновлён.');return;}
+    if(kind==='habit')A.habEdit(null,id);else A.edit(null,id);
+    if(UI.sheet===s||UI.sheet?.id!==id)return;
+    quietParents.set(UI.sheet,{owner:ME,sheet:s});
+    var target=kind==='habit'?'[data-a="replaceQuietHabit"]':
+      UI.sheet.due_date&&quietMinute(UI.sheet.due_time)?'[data-a="tpOpen"][data-v="due_time"]':'[data-a="replaceQuietTask"]';
+    var el=document.querySelector('#sheet '+target);
+    if(el){el.focus({preventScroll:true});el.scrollIntoView?.({block:'center'});}
+  },
   settings:function(){UI.sheet={type:'settings'};renderSheet(true);pushCheck().then(function(){if(UI.sheet&&UI.sheet.type==='settings')renderSheet();});},
   apkRetry:function(){if(ApkPanel?.status==='error')checkApkRelease(UI.sheet);},
   logout:async function(v,id,el){

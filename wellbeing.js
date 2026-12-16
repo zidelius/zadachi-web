@@ -72,6 +72,7 @@
   function markCount(h, day) { var m = X.D.marks[h.id]; return (m && m[day]) || 0; }
   function unitOf(c) { return (c && c.unit) || 'ед.'; }
 
+  var plansOwner=null;
   async function load() {
     var owner=X.ME;if(!owner)return;
     try {
@@ -90,7 +91,7 @@
       X.D.habits.forEach(function (h) { if (ids[h.id]) map[h.id] = h; });
       W.habits = Object.keys(map).filter(function (id) { return ids[id]; }).map(function (id) { return map[id]; });
       X.D.habits = X.D.habits.filter(function (h) { return !ids[h.id]; });
-      W.ok = true; W.error = '';
+      W.ok = true; plansOwner=owner; W.error = '';
       endCourses();
     } catch (e) { if(owner!==X.ME)return;W.ok = false; W.error = (e && e.message) || 'ошибка связи'; }
   }
@@ -923,7 +924,7 @@
   window.WELL = {
     navState:function(){return {tab:WUI.tab,cab:WUI.cab,period:WUI.period};},restoreNav:function(s){if(s)Object.assign(WUI,s);},
     exportData:function(){return{cabinet:W.cabinet.filter(function(r){return r.owner===X.ME;}),intakes:W.intakes.filter(function(r){return r.owner===X.ME;}),plans:W.plans.filter(function(r){return r.owner===X.ME;}),labs:W.labs.filter(function(r){return r.owner===X.ME;})};},
-    load: load, view: view, supportView: supportView, sheet: sheet, habits: function () { return W.habits; }, plans: function () { return W.plans; }, nutMeta: nutMeta, summaryText: summaryText,
+    load: load, view: view, supportView: supportView, sheet: sheet, habits: function () { return W.habits; }, plans: function () { return W.plans; }, plansReady:function(){return W.ok&&plansOwner===X.ME;}, nutMeta: nutMeta, summaryText: summaryText,
     owns: function (t) { return !!OWN[t]; }, asEntries: asEntries, entryInfo: entryInfo, entryText: entryText, addFrom: addFrom
   };
   /* если основное приложение уже успело загрузиться раньше этого файла — догружаем данные раздела */
