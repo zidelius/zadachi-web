@@ -457,7 +457,7 @@
     var d=UI.checkin,base=UI.checkinDirty;
     if(!Object.hasOwn(base,k))base[k]=CS.value(k,d[k]);
     d[k]=v;if(CS.value(k,v)===base[k])delete base[k];
-    rememberCheckin();
+    rememberCheckin();refreshCheckinActions();
   }
   function checkinConflictView(){
     var c=UI.checkinConflict;if(!c)return '';
@@ -468,10 +468,27 @@
     return '<section class="growth-card growth-wide" id="checkin-conflict" aria-labelledby="checkin-conflict-title"><h2 id="checkin-conflict-title" tabindex="-1">Та же отметка изменилась в другом окне</h2><p>Твои правки остались в форме. Выбери, что оставить.</p>'+details+
       '<div class="growth-actions">'+button('grCheckinUseSaved','Взять сохранённые')+button('grCheckinKeepMine','Сохранить мои правки')+'</div></section>';
   }
+  function savedCheckinToday(){
+    if(!G.ok||G.saving||!sameGrowthUser(X.ME)||UI.checkin?.day!==T()||UI.checkinPhase||UI.checkinConflict||Object.keys(UI.checkinDirty).length)return null;
+    return G.checkins.find(function(c){return c.day===T()&&c.owner===X.ME;});
+  }
+  function gentleChoice(c){
+    return c&&(+c.energy===1||+c.energy===2||+c.stress>=4)&&X.shortPlanAvailable?.();
+  }
+  function checkinActions(){
+    var c=savedCheckinToday();if(!c)return '';
+    var step=text(c.next_step).trim()?decisionView(c,true):'';
+    var gentle=gentleChoice(c)?'<p>Можно отдохнуть или посмотреть, что укладывается в 5 минут. Сроки и план не изменятся.</p>'+button('grShortPlan','Посмотреть план на 5 минут',c.day):'';
+    return step||gentle?'<section class="growth-card"><h2>Что дальше сегодня</h2>'+step+gentle+'</section>':'';
+  }
+  function refreshCheckinActions(){
+    var host=document.getElementById('gr-checkin-actions');
+    if(host)host.innerHTML=checkinActions();
+  }
   function checkinView(){
     var d=UI.checkin||(UI.checkin=emptyCheckin());
     var notice=UI.checkinPhase==='loading'?'<p class="growth-note growth-wide" role="status">Читаю запись за этот день…</p>':UI.checkinPhase==='error'?'<p class="growth-note growth-wide" role="status">Не удалось прочитать прежнюю запись. '+button('grCheckinLookup','Повторить чтение')+'</p>':'';
-    return '<div class="growth-health-hint">Короткая проверка состояния — чтобы подобрать нагрузку, а не поставить себе оценку. Все поля, кроме даты, необязательны.</div><form class="growth-card growth-form" data-gr-form="checkin">'+field('checkin','day','Дата',d.day,{attrs:'type="date" min="2000-01-01" max="'+T()+'" required'})+notice+checkinConflictView()+field('checkin','sleep_hours','Сон за ночь, часов',d.sleep_hours,{attrs:'type="number" min="0" max="24" step="any" placeholder="Если знаешь"'})+select('checkin','energy','Энергия по ощущениям',d.energy,[['','Не отмечать'],[1,'1 — очень мало'],[2,'2 — мало'],[3,'3 — средне'],[4,'4 — достаточно'],[5,'5 — много']])+select('checkin','stress','Напряжение по ощущениям',d.stress,[['','Не отмечать'],[1,'1 — спокойно'],[2,'2 — небольшое'],[3,'3 — среднее'],[4,'4 — сильное'],[5,'5 — очень сильное']])+area('checkin','win','Что получилось или поддержало тебя',d.win)+area('checkin','obstacle','Что помешало или потребовало сил',d.obstacle)+area('checkin','next_step','Один посильный следующий шаг',d.next_step)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving||UI.checkinPhase?' disabled':'')+'>Сохранить проверку дня</button>'+button('grCheckinToday','Сегодня')+'</div></form><div class="growth-note">Это личные наблюдения, не диагностика и не медицинские нормы. Приложение не обещает здоровье, спокойствие или внешние изменения по одной записи.</div>';
+    return '<div class="growth-health-hint">Короткая проверка состояния — чтобы подобрать нагрузку, а не поставить себе оценку. Все поля, кроме даты, необязательны.</div><form class="growth-card growth-form" data-gr-form="checkin">'+field('checkin','day','Дата',d.day,{attrs:'type="date" min="2000-01-01" max="'+T()+'" required'})+notice+checkinConflictView()+field('checkin','sleep_hours','Сон за ночь, часов',d.sleep_hours,{attrs:'type="number" min="0" max="24" step="any" placeholder="Если знаешь"'})+select('checkin','energy','Энергия по ощущениям',d.energy,[['','Не отмечать'],[1,'1 — очень мало'],[2,'2 — мало'],[3,'3 — средне'],[4,'4 — достаточно'],[5,'5 — много']])+select('checkin','stress','Напряжение по ощущениям',d.stress,[['','Не отмечать'],[1,'1 — спокойно'],[2,'2 — небольшое'],[3,'3 — среднее'],[4,'4 — сильное'],[5,'5 — очень сильное']])+area('checkin','win','Что получилось или поддержало тебя',d.win)+area('checkin','obstacle','Что помешало или потребовало сил',d.obstacle)+area('checkin','next_step','Один посильный следующий шаг',d.next_step)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving||UI.checkinPhase?' disabled':'')+'>Сохранить проверку дня</button>'+button('grCheckinToday','Сегодня')+'</div></form><div id="gr-checkin-actions">'+checkinActions()+'</div><div class="growth-note">Это личные наблюдения, не диагностика и не медицинские нормы. Приложение не обещает здоровье, спокойствие или внешние изменения по одной записи.</div>';
   }
   function reviewData(from){var start=from||X.addDays(T(),-6),cs=G.checkins.filter(function(c){return c.day>=start&&c.day<=T()&&CS.hasObservation(c);}),ss=G.sessions.filter(function(s){return s.day>=start&&s.day<=T();});function avg(k){var rows=cs.filter(function(c){return c[k]!=null&&String(c[k]).trim()!==''&&Number.isFinite(+c[k]);});return{value:rows.length?Math.round(rows.reduce(function(n,c){return n+ +c[k];},0)/rows.length*10)/10:null,count:rows.length};}return{start:start,checkins:cs,sessions:ss,minutes:ss.reduce(function(n,s){return n+Number(s.minutes);},0),sleep:avg('sleep_hours'),energy:avg('energy'),stress:avg('stress')};}
   function nextStep(r,prior){
@@ -574,23 +591,24 @@
   }
   var decisionLink=null;
   function decisionKey(day){return 'checkin-step:'+day;}
-  function decisionView(c){
+  function decisionView(c,inline){
     if(!c||!X.intentTaskId)return '';
     var day=c.day,user=G.user,epoch=G.epoch;
     if(!decisionLink||decisionLink.day!==day||decisionLink.epoch!==epoch){
       var pending=decisionLink={day:day,epoch:epoch};
       X.intentTaskId(user,decisionKey(day)).then(function(id){pending.id=id;},function(){pending.error=true;}).then(function(){
-        if(pending===decisionLink&&sameGrowthUser(user,epoch)&&UI.tab==='review'&&X.UI.view==='growth')X.render();
+        if(pending!==decisionLink||!sameGrowthUser(user,epoch)||X.UI.view!=='growth')return;
+        if(UI.tab==='review')X.render();else if(UI.tab==='checkin')refreshCheckinActions();
       });
     }
     var t=decisionLink.id&&X.D.tasks.concat(X.D.archivedTasks).find(function(item){return item.id===decisionLink.id&&item.owner===user;});
-    var result='<p><b>Решение от '+E(X.fmtDM(day))+':</b> '+E(c.next_step)+'</p>';
-    if(t)return (text(c.next_step).trim()===t.title?'<div class="growth-note">Решение от '+E(X.fmtDM(day))+'</div>':result)+'<p>Связанное дело: «'+E(t.title)+'» · <b>'+(t.done?'выполнено':t.archived_at?'в архиве':t.due_date?'в плане на '+E(X.fmtDM(t.due_date)):'без даты')+'</b></p>'+
+    var result=inline?'':'<p><b>Решение от '+E(X.fmtDM(day))+':</b> '+E(c.next_step)+'</p>';
+    if(t)return (inline?'':text(c.next_step).trim()===t.title?'<div class="growth-note">Решение от '+E(X.fmtDM(day))+'</div>':result)+'<p>Связанное дело: «'+E(t.title)+'» · <b>'+(t.done?'выполнено':t.archived_at?'в архиве':t.due_date?'в плане на '+E(X.fmtDM(t.due_date)):'без даты')+'</b></p>'+
       (t.archived_at?'':t.done?'<p>Что изменилось благодаря этому делу? Оставь шаг, если он помог, или запиши другой.</p>'+button('grOpenTask','Открыть дело',t.id):
         '<div class="growth-actions">'+button('grOpenTask','Открыть дело',t.id)+
         (A.dayStep?button('grDecisionStep',window.DAYPLAN?.firstIncomplete?.(t)?'К первой незакрытой подзадаче':'Добавить маленький шаг',t.id):'')+'</div>');
     if(!decisionLink.id)return result+(decisionLink.error?'Не удалось проверить связь.':'Проверяю связь…');
-    if(c.next_step.trim().length>160)return result+'<p>Сократи шаг до 160 знаков, чтобы добавить его как задачу.</p>'+button('grCheckinEdit','Изменить шаг',day);
+    if(c.next_step.trim().length>160)return result+'<p>Сократи шаг до 160 знаков, чтобы добавить его как задачу.</p>'+(inline?'':button('grCheckinEdit','Изменить шаг',day));
     var p=remainingPlan(),full=p&&p.known>=p.capacity;
     return result+button('grDecision',full?'Создать задачу без даты':'Добавить этот шаг на сегодня',day+':'+(full?'inbox':'today'));
   }
@@ -947,6 +965,7 @@
       A.dayStep(null,id);
     },
     grDecision:async function(value){
+      if(UI.tab==='checkin'&&!savedCheckinToday())return;
       var [day,mode]=value.split(':');
       if(!['today','inbox'].includes(mode))return;
       var plan=remainingPlan();
@@ -1034,6 +1053,10 @@
         X.toast(STATUS[p[1]]);
       }catch(e){if(sameGrowthUser(user,epoch))X.err(e);}
       finally{if(G.saving===token){G.saving=false;X.render();}}
+    },
+    grShortPlan:function(day){
+      if(UI.tab==='checkin'&&day===T()&&gentleChoice(savedCheckinToday()))A.shortPlan();
+      else refreshCheckinActions();
     },
     grCheckinToday:function(){if(G.saving)return;checkinFor(T());X.render();},
     grCheckinEdit:function(day){if(G.saving||!realDay(day))return;UI.tab='checkin';checkinFor(day);X.render();},
