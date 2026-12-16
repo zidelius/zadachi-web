@@ -21,13 +21,32 @@
   var NAG_CAP = 6, DAYS = 3, MAX = 180;
 
   function hash(s) { var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) % 2000000000 + 1; }
+  // Compatibility path only. Current APKs intercept native.js with native-sync.js.
+  function habitStamp(h) {
+    return JSON.stringify([h.remind, h.remind_at, h.remind_every, h.days, h.started_on, X.tgt(h)]);
+  }
+  function reminderTarget(ex) {
+    if (!X.ME || ex.action_owner !== X.ME || ex.day !== X.T() || !ex.id) return null;
+    if (ex.kind === 'task') {
+      var task = X.findTask(ex.id);
+      return task && !task.done && !task.archived_at && task.status !== 'archived' &&
+        (task.action_revision || null) === ex.action_revision ? task : null;
+    }
+    if (ex.kind !== 'habit' || !Number.isInteger(ex.action_count) || ex.action_count < 0) return null;
+    var well = window.WELL;
+    var h = X.D.habits.concat(well?.habits?.() || []).find(function (x) { return x.id === ex.id; });
+    if (!h || h.owner !== X.ME || h.paused || h.finished || h.started_on > ex.day || !X.sched(h, ex.day) ||
+        habitStamp(h) !== ex.stamp || X.cnt(h, ex.day) !== ex.action_count || ex.action_count >= X.tgt(h)) return null;
+    var plan = well?.plans?.().find(function (p) { return p.habit_id === h.id; });
+    return plan && (plan.start_day > ex.day || plan.end_day && plan.end_day < ex.day) ? null : h;
+  }
   function build() {
     var out = [], now = new Date(), today = X.T(), days = [];
     for (var i = 0; i < DAYS; i++) days.push(X.addDays(today, i));
-    function push(key, when, title, body, type, extra) { if(type!=='MED'&&quiet(when.getHours()*60+when.getMinutes()))return; if (when.getTime() > now.getTime() + 5000) out.push({ id: hash(key), title: title, body: body, schedule: { at: when, allowWhileIdle: true }, actionTypeId: type, extra: extra, channelId: (extra && extra.ch) || 'tasks', smallIcon: 'ic_stat', group: type }); }
+    function push(key, when, title, body, type, extra) { if(type!=='MED'&&quiet(when.getHours()*60+when.getMinutes()))return; if (when.getTime() > now.getTime() + 5000) out.push({ id: hash(key), title: title, body: body, schedule: { at: when, allowWhileIdle: true }, actionTypeId: type, extra: Object.assign({},extra,{day:dayKey(when),action_owner:X.ME}), channelId: (extra && extra.ch) || 'tasks', smallIcon: 'ic_stat', group: type }); }
     X.D.tasks.forEach(function (t) {
       if (t.done || t.status === 'done' || t.status === 'archived') return;
-      var title = t.title, ex = { kind: 'task', id: t.id, ch: 'tasks' };
+      var title = t.title, ex = { kind: 'task', id: t.id, ch: 'tasks', action_revision: t.action_revision || null };
       if (!t.due_date) { days.forEach(function (d) { (t.remind_at || []).forEach(function (a) { var m = toMin(a); if (m !== null) push('t' + t.id + d + a, at(d, m), title, 'Напоминание', 'TASK', ex); }); }); return; }
       var base = toMin(t.due_time), e = +t.remind_every || 0, n = +t.remind_times || 0;
       days.forEach(function (d) {
@@ -49,11 +68,12 @@
       var times = [h.remind].concat(h.remind_at || []).filter(function (x) { return toMin(x) !== null; });
       if (!times.length) return;
       var kind = pk[h.id], msgs = pm[h.id] || [], head = kind === 'med' ? 'Пора принять' : kind === 'meal' ? 'Время поесть' : kind === 'workout' ? 'Время тренировки' : 'Привычка';
-      var ex = { kind: 'habit', id: h.id, ch: { med: 'meds', meal: 'meals', workout: 'workouts', nudge: 'support' }[kind] || 'habits' };
+      var baseExtra = { kind: 'habit', id: h.id, stamp: habitStamp(h), ch: { med: 'meds', meal: 'meals', workout: 'workouts', nudge: 'support' }[kind] || 'habits' };
       days.forEach(function (d) {
         if(h.started_on&&d<h.started_on)return;var plan=pr[h.id];if(plan&&((plan.start_day&&d<plan.start_day)||(plan.end_day&&d>plan.end_day)))return;
         if (!X.sched(h, d)) return;
-        if (d === today && X.cnt(h, d) >= X.tgt(h)) return;
+        if (X.cnt(h, d) >= X.tgt(h)) return;
+        var ex = Object.assign({},baseExtra,{action_count:X.cnt(h,d)});
         var e = +h.remind_every || 0;
         times.forEach(function (a) {
           var m = toMin(a); if (kind === 'nudge') { var dn = Math.floor(at(d, 0).getTime() / 86400000), txt = msgs.length ? msgs[(dn + times.indexOf(a)) % msgs.length] : 'Ты на правильном пути. Сделай следующий маленький шаг.'; push('h' + h.id + d + a, at(d, m), h.name, txt, 'NUDGE', ex); return; } push('h' + h.id + d + a, at(d, m), h.name, head, kind === 'med' ? 'MED' : kind === 'nudge' ? 'NUDGE' : 'HABIT', ex);
@@ -62,7 +82,12 @@
       });
     });
     out.sort(function (a, b) { return a.schedule.at - b.schedule.at; });
-    return out.slice(0, MAX);
+    var seen = new Set();
+    return out.filter(function (n) {
+      var key = n.extra.kind + ':' + n.extra.id + ':' + (+n.schedule.at);
+      if (seen.has(key)) return false;
+      seen.add(key); return true;
+    }).slice(0, MAX);
   }
 
   /* виджет рабочего стола: дела на сегодня и просроченные + привычки на сегодня */
@@ -76,7 +101,7 @@
     X.D.tasks.forEach(function (t) { if (live(t)) { if (!t.due_date || t.due_date > today) return; tasks.push(tk(t, t.due_date < today)); } else if (doneToday(t)) tasks.push(tk(t, false)); });
     tasks.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; });
     var hs = X.D.habits.slice(); if (window.WELL && WELL.habits) WELL.habits().forEach(function (h) { hs.push(h); });
-    hs.forEach(function (h) { if (h.paused || h.finished || !X.sched(h, today)) return; habits.push({ id: h.id, t: h.name, m: h.remind || '', c: X.cnt(h, today), n: X.tgt(h) }); });
+    hs.forEach(function (h) { if (h.paused || h.finished || h.started_on > today || !X.sched(h, today)) return; habits.push({ id: h.id, t: h.name, m: h.remind || '', c: X.cnt(h, today), n: X.tgt(h) }); });
     for (var i = 0; i < 14; i++) {
       var day = X.addDays(today, i), its = [];
       X.D.tasks.forEach(function (t) { if (live(t) && t.due_date === day) its.push(tk(t, false)); });
@@ -98,7 +123,7 @@
     if (busy || !X.ME || !X.D.profiles.length) return;
     busy = true;
     try {
-      var list = build(), sig = JSON.stringify(list.map(function (n) { return [n.id, +n.schedule.at, n.title,n.body,n.channelId,n.actionTypeId]; }));
+      var list = build(), sig = JSON.stringify(list.map(function (n) { return [n.id, +n.schedule.at, n.title,n.body,n.channelId,n.actionTypeId,n.extra]; }));
       await focusSync(list);
       if (ST.perm !== 'granted' || ST.permissionBusy || !force && sig === lastSig) return;
       var pend = await LN.getPending();
@@ -240,9 +265,15 @@
       for (var w = 0; w < 60 && !(X.ME && X.D.profiles.length); w++) await new Promise(function (rs) { setTimeout(rs, 500); });
       for (var i = 0; i < ops.length; i++) {
         var op = ops[i], t = X.findTask && X.findTask(op.id);
-        if (op.type === 'done' && t && !t.done) await X.completeTask(op.id);
-        else if (op.type === 'undo' && t && t.done) await X.reopenTask(op.id);
-        else if (op.type === 'mark') { var hs = X.D.habits.concat((window.WELL && WELL.habits && WELL.habits()) || []), h = hs.filter(function (x) { return x.id === op.id; })[0]; if (h && X.cnt(h, X.T()) < X.tgt(h)) await X.setMark(h, X.T(), X.cnt(h, X.T()) + 1); }
+        if (op.type === 'done' || op.type === 'undo') {
+          if (t && !X.UI.sheet) X.A.open(null, op.id);
+          X.toast('Проверь задачу: старая команда виджета не учитывает изменения.');
+        }
+        else if (op.type === 'mark') {
+          // Legacy queued marks have neither a day nor an expected count.
+          if (!X.UI.sheet && X.D.habits.some(function (h) { return h.id === op.id && h.owner === X.ME; })) X.A.habOpen(null, op.id);
+          X.toast('Проверь отметку в привычке: у старого действия нет даты.');
+        }
         else if (op.type === 'open') {
           if (op.kind === 'task' && t) X.A.open(null, op.id);
           else if (op.kind === 'habit') X.A.habOpen(null, op.id);
@@ -262,11 +293,18 @@
       var ex = ev.notification && ev.notification.extra || {}, act = ev.actionId;
       for (var w = 0; w < 60 && !(X.ME && X.D.profiles.length); w++) await new Promise(function (r) { setTimeout(r, 500); });
       try {
+        if (act !== 'done' && act !== 'snooze') return;
+        var target = reminderTarget(ex);
+        if (!target) { X.toast('Напоминание уже неактуально. Проверь запись в приложении.'); return; }
         if (act === 'snooze') {
-          await scheduleAllowed([{ id: hash('snz' + ex.id + Date.now()), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: new Date(Date.now() + 10 * 60000), allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: ex, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }], false);
+          var later = new Date(Date.now() + 10 * 60000);
+          if (dayKey(later) !== ex.day || ex.ch !== 'meds' && quiet(later.getHours()*60+later.getMinutes())) {
+            X.toast('Через 10 минут начнётся новый день или будут тихие часы. Напоминание не отложено.');return;
+          }
+          await scheduleAllowed([{ id: hash('snz' + ex.id + Date.now()), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: later, allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: ex, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }], false);
         } else if (act === 'done') {
           if (ex.kind === 'task') await X.completeTask(ex.id);
-          else { var hs = X.D.habits.concat((window.WELL && WELL.habits && WELL.habits()) || []), h = hs.filter(function (x) { return x.id === ex.id; })[0]; if (h) await X.setMark(h, X.T(), X.cnt(h, X.T()) + 1); }
+          else await X.setMark(target, ex.day, ex.action_count + 1, ex.action_count);
           sync(true);
         }
       } catch (e) { console.warn(e); }
