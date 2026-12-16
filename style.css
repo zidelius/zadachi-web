@@ -628,6 +628,10 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .sum{padding:14px 16px;line-height:1.4}
 .empty{padding:32px 16px}
 /* привычки: название на всю ширину, кружки дней ниже, если не помещаются */
+.habit-help{display:flex;align-items:center;gap:8px;min-height:var(--target);font-size:var(--text-label);color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.habit-help svg{width:18px;height:18px}
+.search + [data-a="habitPending"]{margin-top:10px}
+.habdays>button>small{font-size:var(--text-small);line-height:1.4;color:var(--muted)}
 .habrow{flex-wrap:wrap;align-items:center;row-gap:10px}
 .habrow>.tb{flex:1 1 210px;min-width:0}
 .habrow .tt{align-items:center}
