@@ -3366,6 +3366,16 @@ function refreshDeadline(root,d){
   root.querySelector('#deadline-hint').textContent=deadlineHint(d);
   root.querySelector('#deadline-controls').innerHTML=deadlineControls(d);
 }
+function canEstimateOnMove(t){
+  return canEstimate(t)&&!t.due_date&&t.estimate_min==null&&!hiddenTask(t)&&t.status!=='pending';
+}
+function moveEstimatePicker(s){
+  var value=s.moveEstimate?.minutes;
+  return '<div class="move-estimate"><div class="gl">Оценка в минутах · необязательно</div>'+
+    '<div class="step-picker" role="group" aria-label="Оценка длительности задачи в минутах">'+[5,15,30,60].map(function(n){
+      return '<button type="button" data-a="moveEstimate" data-v="'+n+'" aria-pressed="'+(value===n)+'">'+n+'</button>';
+    }).join('')+'</div>'+(value?'<p class="gh" role="status">Сохраню '+value+' мин при выборе дня. <button class="link" type="button" data-a="moveEstimate" data-v="clear">Сбросить</button></p>':'')+'</div>';
+}
 function compareMoveDays(t,choices){
   var today=T(),clock=nowHM(),limits=dayLimits();
   var others=myTasks().filter(function(x){return !x.done&&!hiddenTask(x)&&x.id!==t.id;});
@@ -3399,14 +3409,18 @@ function moveSheet(t){
     });
   }
   var compare=!series&&!t.done&&mineVisible(t)&&!hiddenTask(t),expanded=compare&&UI.sheet?.compareDays;
-  if(expanded)compareMoveDays(t,choices);
-  if(!(t.remind_at||[]).length)choices.push(['none','Без плана']);
+  var s=UI.sheet,allowEstimate=canEstimateOnMove(t),draft=s?.moveEstimate;
+  var stale=draft&&(!allowEstimate||!sameValue(draft.guard,estimateGuard(t)));
+  if(stale)return '<p role="status">Задача изменилась. Открой её снова, чтобы не заменить новый план или оценку.</p><button class="btn2" data-a="close">Закрыть</button>';
+  if(expanded)compareMoveDays(draft?Object.assign({},t,{estimate_min:draft.minutes}):t,choices);
+  if(!(t.remind_at||[]).length&&!draft)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
+    +(allowEstimate?moveEstimatePicker(s):'')
     +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
-      (expanded?'<p class="gh">Открытые дела в плане с этой задачей. Лимит с учётом отдыха — только на сегодня, если задан. Нажми на день для переноса.</p>':'')+'</div>':'')
+      (expanded?'<p class="gh">План с этой задачей. На сегодня учтён резерв отдыха, если задан.</p>':'')+'</div>':'')
     +(series?'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
-    :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+deadlineDate(t.deadline_date)+'.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
+    :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+deadlineDate(t.deadline_date)+'.':draft?'День и оценку можно отменить вместе.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
 }
 function sendSheet(t){
   var h='<div style="font-size:17px;font-weight:600">'+esc(t.title)+'</div><div class="fields">'+others().map(function(p){return '<button class="lrow" data-a="sendTo" data-id="'+t.id+'" data-v="'+p.id+'"><span class="av">'+esc((p.name||p.email).slice(0,1))+'</span><b>'+esc(p.name||p.email)+'</b>'+(t.assignee===p.id?'<span class="badge">'+(t.status==='pending'?'ждёт':'у неё/него')+'</span>':'')+'</button>';}).join('')+'</div>';
@@ -3650,15 +3664,20 @@ async function moveTask(id,date){
   var t=findTask(id),s=UI.sheet;
   if(!t||t.done||TASK_MUTATING.has(id)||t.recur&&t.recur!=='none'||date!==null&&!asDay(date))return;
   if(date===null&&(t.remind_at||[]).length){toast('Проверь напоминания в редакторе перед снятием дня.');return;}
+  var draft=s?.type==='move'&&s.id===id?s.moveEstimate:null;
+  if(draft&&(!date||!canEstimateOnMove(t)||!sameValue(draft.guard,estimateGuard(t)))){
+    renderSheet();toast('Задача изменилась. Проверь план и оценку.');return;
+  }
   var due=t.due_date||null,time=t.due_time||null;
   if(due===date){if(s&&s.type==='move')closeSheet();return;}
   var b={due_date:due},f={due_date:date};
   if(!date&&time){b.due_time=time;f.due_time=null;}
   var guard={due_date:due,due_time:time,recur:t.recur||'none',done:false,action_revision:t.action_revision||null};
+  if(draft){f.estimate_min=draft.minutes;b.estimate_min=null;guard.estimate_min=null;}
   if(!await patchTask(id,f,guard))return;
   if(s&&s===UI.sheet&&s.type==='move')closeSheet();
   var moved=findTask(id),movedRev=moved&&moved.action_revision||null;
-  toast(date?'План: '+dayWord(date).toLowerCase()+(t.deadline_date&&date>t.deadline_date?' · позже срока '+deadlineDate(t.deadline_date):''):'План снят',function(){
+  toast(date?'План: '+dayWord(date).toLowerCase()+(draft?' · '+draft.minutes+' мин':'')+(t.deadline_date&&date>t.deadline_date?' · позже срока '+deadlineDate(t.deadline_date):''):'План снят',function(){
     return patchTask(id,b,Object.assign({},guard,f,{action_revision:movedRev}));
   });
 }
@@ -3907,6 +3926,17 @@ var A={
     }
     tpOpen('moveClock',t.due_time);
     TP.move={sheet:sheet,epoch:sessionEpoch,guard:clockGuard(t)};
+  },
+  moveEstimate:function(v){
+    var s=UI.sheet;if(s?.type!=='move'||TASK_WRITING.has(s.id)||staleDayAction())return;
+    var t=findTask(s.id),n=Number(v);
+    if(!canEstimateOnMove(t)||s.moveEstimate&&!sameValue(s.moveEstimate.guard,estimateGuard(t))){renderSheet();return;}
+    if(v!=='clear'&&![5,15,30,60].includes(n))return;
+    var prev=s.moveEstimate?.minutes;
+    s.moveEstimate=v==='clear'||prev===n?null:{minutes:n,guard:estimateGuard(t)};
+    if(s.moveEstimate)s.compareDays=true;
+    renderSheet();
+    document.querySelector('#sheet [data-a="moveEstimate"][data-v="'+(v==='clear'?prev:n)+'"]')?.focus({preventScroll:true});
   },
   moveCompare:function(){
     var s=UI.sheet;if(s?.type!=='move'||staleDayAction())return;
