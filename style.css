@@ -1227,3 +1227,7 @@ select.fld:not([multiple]):not([size]){
   [data-a="hAnalyze"],[data-a="hMicro"],[data-a="hRecipeOpen"],[data-a="hRecipeGo"],[data-a="hLift"],
   [data-a="wItemAsk"],[data-a="wMicroAll"],[data-a="wPackGo"],[data-a="wLabGo"],[data-a="wNudgeAI"]
 ){display:none}
+
+.quiet-review{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:8px}
+.quiet-review .quiet-item{display:grid;justify-items:start;justify-content:stretch;gap:4px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:10px 12px}
+.quiet-item span{font-size:var(--text-label);color:var(--muted)}
