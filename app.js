@@ -796,15 +796,25 @@ function durationNumber(raw){
   if(durationTens[last])return durationTens[last];
   return (durationTens[words[0]]||0)+durationWords.indexOf(last);
 }
-var quickDuration=(function(){
+var durationPattern=(function(){
   var units=durationWords.slice(1,10).concat(['одна','одну','две']).join('|');
   var number='(?:\\d{1,4}|(?:'+Object.keys(durationTens).join('|')+')(?:\\s+(?:'+units+'))?|'+durationWords.concat(['одна','одну','две']).join('|')+')';
-  var minute='\\s*мин(?:ут[аыу]?)?',cue='(^|[\\s,;])(?:оценка|длительность|займ[её]т)(?:\\s*[:—-])?\\s*';
+  var minute='\\s*мин(?:ут[аыу]?)?';
   var special='(полчаса|четверть\\s+часа|полтора\\s+часа|час\\s+с\\s+половиной)';
   var hour='(?:('+number+'(?:[.,]5)?)(\\s+с\\s+половиной)?\\s*ч(?:ас(?:а|ов)?)?|час)';
   var extra='(?:\\s+(?:и\\s+)?('+number+')'+minute+')?';
-  return new RegExp(cue+'(?:'+special+'|'+hour+extra+'|('+number+')'+minute+')(?=[\\s,;.!?]|$)','giu');
+  return '(?:'+special+'|'+hour+extra+'|('+number+')'+minute+')';
 })();
+var quickDuration=new RegExp('(^|[\\s,;])(?:оценка|длительность|займ[её]т)(?:\\s*[:—-])?\\s*'+durationPattern+'(?=[\\s,;.!?]|$)','giu');
+var relativeDuration=new RegExp('^'+durationPattern+'(?=[\\s,:;.!?]|$)','iu');
+function parsedDuration(special,hours,half,tail,mins){
+  var h=hours?durationNumber(hours):1,m=tail?durationNumber(tail):0;
+  if(m>=60||m<0||h<0||half&&tail||!Number.isInteger(h)&&(half||tail))return null;
+  var v=special?(/^полчаса$/i.test(special)?30:/^четверть/i.test(special)?15:90)
+    :mins?durationNumber(mins):h*60+(half?30:m);
+  if(!Number.isInteger(v)||v<1||v>1440)return null;
+  return v;
+}
 function quickMeta(raw){
   var deadline=null,minutes=null,prio=0;
   var s=raw.replace(/(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|(?:до|к|не\s+позднее)\s+)([а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+((?:в\s+)?\d{1,2}:\d{2}|в\s+\d{1,2}|в\s+(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))?(?=[\s,;.!?]|$)/giu,function(all,sep,day,limit){
@@ -821,11 +831,7 @@ function quickMeta(raw){
   // Only an explicit estimate cue changes the task. Plain durations stay in its title.
   s=s.replace(quickDuration,function(all,sep,special,hours,half,tail,mins){
     if(minutes)return all;
-    var h=hours?durationNumber(hours):1,m=tail?durationNumber(tail):0;
-    if(m>=60||m<0||h<0||half&&tail||!Number.isInteger(h)&&(half||tail))return all;
-    var v=special?(/^полчаса$/i.test(special)?30:/^четверть/i.test(special)?15:90)
-      :mins?durationNumber(mins):h*60+(half?30:m);
-    if(!Number.isInteger(v)||v<1||v>1440)return all;
+    var v=parsedDuration(special,hours,half,tail,mins);if(v===null)return all;
     minutes=v;return ' ';
   });
   s=s.replace(/(^|[\s,;])(?:приоритет\s*[:—-]?\s*(высокий|важно|срочно|[123])|(срочно|очень важно|важно)\s*:)(?=[\s,;.!?]|$)/giu,function(all,sep,label,prefix){
@@ -837,24 +843,70 @@ function quickMeta(raw){
   return {text:s,deadline:deadline,minutes:minutes,prio:prio};
 }
 function quickLimit(title){return /(^|[\s,;])(?:до|к|не\s+позднее|срок|дедлайн)\s+(?:\d{1,2}:\d\d|\d{1,2}(?=\s*$|\s+(?:утра|вечера|дня|ночи))|[а-яё]+\s+(?:утра|вечера|дня|ночи))/i.test(title);}
+function taskQuietHint(time){
+  if(!time||!SET.quiet)return '';
+  var at=parseTime(String(time).slice(0,5)),from=parseTime(SET.quiet.from),to=parseTime(SET.quiet.to);
+  if(!at||!from||!to||from===to)return '';
+  var quiet=from<to?at>=from&&at<to:at>=from||at<to;
+  return quiet?'Тихие часы: уведомление в '+at+' пропускается.':'';
+}
+function taskQuietTimes(t){
+  if(t.done||t.assignee&&t.assignee!==ME)return [];
+  var times=(t.remind_at||[]).slice();
+  if(t.due_date&&t.due_time)times.push(t.due_time);
+  return Array.from(new Set(times.filter(taskQuietHint).map(function(v){return parseTime(String(v).slice(0,5));}))).sort();
+}
+function taskReminderSummary(t){
+  var quiet=taskQuietTimes(t);
+  return remindAll(t)+(quiet.length?' · Тихие часы: без уведомления в '+quiet.join(', '):'');
+}
 function quickPreview(value){
-  var p=parseQuick(value),bits=[];
+  var info={},p=parseQuick(value,info),bits=[];
+  if(info.unclear)return '<span>Уточни время напоминания или выбери его в «Подробнее».</span>';
   if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:''));
+  if(info.delay)bits.push('через '+info.delay+' мин после добавления');
   if(p.deadline_date)bits.push('Срок: '+dayWord(p.deadline_date));
-  if(p.estimate_min)bits.push(p.estimate_min+' мин');
+  if(p.estimate_min)bits.push('Оценка: '+p.estimate_min+' мин');
   if(p.prio)bits.push(['','Важно','Очень важно','Срочно'][p.prio]);
   if(p.recur!=='none')bits.push('Повтор: '+recurText(p));
   if(quickLimit(p.title))bits.push('Время срока осталось в названии, без отдельного напоминания');
   if(!bits.length)return '';
   var warning=p.deadline_date&&p.recur!=='none'?'Выбери срок или повтор в карточке.':
     p.deadline_date&&p.due_date>p.deadline_date?'План позже срока. Проверь даты.':'';
+  warning=[warning,taskQuietHint(p.due_time)].filter(Boolean).join(' ');
   return '<b>'+esc(p.title||'Добавь название')+'</b><span>'+esc(bits.join(' · '))+'</span>'+
-    (warning?'<strong>'+warning+'</strong>':'');
+    (warning?'<strong>'+esc(warning)+'</strong>':'');
 }
 function updateQuickPreview(value){
   var el=document.getElementById('quick-preview');if(el)el.innerHTML=quickPreview(value);
 }
-function parseQuick(s){
+// Only explicit reminders interpret an interval as a start time. Never send
+// parser-only flags to the task table or recompute a stored capture on retry.
+function parseQuick(s,info){
+  var cue=/(^|[,;]\s*)напомни(?:\s+мне)?\s+/i.exec(s.trim());
+  if(!cue)return parseQuickBase(s);
+  var raw=s.trim(),body=raw.slice(cue.index+cue[0].length);
+  var offset=/(^|[\s,;])через\s+/i.exec(body);
+  if(!offset)return parseQuickBase(s);
+  var before=body.slice(0,offset.index),rest=body.slice(offset.index+offset[0].length);
+  var match=relativeDuration.exec(rest),minute=/^минуту(?=[\s,:;.!?]|$)/i.exec(rest);
+  var delay=match?parsedDuration(...match.slice(1)):minute?1:null;
+  var after=rest.slice((match||minute||[''])[0].length).replace(/^[\s,:;—-]+/,'');
+  var title=[raw.slice(0,cue.index),before,after].map(function(v){return v.trim();}).filter(Boolean).join(' ');
+  var p=parseQuickBase(title);
+  if(/^[\s.,;:!?—-]*$/.test(p.title))p.title='';
+  if(!delay||p.due_date||p.due_time||p.recur!=='none'||/(^|[\s,;])через(?=\s|$)/i.test(after)||
+      /(?:^|\s)(срок|дедлайн|не позднее|до|к)\s*$/i.test(before)){
+    if(info)info.unclear=true;
+    return {title:raw,due_date:null,due_time:null,deadline_date:null,estimate_min:null,prio:0,remind_every:0,remind_times:0,recur:'none',rule:{}};
+  }
+  var target=new Date(Date.now()+delay*60000);
+  p.due_date=keyOf(target);p.due_time=pad(target.getHours())+':'+pad(target.getMinutes());
+  p.remind_every=+SET.def.every||0;p.remind_times=+SET.def.times||0;
+  if(info)info.delay=delay;
+  return p;
+}
+function parseQuickBase(s){
   var meta=quickMeta(s.trim()),t=meta.text.trim(),date=null,time=null,m,rec=null,rule=null;
   t=t.replace(/(^|\s)(сегодня|завтра|послезавтра|утра|вечера|ночи|дня|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|\d{1,2}:\d{2})[,;.!?](?=\s|$)/gi,'$1$2 ');
   t=t.replace(/(^|\s)(?:план(?:\s+на)?|на)\s+(сегодня|завтра|послезавтра)(?=\s|$)/gi,'$1$2');
@@ -1306,7 +1358,8 @@ function taskRow(t,g){
   var l=listOf(t);if(l&&UI.filter==='all')m.push('<span><i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)+'</span>');
   if(t.subs&&t.subs.length)m.push('<span>'+I('list')+t.subs.filter(function(s){return s.done;}).length+'/'+t.subs.length+'</span>');
   if(t.recur!=='none')m.push('<span>'+I('repeat')+esc(recurText(t))+'</span>');
-  if(((t.remind_every&&t.due_time)||(t.remind_at&&t.remind_at.length))&&!t.done)m.push('<span aria-label="Напоминания">'+I('bell')+'</span>');
+  if(taskQuietTimes(t).length)m.push('<span>Тихие часы</span>');
+  else if(((t.remind_every&&t.due_time)||(t.remind_at&&t.remind_at.length))&&!t.done)m.push('<span aria-label="Напоминания">'+I('bell')+'</span>');
   if(t.owner!==ME)m.push('<span>'+I('users')+'от '+esc(pname(t.owner))+'</span>');
   if(t.assignee&&t.assignee!==ME)m.push('<span>'+I('send')+esc(pname(t.assignee))+' · '+(t.status==='pending'?'ждёт':t.status==='declined'?'отклонено':t.done?'сделано':'принято')+'</span>');
   if(t.done&&t.done_by&&t.done_by!==ME)m.push('<span>сделал(а) '+esc(pname(t.done_by))+'</span>');
@@ -2373,7 +2426,10 @@ async function captureChange(entry,action,owner,epoch,source){
     if(source&&UI.sheet===source)closeSheet();
     if(action==='edit'&&!r.archived_at&&stillHere){A.edit(null,id);}
     if(action==='edit'||action==='check')toast(r.archived_at?'Задача уже сохранена и находится в архиве.':'Задача уже сохранена.');
-    else toast('Добавлено: '+r.title+(r.due_date?' · план: '+dayWord(r.due_date).toLowerCase():!r.list_id?' · во входящих':''));
+    else{
+      var at=r.due_date&&r.due_time?String(r.due_time).slice(0,5):'',quiet=taskQuietHint(at);
+      toast('Добавлено: '+r.title+(r.due_date?' · план: '+dayWord(r.due_date).toLowerCase()+(at?' в '+at:''):!r.list_id?' · во входящих':'')+(quiet?' · '+quiet:''));
+    }
     if(!removed)toast('Задача сохранена, но квитанцию не удалось закрыть на этом устройстве.');
     return r;
   }catch(e){if(currentSession(owner,epoch))toast('Не удалось проверить отправку. Запись осталась в журнале.');return null;}
@@ -2386,7 +2442,9 @@ function captureConflict(value,details){
 async function submitCapture(value,force){
   var owner=ME,epoch=sessionEpoch,scope=UI.view,filter=UI.filter;
   if(!owner||!value||Capture.working)return;
-  var p=parseQuick(value);if(!p.title){toast('Напиши, что нужно сделать');return;}
+  var info={},p=parseQuick(value,info);
+  if(info.unclear){toast('Уточни время напоминания или открой «Подробнее».');return;}
+  if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(p.deadline_date&&p.recur!=='none'){openQuickDetails(value,force);return;}
   if(!p.due_date&&!p.deadline_date&&!quickLimit(p.title)&&scope!=='inbox'){var dd={};defaultsInto(dd);p.due_date=dd.due_date;if(!p.due_time){p.due_time=dd.due_time;p.remind_every=dd.due_time?dd.remind_every:0;p.remind_times=dd.remind_times;}}
   if(p.recur!=='none'&&!p.due_date)p.due_date=T();
@@ -2463,7 +2521,7 @@ window.addEventListener('storage',function(e){if(e.key&&e.key.startsWith('zadach
 /* =================== Карточка задачи =================== */
 function detailHead(t){return '<div class="hd"><h3>'+(t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача')+'</h3><button class="iconbtn" data-a="closeDetail" aria-label="Закрыть">'+I('x')+'</button></div>';}
 function taskDetail(t){
-  var l=listOf(t),rows=[['clock','День выполнения',t.due_date?dayWord(t.due_date)+(t.due_time?', '+t.due_time:''):'Не выбран'],['flag','Крайний срок',t.deadline_date?dayWord(t.deadline_date):'Не задан'],['clock','Оценка времени',t.estimate_min?t.estimate_min+' мин':'Нет оценки'],['bell','Напоминания',remindAll(t)],['repeat','Повтор',t.recur==='none'?'Не повторять':cap(recurText(t))],['list','Список',l?l.name:'Без списка'],['flag','Приоритет',['Обычный','Важно','Очень важно','Срочно'][t.prio||0]]];
+  var l=listOf(t),rows=[['clock','День выполнения',t.due_date?dayWord(t.due_date)+(t.due_time?', '+t.due_time:''):'Не выбран'],['flag','Крайний срок',t.deadline_date?dayWord(t.deadline_date):'Не задан'],['clock','Оценка времени',t.estimate_min?t.estimate_min+' мин':'Нет оценки'],['bell','Напоминания',taskReminderSummary(t)],['repeat','Повтор',t.recur==='none'?'Не повторять':cap(recurText(t))],['list','Список',l?l.name:'Без списка'],['flag','Приоритет',['Обычный','Важно','Очень важно','Срочно'][t.prio||0]]];
   if(t.owner!==ME)rows.push(['users','От кого',pname(t.owner)]);
   if(t.assignee&&t.assignee!==ME)rows.push(['send','Кому',pname(t.assignee)+' · '+(t.status==='pending'?'ждёт ответа':t.status==='declined'?'отклонено':'принято')]);
   var subs=t.subs||[];
@@ -2707,7 +2765,7 @@ function taskForm(d){
   var t=T(),h='';
   if(d._draft)h+='<div class="sum" style="border-style:dashed;flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><span>Черновик восстановлен</span><button class="link" data-a="draftClear">Начать заново</button></div>';
   h+=FORMUI.line('class="fld" id="d-title" placeholder="Что сделать" aria-label="Название"',d.title);
-  var rem=remindAll(d);
+  var rem=taskReminderSummary(d);
   h+='<div class="sum"><b>План: '+(d.due_date?dayWord(d.due_date)+(d.due_time?' в '+d.due_time:''):'день не выбран')+'</b>'+(d.deadline_date?'<span>Крайний срок: '+fmtDM(d.deadline_date)+'</span>':'')+(rem&&rem!=='Нет'?'<span>'+esc(rem)+'</span>':'')+(d.recur!=='none'&&d.due_date?'<span>Повтор: '+esc(recurText(d))+'</span>':'')+'</div>';
   if(!d.id&&SET.showTpl!==false)h+='<div id="task-template-chips">'+templateChips(d)+'</div>';
   h+=chips('Список',[['','Без списка']].concat(D.lists.map(function(l){return[l.id,'<i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)];})),d.list_id||'','list_id','','<button class="chip" data-a="listNew">'+I('plus')+'Новый</button>');
@@ -3051,13 +3109,13 @@ function openAdd(title,extra){
 }
 function openQuickDetails(value,force){
   if(!value){openAdd('');return;}
-  var p=parseQuick(value);if(!p.title){toast('Напиши, что нужно сделать');return;}
+  var info={},p=parseQuick(value,info);if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(!force&&captureConflict(value,true))return;
   var extra={_quickSource:value,_quickForce:!!force};
   if(p.deadline_date)extra.deadline_date=p.deadline_date;
   if(p.estimate_min)extra.estimate_min=p.estimate_min;
   if(p.prio)extra.prio=p.prio;
-  if(p.due_date||p.deadline_date||quickLimit(p.title)){extra.due_date=p.due_date;extra.due_time=p.due_time;if(!p.due_time)extra.remind_every=extra.remind_times=0;}
+  if(info.unclear||p.due_date||p.deadline_date||quickLimit(p.title)){extra.due_date=p.due_date;extra.due_time=p.due_time;if(!p.due_time)extra.remind_every=extra.remind_times=0;}
   if(p.recur!=='none'){extra.recur=p.recur;extra.rule=p.rule;extra.due_date=p.due_date||T();}
   openAdd(p.title,extra);saveDraft(true);
 }
