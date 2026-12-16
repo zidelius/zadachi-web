@@ -1652,15 +1652,20 @@ function todayView(){
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
     var due=p.next.deadline_date,urgent=due&&due<=today,outside=p.next.due_date!==today;
-    var review=p.nextReason==='review',stepAction=sub||review?'dayStep':'open';
+    var steps=p.next.subs||[],finished=steps.filter(function(item){return item.done;}).length;
+    var allSteps=steps.length&&finished===steps.length;
+    var review=p.nextReason==='review',stepAction=sub||review&&!allSteps?'dayStep':'open';
+    var quickStep=sub&&sub.id&&!p.future&&steps.filter(function(item){return item.id===sub.id;}).length===1;
+    var markStep=quickStep?'<button class="btn" data-a="daySubDone" data-id="'+esc(p.next.id)+'" data-v="'+esc(sub.id)+'" data-rev="'+esc(p.next.action_revision||'')+'" aria-label="Шаг сделан: '+esc(sub.t)+'">Шаг сделан</button>':'';
     if(p.next.due_time&&!outside)out+='<p class="gh day-time"><b>По плану в '+esc(p.next.due_time.slice(0,5))+'</b></p>';
     if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
-    var check=sub||review?'':'<button class="chk" data-a="chk" data-id="'+esc(p.next.id)+'" aria-label="Выполнено: '+esc(p.next.title)+'"><span></span></button>';
+    var check=sub||review&&!allSteps?'':'<button class="chk" data-a="chk" data-id="'+esc(p.next.id)+'" aria-label="Выполнено: '+esc(p.next.title)+'"><span></span></button>';
     if(goal?.stageIds?.includes(p.next.id))out+='<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>';
     out+='<div class="day-current">'+check+'<p class="day-next"><b>'+esc(sub?sub.t:p.next.title)+'</b>'+(sub?'<span class="muted"> · '+esc(p.next.title)+'</span>':'')+'</p></div>'
       +(urgent?'<p class="gh"><b>'+(due===today?'Срок сегодня':'Срок прошёл: '+fmtDM(due))+'</b>'+(outside?' · Вне плана на сегодня':'')+'</p>':'')
       +(DAYPLAN.priority(p.next)?'<p class="gh">'+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(p.next)]+'</p>':'')
-      +'<div class="day-actions"><button class="btn" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button>'+
+      +(steps.length?'<p class="gh" role="status">Подзадачи: '+finished+' из '+steps.length+(allSteps?' · Задача ещё открыта':'')+'</p>':'')
+      +'<div class="day-actions">'+markStep+'<button class="'+(quickStep?'btn2':'btn')+'" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review&&!allSteps?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button>'+
       (n===null&&canEstimate(p.next)?'<button class="btn2" data-a="estimateOpen" data-id="'+esc(p.next.id)+'">'+(sub?'Оценить всю задачу':'Оценить время')+'</button>':'')+'</div>';
     if(p.laterDeadline&&p.laterDeadline.id!==p.next.id){
       var pending=p.laterDeadline;
@@ -1669,8 +1674,8 @@ function todayView(){
     if(p.upcoming&&p.upcoming.id!==p.next.id&&p.upcoming!==p.laterDeadline)out+='<p class="gh day-stage">По плану в '+esc(p.upcoming.due_time.slice(0,5))+' · '+esc(p.upcoming.title)+'</p>';
     if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
     if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+p.budget+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
-    if(review)out+='<p class="gh">'+(n===null?'Есть '+p.budget+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(p.budget??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
-    else if(n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
+    if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+p.budget+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(p.budget??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
+    else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
   }else if(linked){
@@ -3323,6 +3328,25 @@ async function setHabitArchived(id,archived,revision){
 
 /* =================== Действия =================== */
 var logoutPending=false;
+async function markSubstep(t,step){
+  var owner=ME,epoch=sessionEpoch,id=t.id;
+  var changed=t.subs.map(function(item){return item===step?Object.assign({},item,{done:!step.done}):item;});
+  var readBack=false;
+  var before=await patchTask(id,{subs:changed},{action_revision:t.action_revision||null},function(row){
+    readBack=sameValue(row.subs,changed)&&!row.archived_at&&!!row.done===!!t.done&&row.due_date===t.due_date;
+    return readBack;
+  });
+  if(!before||!currentSession(owner,epoch))return;
+  var current=findTask(id);
+  if(!current||!sameValue(current.subs,changed))return;
+  // A read confirms the state, not which device wrote it. Never undo someone else's edit.
+  if(readBack){toast('Отметка уже сохранена.');return;}
+  var revision=current.action_revision||null;
+  toast(step.done?'Отметка подзадачи снята':'Подзадача выполнена',function(){
+    if(!currentSession(owner,epoch))return;
+    return patchTask(id,{subs:before.subs},{action_revision:revision});
+  });
+}
 var A={
   toLogin:function(){authScreen('login');},toReset:function(){authScreen('reset');},
   retryBoot:function(){if(document.getElementById('load-failure'))return start();},
@@ -3455,9 +3479,16 @@ var A={
   sendTo:async function(v,id){closeSheet();if(v){await patchTask(id,{assignee:v,status:'pending'});toast('Отправлено: '+pname(v));}else{await patchTask(id,{assignee:null,status:'active'});toast('Задача снова твоя');}},
   accept:async function(v,id){await patchTask(id,{status:'active'});toast('Задача принята');},
   decline:async function(v,id){await patchTask(id,{status:'declined'});if(UI.sel===id)UI.sel=null;closeSheet();toast('Задача отклонена');},
+  daySubDone:function(v,id,el,event){
+    var t=findTask(id);
+    if(!t||t.done||t.archived_at||t.status==='archived'||!mineVisible(t)||hiddenTask(t)||event?.detail>1)return;
+    var step=DAYPLAN.firstIncomplete(t);
+    if(!step||step.id!==v||el&&(!el.isConnected||el.dataset.rev!==(t.action_revision||'')))return;
+    return markSubstep(t,step);
+  },
   subChk:function(v,id){
-    var t=findTask(id);if(!t||!(t.subs||[]).some(function(s){return s.id===v;}))return;
-    return patchTask(id,{subs:t.subs.map(function(s){return s.id===v?Object.assign({},s,{done:!s.done}):s;})},{action_revision:t.action_revision||null});
+    var t=findTask(id),step=t&&(t.subs||[]).find(function(item){return item.id===v;});
+    if(step)return markSubstep(t,step);
   },
   subDel:async function(v,id){
     var t=findTask(id);if(!t||!(t.subs||[]).some(function(s){return s.id===v;}))return;
@@ -3977,7 +4008,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
