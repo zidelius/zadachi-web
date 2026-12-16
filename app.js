@@ -1399,6 +1399,26 @@ function optionalGoalStep(goal,p){
       String(a.deadline_date||'9').localeCompare(String(b.deadline_date||'9'))||sorter(a,b);
   })[0]||null;
 }
+// Native details toggles are asynchronous; a render can arrive before the event.
+function dayFoldState(){
+  if(PlanBudget.folds?.owner===ME)return PlanBudget.folds;
+  var state=PlanBudget.folds={owner:ME,carry:false,done:false};
+  try{
+    var bits=localStorage.getItem('zadachi-day-folds:'+ME);
+    state.carry=bits==='1'||bits==='3';state.done=bits==='2'||bits==='3';
+  }catch(e){} // Still remember the choice in this session.
+  return state;
+}
+function rememberDayFold(el){
+  var state=el._dayFoldState,key=el.dataset.dayFold;
+  if(!el.isConnected||!state||state!==PlanBudget.folds||state.owner!==ME||state[key]===el.open)return;
+  state[key]=el.open;
+  try{localStorage.setItem('zadachi-day-folds:'+ME,String((state.carry?1:0)+(state.done?2:0)));}catch(e){}
+}
+function dayFold(key,label,items,group){
+  return '<details class="day-fold" data-day-fold="'+key+'"'+(dayFoldState()[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
+    items.map(function(t){return taskRow(t,group);}).join('')+'</details>';
+}
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
   var today=T(),slot=PlanBudget.slot,nowMin=slot&&slot.day===today?slot.minutes:null;
@@ -1462,8 +1482,8 @@ function todayView(){
   }
   out+=habitsRow();
   if(p.next)out+=resume;
-  if(p.carry.length)out+='<details class="day-fold"><summary>Раньше в плане · '+p.carry.length+'</summary>'+p.carry.map(function(t){return taskRow(t,'overdue');}).join('')+'</details>';
-  if(p.done.length)out+='<details class="day-fold"><summary>Выполнено в плане · '+p.done.length+'</summary>'+p.done.map(function(t){return taskRow(t,'today');}).join('')+'</details>';
+  if(p.carry.length)out+=dayFold('carry','Раньше в плане',p.carry,'overdue');
+  if(p.done.length)out+=dayFold('done','Выполнено в плане',p.done,'today');
   if(window.CYCLE)out+=CYCLE.homeCard();
   return out;
 }
@@ -1994,6 +2014,7 @@ function render(){
   if(UI.view!=='assistant')sourceDraft=null;
   displayedDay=T();
   var app=document.getElementById('app');
+  app.querySelectorAll('details[data-day-fold]').forEach(rememberDayFold);
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
   var chatState=asCapture(),chatOpen=!RECOVERY_MODE&&UI.view==='assistant'&&SET.assistant;
   if(AS.observer){AS.observer.disconnect();AS.observer=null;}
@@ -2157,6 +2178,10 @@ async function submitCapture(value,force){
   finally{if(currentSession(owner,epoch)){Capture.working=false;render();}}
 }
 function bindMain(){
+  document.querySelectorAll('#app details[data-day-fold]').forEach(function(el){
+    el._dayFoldState=dayFoldState();
+    el.addEventListener('toggle',function(){rememberDayFold(el);});
+  });
   var f=document.getElementById('quick');
   if(f){var qi=document.getElementById('qin');qi.addEventListener('input',function(){quickText(qi.value);updateQuickPreview(qi.value);var same=document.getElementById('capture-same-title');if(same&&!Capture.same)same.remove();});
     f.addEventListener('submit',function(e){e.preventDefault();if(staleDayAction())return;var v=qi.value.trim();if(v)submitCapture(v,false);else qi.focus();});}
