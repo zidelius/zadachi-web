@@ -51,6 +51,14 @@
     }
     return null;
   }
+  function workload(planned,limits){
+    var available=minutes(limits&&limits.available,0);
+    var rest=minutes(limits&&limits.rest,0)||0;
+    var capacity=available===null?null:Math.max(0,available-rest);
+    var known=0,unknown=0;
+    planned.forEach(function(t){var n=minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
+    return {known:known,unknown:unknown,available:available,rest:rest,capacity:capacity};
+  }
   function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
     var rank=function(a,b){return compare(a,b,day,focus,stage);};
@@ -59,11 +67,8 @@
     var deadlines=open.filter(function(t){return t.deadline_date&&t.deadline_date<=day&&t.due_date!==day;})
       .sort(function(a,b){return byDeadline(a,b,rank);});
     var carry=open.filter(function(t){return t.due_date&&t.due_date<day&&deadlines.indexOf(t)<0;}).sort(rank);
-    var available=minutes(limits&&limits.available,0);
-    var rest=minutes(limits&&limits.rest,0)||0;
-    var capacity=available===null?null:Math.max(0,available-rest);
-    var known=0,unknown=0;
-    planned.forEach(function(t){var n=minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
+    var load=workload(planned,limits),known=load.known,unknown=load.unknown;
+    var available=load.available,rest=load.rest,capacity=load.capacity;
     var overload=capacity!==null&&known>capacity;
     var due=planned.filter(function(t){return score(t,day);}).concat(deadlines)
       .sort(function(a,b){return byDeadline(a,b,rank);});
@@ -117,7 +122,7 @@
   function moveImpact(task,others,day,limits){
     var siblings=others.filter(function(t){return !t.done&&t.id!==task.id&&t.due_date===day;});
     var moved=Object.assign({},task,{due_date:day});
-    var p=build(siblings.concat(moved),day,limits);
+    var p=workload(task.done?siblings:siblings.concat(moved),limits);
     var conflict=null;
     if(task.due_time){
       // An unrelated pair earlier that day must not mask this task's own collision.

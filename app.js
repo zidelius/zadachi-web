@@ -864,10 +864,25 @@ function taskReminderSummary(t){
   var quiet=taskQuietTimes(t);
   return remindAll(t)+(quiet.length?' · Тихие часы: без уведомления в '+quiet.join(', '):'');
 }
+function resolveQuickPlan(p,info,scope,filter){
+  if(scope==='tasks'&&filter!=='all')p.list_id=filter;
+  if(info.unclear)return;
+  if(!p.due_date&&!p.deadline_date&&!quickLimit(p.title)&&scope!=='inbox'&&!hiddenTask(p)){
+    var d={};defaultsInto(d);
+    if(d.due_date){
+      info.fromSettings=true;
+      p.due_date=d.due_date;p.due_time=d.due_time;
+      p.remind_every=d.due_time?d.remind_every:0;p.remind_times=d.due_time?d.remind_times:0;
+    }
+  }
+  if(p.recur!=='none'&&!p.due_date)p.due_date=T();
+}
 function quickPreview(value){
+  if(!value||!value.trim())return '';
   var info={},p=parseQuick(value,info),bits=[];
   if(info.unclear)return '<span>Уточни время напоминания или выбери его в «Подробнее».</span>';
-  if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:''));
+  resolveQuickPlan(p,info,UI.view,UI.filter);
+  if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:'')+(info.fromSettings?' · из настроек':''));
   if(info.delay)bits.push('через '+info.delay+' мин после добавления');
   if(p.deadline_date)bits.push('Срок: '+dayWord(p.deadline_date));
   if(p.estimate_min)bits.push('Оценка: '+p.estimate_min+' мин');
@@ -877,7 +892,12 @@ function quickPreview(value){
   if(!bits.length)return '';
   var warning=p.deadline_date&&p.recur!=='none'?'Выбери срок или повтор в карточке.':
     p.deadline_date&&p.due_date>p.deadline_date?'План позже срока. Проверь даты.':'';
-  warning=[warning,taskQuietHint(p.due_time)].filter(Boolean).join(' ');
+  var alerts=[];
+  if(p.title&&p.due_date&&!hiddenTask(p)&&(p.due_time||dayLimits(p.due_date))){
+    var impact=planImpact(p,p.due_date,impactOthers(p));
+    alerts=impact.alerts;
+  }
+  warning=[warning,taskQuietHint(p.due_time),alerts.join(' · ')].filter(Boolean).join(' ');
   return '<b>'+esc(p.title||'Добавь название')+'</b><span>'+esc(bits.join(' · '))+'</span>'+
     (warning?'<strong>'+esc(warning)+'</strong>':'');
 }
@@ -2824,9 +2844,7 @@ async function submitCapture(value,force){
   if(info.unclear){toast('Уточни время напоминания или открой «Подробнее».');return;}
   if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(p.deadline_date&&p.recur!=='none'){openQuickDetails(value,force);return;}
-  if(!p.due_date&&!p.deadline_date&&!quickLimit(p.title)&&scope!=='inbox'){var dd={};defaultsInto(dd);p.due_date=dd.due_date;if(!p.due_time){p.due_time=dd.due_time;p.remind_every=dd.due_time?dd.remind_every:0;p.remind_times=dd.remind_times;}}
-  if(p.recur!=='none'&&!p.due_date)p.due_date=T();
-  if(scope==='tasks'&&filter!=='all')p.list_id=filter;
+  resolveQuickPlan(p,info,scope,filter);
   Capture.working=true;
   try{
     if(!await loadCaptures(owner,epoch,true)||!currentSession(owner,epoch))return;
@@ -3476,6 +3494,7 @@ function planImpact(t,day,others){
   if(p.unknown)facts.push('Без оценки: '+p.unknown);
   if(p.capacity!==null){
     facts.push('Доступно: '+p.capacity+' мин');
+    if(p.capacity===0&&!p.known&&p.unknown)alerts.push('На дела выделено 0 мин');
     if(p.known>p.capacity)alerts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
   }
   if(outside)facts.push('Сроков вне плана: '+outside);
@@ -3781,7 +3800,9 @@ function openQuickDetails(value,force){
   if(!value){openAdd('');return;}
   var info={},p=parseQuick(value,info);if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(!force&&captureConflict(value,true))return;
+  resolveQuickPlan(p,info,UI.view,UI.filter);
   var extra=quickTaskFields(p,info);
+  extra.remind_every=p.remind_every;extra.remind_times=p.remind_times;
   extra._quickSource=value;extra._quickForce=!!force;
   openAdd(p.title,extra);saveDraft(true);
 }
