@@ -609,6 +609,9 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 #capture-pending h2{margin:0 0 8px;font-size:var(--text-label)}
 .capture-receipt+.capture-receipt,.capture-same{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .capture-buttons,.capture-same{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.day-estimates{min-width:0;font-size:var(--text-label)}
+.day-estimates summary{min-height:var(--target);align-content:center;cursor:pointer;font-weight:var(--weight-strong)}
+.day-estimates button{display:block;width:100%;min-height:var(--target);padding:8px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;color:var(--ok);font:inherit;overflow-wrap:anywhere;cursor:pointer}
 .day-fold{margin-top:12px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)}
 .day-fold>summary{min-height:var(--target);align-content:center;cursor:pointer;font-weight:var(--weight-strong);font-size:var(--text-label)}
 .day-fold[open]{padding-bottom:8px}
