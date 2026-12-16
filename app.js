@@ -1424,6 +1424,39 @@ function dayLoad(p,focusIds){
   }
   return out;
 }
+function canEstimate(t){
+  return t&&t.owner===ME&&!t.done&&!t.archived_at&&t.status!=='declined'&&t.status!=='archived'&&
+    (!t.assignee||t.assignee===ME)&&(!t.list_id||listOf(t)&&!isShared(listOf(t)))&&(!t.recur||t.recur==='none');
+}
+function estimateGuard(t){
+  return {owner:t.owner,done:false,action_revision:t.action_revision||null,estimate_min:t.estimate_min??null};
+}
+function estimateSheet(s){
+  return '<p class="day-next"><b>'+esc(s.title)+'</b></p><p class="gh">На всю задачу, включая подзадачи. Выбор сохранится сразу. День и срок не изменятся.</p>'+
+    '<div class="step-picker" role="group" aria-label="Сразу сохранить оценку">'+[5,15,30,60].map(function(n){
+      return '<button type="button" data-a="estimateSave" data-v="'+n+'">'+n+' мин</button>';
+    }).join('')+'</div><label><span class="gl">Или своё время, минут</span><input id="d-estimate" class="fld" type="number" inputmode="numeric" min="1" max="1440" step="1" value="'+esc(s.estimate_min||'')+'"></label>';
+}
+async function saveEstimate(v){
+  var s=UI.sheet,epoch=sessionEpoch;
+  if(s?.type!=='estimate'||s.busy)return;
+  var t=findTask(s.id),n=DAYPLAN.minutes(v??s.estimate_min,1);
+  if(!canEstimate(t)||!sameValue(estimateGuard(t),s.guard)){
+    closeSheet();toast('Задача уже изменилась. Открой её снова.');return;
+  }
+  if(n===null){toast('Укажи целое число минут от 1 до 1440.');document.getElementById('d-estimate')?.focus();return;}
+  s.busy=true;
+  try{
+    if(!await patchTask(s.id,{estimate_min:n},s.guard)||epoch!==sessionEpoch)return;
+    var saved=findTask(s.id);
+    if(!saved||saved.estimate_min!==n)return;
+    var after=estimateGuard(saved);
+    if(UI.sheet===s)closeSheet();
+    toast('Оценка: '+n+' мин',function(){
+      if(epoch===sessionEpoch&&canEstimate(findTask(s.id)))return patchTask(s.id,{estimate_min:null},after);
+    });
+  }finally{s.busy=false;}
+}
 function stepPicker(selected){
   return '<div class="step-picker" role="group" aria-label="Сколько времени есть сейчас">'+[5,15,30].map(function(n){
     return '<button type="button" data-a="stepWindow" data-v="'+n+'" aria-pressed="'+(selected===n)+'">'+(selected===n?'Сбросить':n===5?'Мало сил · 5 мин':n+' мин')+'</button>';
@@ -1506,7 +1539,8 @@ function todayView(){
     out+='<div class="day-current">'+check+'<p class="day-next"><b>'+esc(sub?sub.t:p.next.title)+'</b>'+(sub?'<span class="muted"> · '+esc(p.next.title)+'</span>':'')+'</p></div>'
       +(urgent?'<p class="gh"><b>'+(due===today?'Срок сегодня':'Срок прошёл: '+fmtDM(due))+'</b>'+(outside?' · Вне плана на сегодня':'')+'</p>':'')
       +(DAYPLAN.priority(p.next)?'<p class="gh">'+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(p.next)]+'</p>':'')
-      +'<div class="day-actions"><button class="btn" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button></div>';
+      +'<div class="day-actions"><button class="btn" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button>'+
+      (n===null&&canEstimate(p.next)?'<button class="btn2" data-a="estimateOpen" data-id="'+esc(p.next.id)+'">'+(sub?'Оценить всю задачу':'Оценить время')+'</button>':'')+'</div>';
     if(p.laterDeadline&&p.laterDeadline.id!==p.next.id){
       var pending=p.laterDeadline;
       out+='<p class="gh day-stage"><b>'+(pending.deadline_date===today?'Срок сегодня':'Срок прошёл: '+fmtDM(pending.deadline_date))+'</b> · по плану в '+esc(pending.due_time.slice(0,5))+' · '+esc(pending.title)+'</p>';
@@ -1515,7 +1549,7 @@ function todayView(){
     if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
     if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+p.budget+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
     if(review)out+='<p class="gh">'+(n===null?'Есть '+p.budget+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(p.budget??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
-    else if(n===null)out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
+    else if(n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
   }else if(linked){
@@ -2787,6 +2821,10 @@ function renderSheet(first){
     else{title=s.id?'Изменить задачу':'Новая задача';body=taskForm(s);foot='<button class="btn" data-a="saveTask"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Добавить задачу')+'</button>';}
   }
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
+  else if(s.type==='estimate'){
+    title='Сколько времени нужно?';body=estimateSheet(s);
+    foot='<button class="btn" data-a="estimateSave">Сохранить оценку</button>';
+  }
   else if(s.type==='move'){var tm=findTask(s.id);if(!tm){UI.sheet=null;return renderSheet();}title=tm.recur&&tm.recur!=='none'?'Расписание серии':tm.due_date?'Перенести план':'Запланировать';body=moveSheet(tm);}
   else if(s.type==='day-limits'){title='Время на сегодня';body=dayLimitsForm(s);var budgetBusy=PlanBudget.busy?' disabled':'';foot='<button class="btn" data-a="saveDayLimits"'+budgetBusy+'>Сохранить</button><button class="btn2" data-a="clearDayLimits"'+budgetBusy+'>Не указывать</button>';}
   else if(s.type==='send'){var ts=findTask(s.id);title='Отправить задачу';body=sendSheet(ts);}
@@ -3126,6 +3164,12 @@ var A={
   },
   chk:function(v,id,el){var t=findTask(id);if(!t)return;if(el&&SET.rewards){el.classList.add('pop');}if(t.done)reopenTask(id);else completeTask(id);},
   open:function(v,id){openTask(id);},
+  estimateOpen:function(v,id){
+    var t=findTask(id);
+    if(!canEstimate(t)||t.estimate_min!=null){render();return;}
+    UI.sheet={type:'estimate',id:id,title:t.title,guard:estimateGuard(t)};renderSheet(true);
+  },
+  estimateSave:saveEstimate,
   dayStep:function(v,id){
     var t=findTask(id);if(!t||t.done||t.archived_at||t.status==='archived'){render();return;}
     var sub=DAYPLAN.firstIncomplete(t);
@@ -3610,7 +3654,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
