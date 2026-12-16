@@ -1640,6 +1640,11 @@ function stepPicker(selected){
     return '<button type="button" data-a="stepWindow" data-v="'+n+'" aria-pressed="'+(selected===n)+'">'+(selected===n?'Сбросить':n===5?'Мало сил · 5 мин':n+' мин')+'</button>';
   }).join('')+'</div>';
 }
+function ownCarry(t,day){
+  return t&&t.owner===ME&&!t.assignee&&!t.done&&!t.archived_at&&mineVisible(t)&&
+    (!t.list_id||listOf(t)&&!isShared(listOf(t))&&!hiddenTask(t))&&(!t.recur||t.recur==='none')&&
+    t.due_date&&t.due_date<day&&(!t.deadline_date||t.deadline_date>day);
+}
 function carryReview(items,today){
   if(!items.length)return '';
   var state=PlanBudget.review,active=state&&state.day===today;
@@ -1650,13 +1655,21 @@ function carryReview(items,today){
   var last=Array.from(state.skipped).reverse().find(function(id){return available.has(id);});
   var back=last?'<button class="btn2" data-a="carryBack" data-id="'+esc(last)+'">Вернуть пропущенную</button>':'';
   if(!t)return head+'<p class="gh">Оставлено на потом: '+items.length+'. Даты не изменены.</p><div class="day-actions">'+back+(items.length>1?'<button class="btn2" data-a="carryStart">Начать заново</button>':'')+'<button class="btn2" data-a="carryClose">Закрыть</button></div></section>';
-  var id=esc(t.id),series=t.recur&&t.recur!=='none',shared=t.owner!==ME||isShared(listOf(t));
+  var id=esc(t.id),series=t.recur&&t.recur!=='none',shared=t.owner!==ME||!!t.assignee||isShared(listOf(t));
+  var step=DAYPLAN.firstIncomplete(t),steps=t.subs||[],quick='';
+  if(ownCarry(t,today)&&(step?step.id&&steps.filter(function(x){return x.id===step.id;}).length===1:steps.every(function(x){return x.done;}))){
+    quick='<button class="btn2" data-a="carryDone" data-id="'+id+'" data-v="'+esc(step?step.id:'')+'" data-rev="'+esc(t.action_revision||'')+'">'+
+      (step?'Шаг сделан':'Сделано сегодня')+'</button>';
+  }
   return head+'<div class="day-plan-head"><h2 tabindex="-1">Осталось разобрать: '+pending.length+'</h2><button class="btn2" data-a="carryClose">Закрыть</button></div>'
     +'<div aria-live="polite"><p class="day-next"><b>'+esc(t.title)+'</b></p>'
-    +'<p class="gh">Было в плане: '+fmtDM(t.due_date)+(t.due_time?' · '+esc(t.due_time):'')
-    +(t.deadline_date?' · Срок: '+deadlineDate(t.deadline_date):' · Без срока')+(shared?' · Общая задача':'')+'</p></div>'
+    +(step?'<p class="gh"><b>Следующий шаг:</b> '+esc(step.t)+'</p>':'')
+    +'<p class="gh">Было в плане: '+deadlineDate(t.due_date)+(t.due_time?' · '+esc(t.due_time):'')
+    +(t.deadline_date?' · Срок: '+deadlineDate(t.deadline_date):' · Без срока')+(shared?' · Общая задача':'')
+    +(DAYPLAN.priority(t)?' · '+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(t)]:'')
+    +(t.estimate_min?' · '+esc(t.estimate_min)+' мин':'')+'</p></div>'
     +'<div class="day-actions"><button class="btn" data-a="'+(shared?'open':'moveOpen')+'" data-id="'+id+'">'+(shared?'Открыть':series?'Расписание':'Выбрать день')+'</button>'
-    +(!shared?'<button class="btn2" data-a="open" data-id="'+id+'">Открыть</button>':'')
+    +quick+(!shared?'<button class="btn2" data-a="open" data-id="'+id+'">Открыть</button>':'')
     +'<button class="btn2" data-a="carrySkip" data-id="'+id+'">Пропустить</button>'+back+'</div></section>';
 }
 function optionalGoalStep(goal,p){
@@ -3967,6 +3980,15 @@ var A={
     render();
     document.querySelector('.day-review h2')?.focus({preventScroll:true});
   },
+  carryDone:function(v,id,el,event){
+    var t=findTask(id),day=T(),state=PlanBudget.review;
+    if(!state||state.day!==day||state.skipped.has(id)||!ownCarry(t,day)||event?.detail>1||
+       !el?.isConnected||el!==document.querySelector('.day-review [data-a="carryDone"]')||
+       el.dataset.id!==id||el.dataset.rev!==(t.action_revision||''))return;
+    if(v)return A.daySubDone(v,id,el,event);
+    if(!(t.subs||[]).every(function(x){return x.done;}))return;
+    return completeTask(id);
+  },
   carryClose:function(){PlanBudget.review=null;render();document.querySelector('[data-a="carryStart"]')?.focus({preventScroll:true});},
   carryBack:function(v,id){
     var state=PlanBudget.review;
@@ -4724,7 +4746,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
