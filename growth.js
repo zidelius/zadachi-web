@@ -792,8 +792,36 @@
       return t.details===reviewDetails||t.title===reviewTitle&&t.due_date===target;
     }).sort(function(a,b){return (a.due_date||'9999').localeCompare(b.due_date||'9999');})[0];
   }
-  var daysOpen=false,daysQuery='',daysLimit=6,daysObstacles=false;
-  function resetDays(){document.getElementById('gr-day-search')?.blur();daysLimit=6;daysQuery='';daysObstacles=false;}
+  var daysOpen=false,daysQuery='',daysLimit=6,daysObstacles=false,dayPattern=null;
+  function observationKey(value){
+    return text(value).trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');
+  }
+  function repeatedObservations(rows){
+    return ['obstacle','win'].map(function(field){
+      var groups=new Map();
+      rows.forEach(function(c){
+        var key=observationKey(c[field]);
+        if(!/[\p{L}\p{N}]/u.test(key))return;
+        if(!groups.has(key))groups.set(key,{field:field,key:key,days:new Set(),latest:'',label:''});
+        var g=groups.get(key);
+        g.days.add(c.day);
+        if(c.day>g.latest){g.latest=c.day;g.label=text(c[field]).trim();}
+      });
+      return Array.from(groups.values()).filter(function(g){return g.days.size>=2;})
+        .sort(function(a,b){return b.days.size-a.days.size||b.latest.localeCompare(a.latest);})[0];
+    }).filter(Boolean);
+  }
+  function patternLabel(g){
+    var snippet=Array.from(g.label);
+    return (g.field==='win'?'Получилось':'Потребовало сил')+': «'+E(snippet.slice(0,84).join(''))+(snippet.length>84?'…':'')+'»';
+  }
+  function patternPanel(patterns){
+    if(!patterns.length)return '';
+    return '<div class="review-patterns"'+(daysQuery||daysObstacles?' hidden':'')+'><b>Повторялось в записях</b>'+patterns.map(function(g){
+      return button('grPattern',patternLabel(g)+'<br>Показать дни · '+g.days.size,g.field);
+    }).join('')+'<span class="meta">Показана самая частая формулировка в каждом поле, если она встречалась в разные дни.</span></div>';
+  }
+  function resetDays(){document.getElementById('gr-day-search')?.blur();daysLimit=6;daysQuery='';daysObstacles=false;dayPattern=null;}
   function rememberDays(){
     var panel=document.querySelector('.review-days');
     if(panel&&panel.dataset.epoch===String(G.epoch))daysOpen=panel.open;
@@ -811,6 +839,7 @@
   }
   function dayResults(rows){
     var filtered=rows.filter(function(c){
+      if(dayPattern)return observationKey(c[dayPattern.field])===dayPattern.key;
       return daysObstacles?text(c.obstacle).trim()&&DAYPLAN.match({title:c.obstacle},daysQuery):
         DAYPLAN.match({title:c.win,details:[c.obstacle,c.next_step].join(' ')},daysQuery);
     });
@@ -822,13 +851,21 @@
   }
   function updateDays(){
     var list=document.getElementById('gr-day-results');
+    var patterns=document.querySelector('.review-days .review-patterns');
+    if(patterns&&!dayPattern)patterns.hidden=!!(daysQuery||daysObstacles);
     if(list&&G.user===X.ME)list.innerHTML=dayResults(reviewData(periodStart(T())).checkins);
   }
   function reviewDays(rows){
-    return '<details class="day-fold review-days" data-epoch="'+G.epoch+'"'+(daysOpen?' open':'')+'><summary>Записи по дням · '+rows.length+'</summary>'+
-      (rows.length?((rows.length>1||daysQuery||daysObstacles)?
+    var patterns=repeatedObservations(rows);
+    if(dayPattern)dayPattern=patterns.find(function(g){return g.field===dayPattern.field&&g.key===dayPattern.key;})||null;
+    var active=dayPattern?'<div class="review-patterns"><b>'+patternLabel(dayPattern)+'</b><span>'+
+      (dayPattern.field==='win'?'Что помогло в эти дни и что можно повторить?':'Что можно изменить в следующий раз? Сравни, что получилось в эти дни.')+
+      '</span>'+button('grResetDays','Ко всем записям')+'</div>':'';
+
+    return '<details class="day-fold review-days" data-epoch="'+G.epoch+'"'+(daysOpen?' open':'')+'><summary>Записи по дням · '+rows.length+(patterns.length?' · есть повторы':'')+'</summary>'+
+      (rows.length?(active||((rows.length>1||daysQuery||daysObstacles)?
         '<label><span class="gl">Поиск по записям</span><input class="fld" type="search" autocomplete="off" id="gr-day-search" value="'+E(daysQuery)+'"></label>'+
-        '<label><input type="checkbox" id="gr-day-obstacles"'+(daysObstacles?' checked':'')+'> Только «Потребовало сил»</label>':'')+
+        '<label><input type="checkbox" id="gr-day-obstacles"'+(daysObstacles?' checked':'')+'> Только «Потребовало сил»</label>'+patternPanel(patterns):''))+
         '<div id="gr-day-results">'+dayResults(rows)+'</div>':'<p>За этот период записей нет.</p>')+'</details>';
   }
   function reviewView(){
@@ -1196,8 +1233,19 @@
           (saved.due_date||null)!==date?'Шаг уже сохранён. Прежний план не изменён.':'Шаг связан с задачей');
       }finally{if(sameGrowthUser(user,epoch)){G.saving=false;X.render();}}
     },
+    grPattern:function(field){
+      if(G.user!==X.ME||!G.ok||UI.tab!=='review')return;
+      var match=repeatedObservations(reviewData(periodStart(T())).checkins).find(function(g){return g.field===field;});
+      if(!match)return;
+      resetDays();dayPattern=match;daysOpen=true;X.render();
+      document.querySelector('.review-patterns [data-a="grResetDays"]')?.focus({preventScroll:true});
+    },
     grMoreDays:function(){daysLimit+=6;updateDays();},
-    grResetDays:function(){resetDays();X.render();document.getElementById("gr-day-search")?.focus({preventScroll:true});},
+    grResetDays:function(){
+      var field=dayPattern?.field;resetDays();X.render();
+      var target=field?document.querySelector('[data-a="grPattern"][data-v="'+field+'"]'):document.getElementById('gr-day-search');
+      target?.focus({preventScroll:true});
+    },
     grPeriod:function(v){if(['day','week','month'].includes(v)){if(period!==v)resetDays();period=v;X.render();}},
     grOpen:function(){A.go('growth');},grTab:function(v){if(['goals','skills','checkin','review'].indexOf(v)>=0){UI.tab=v;if(v==='checkin'&&!UI.checkin)checkinFor(T());X.render();}},
     grReload:function(){G.error='';load().then(X.render);},grArchive:function(){UI.showArchived=!UI.showArchived;X.render();},grAsk:ask,
