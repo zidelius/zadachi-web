@@ -129,37 +129,8 @@
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
   function resetUser(user){held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
-  // A server can cap every response below the requested range. Advance by the
-  // rows actually received. Never show a partial total after a failed page.
-  async function readPages(table,user,epoch,scope,max){
-    var rows=[],seen=new Set(),total=null;
-    while(true){
-      if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
-      var query=sb.from(table).select('*',{count:'exact'}).eq('owner',user);
-      if(scope)query=scope(query);
-      var end=rows.length+500;
-      if(max)end=Math.min(end,max);
-      var reply=await query.order('id',{ascending:false}).range(rows.length,end-1);
-      if(!sameGrowthUser(user,epoch))throw Error('Аккаунт изменился');
-      if(reply.error)throw reply.error;
-      var page=reply.data;
-      if(!Array.isArray(page))throw Error('Нет данных страницы');
-      if(Number.isInteger(reply.count)){
-        if(total!==null&&total!==reply.count)throw Error('Записи изменились во время загрузки');
-        total=reply.count;
-      }
-      if(!page.length){
-        if(total!==null&&rows.length<total)throw Error('Неполная история');
-        break;
-      }
-      page.forEach(function(row){
-        if(row.owner!==user||seen.has(row.id))throw Error('Страница изменилась');
-        seen.add(row.id);rows.push(row);
-      });
-      if(total!==null&&rows.length>total)throw Error('Неверное число записей');
-      if(rows.length===total||max&&rows.length>=max)break;
-    }
-    return rows;
+  function readPages(table,user,epoch,scope,max){
+    return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
   }
   async function load(){
     var user=X.ME;if(!user)return;
@@ -915,7 +886,15 @@
   }
   function summaryText(){if(!G.ok||G.user!==X.ME)return 'Цели: данные ещё не загружены.';var r=reviewData();return 'Цели (наблюдаемый результат, не оценка человека):\n'+G.goals.filter(function(g){return g.status!=='archived';}).slice(0,12).map(function(g){return g.id+' | '+g.title+' | '+areaOf(g)+' | '+g.current_value+'/'+g.target_value+' '+g.unit+' | '+STATUS[g.status]+(g.due_day?' | до '+g.due_day:'');}).join('\n')+'\nЗа последние 7 дней записано '+r.minutes+' минут практики, '+r.checkins.length+' проверок состояния. '+(r.energy.value!=null?'Средняя энергия по отметкам: '+r.energy.value+'/5. ':'')+(r.stress.value!=null?'Среднее напряжение: '+r.stress.value+'/5. ':'')+'Последние наблюдения: '+r.checkins.slice(0,3).map(function(c){return c.day+': '+c.win+'; помешало: '+c.obstacle+'; следующий шаг: '+c.next_step;}).join('\n');}
   function homeCard(){ensure();return '<section class="growth-card"><div class="growth-actions"><div><b>Цели без перегруза</b><div class="muted">'+(G.ok?activeGoals().length+' '+X.plural(activeGoals().length,'активная цель','активные цели','активных целей')+' · цели, практика и восстановление':'Цели, практика и восстановление в одном месте')+'</div></div>'+button('grOpen','Открыть цели')+'</div></section>';}
-  async function exportData(){var user=currentUser(),out={schemaVersion:1,exported_at:new Date().toISOString(),goals:[],skill_sessions:[],daily_checkins:[],coverage:{}};for(var table of ['growth_goals','skill_sessions','daily_checkins']){var all=[],more=false;for(var page=0;page<20;page++){var rows=await q(sb.from(table).select('*').eq('owner',user).order('id').range(page*500,page*500+499));if(X.ME!==user)throw new Error('Аккаунт изменился во время экспорта');all=all.concat(ownRows(rows,user));if(rows.length<500){more=false;break;}more=true;}out[table==='growth_goals'?'goals':table]=all;out.coverage[table]={rows:all.length,truncated:more};}return out;}
+  async function exportData(){
+    var user=currentUser(),epoch=G.epoch,out={schemaVersion:1,exported_at:new Date().toISOString(),coverage:{}};
+    for(var table of ['growth_goals','skill_sessions','daily_checkins']){
+      var rows=await readPages(table,user,epoch,null,10001);
+      out[table==='growth_goals'?'goals':table]=rows.slice(0,10000);
+      out.coverage[table]={rows:Math.min(rows.length,10000),truncated:rows.length>10000};
+    }
+    return out;
+  }
   async function addGoalProposal(d,opts){
     var user=X.ME,epoch=G.epoch;if(!user)throw Error('Сначала войди в свой аккаунт');
     if(G.user!==user){await load();epoch++;}

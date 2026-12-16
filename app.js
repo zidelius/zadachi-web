@@ -160,6 +160,38 @@ function noteMembers(id){return D.nmembers.filter(function(m){return m.note_id==
 function isShared(l){return l&&(l.owner!==ME||listMembers(l.id).length>0);}
 
 function err(e){console.error(e);toast('Не получилось: '+(e&&e.message?e.message:'ошибка связи'));}
+// A server can cap every response below the requested range. Advance by the
+// rows actually received. Never show a partial total after a failed page.
+async function readOwnedPages(table,user,scope,max,active){
+  var rows=[],seen=new Set(),total=null;
+  while(true){
+    if(!user||ME!==user||(active&&!active()))throw Error('Аккаунт изменился');
+    var query=sb.from(table).select('*',{count:'exact'}).eq('owner',user);
+    if(scope)query=scope(query);
+    var end=rows.length+500;
+    if(max)end=Math.min(end,max);
+    var reply=await query.order('id',{ascending:false}).range(rows.length,end-1);
+    if(!user||ME!==user||(active&&!active()))throw Error('Аккаунт изменился');
+    if(reply.error)throw reply.error;
+    var page=reply.data;
+    if(!Array.isArray(page))throw Error('Нет данных страницы');
+    if(Number.isInteger(reply.count)){
+      if(total!==null&&total!==reply.count)throw Error('Записи изменились во время загрузки');
+      total=reply.count;
+    }
+    if(!page.length){
+      if(total!==null&&rows.length<total)throw Error('Неполная история');
+      break;
+    }
+    page.forEach(function(row){
+      if(row.owner!==user||seen.has(row.id))throw Error('Страница изменилась');
+      seen.add(row.id);rows.push(row);
+    });
+    if(total!==null&&rows.length>total)throw Error('Неверное число записей');
+    if(rows.length===total||max&&rows.length>=max)break;
+  }
+  return rows;
+}
 async function q(p){var r=await p;if(r.error)throw r.error;return r.data;}
 
 // Page by the immutable day/key boundary rather than offset. A short page may
@@ -3675,7 +3707,7 @@ sb.auth.onAuthStateChange(function(ev,session){
 });
 applyTheme();
 start();
-window.__app={intentTaskId:intentTaskId,A:A,UI:UI,D:D,parseQuick:parseQuick,recovery:RECOVERY_MODE,aiPaused:aiPaused,
+window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,D:D,parseQuick:parseQuick,recovery:RECOVERY_MODE,aiPaused:aiPaused,
   /* для health.js («Питание» и «Тренировки») */
   T:T,addDays:addDays,diff:diff,fromKey:fromKey,fmtLong:fmtLong,fmtDM:fmtDM,dayWord:dayWord,esc:esc,uid:uid,plural:plural,I:I,nowHM:nowHM,
   toast:toast,err:err,q:q,sb:sb,SUPA_URL:SUPA_URL,SUPA_KEY:SUPA_KEY,render:render,renderSheet:renderSheet,closeSheet:closeSheet,renderNote:renderNote,saveDraft:saveDraft,loadAll:loadAll,

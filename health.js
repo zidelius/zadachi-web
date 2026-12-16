@@ -81,11 +81,11 @@
     try {
       var since = addDays(T(), -120);
       var r = await Promise.all([
-        q(sb.from('meals').select('*').gte('day', since).order('day').order('at', { nullsFirst: true })),
-        q(sb.from('pantry').select('*').order('name')),
-        q(sb.from('appliances').select('*').order('name')),
-        q(sb.from('workouts').select('*').gte('day', addDays(T(), -365)).order('day').order('at', { nullsFirst: true })),
-        q(sb.from('body_log').select('*').order('day', { ascending: false }).limit(300))
+        X.readOwnedPages('meals',owner,function(q){return q.gte('day', since).order('day').order('at', { nullsFirst: true });}),
+        X.readOwnedPages('pantry',owner,function(q){return q.order('name');}),
+        X.readOwnedPages('appliances',owner,function(q){return q.order('name');}),
+        X.readOwnedPages('workouts',owner,function(q){return q.gte('day', addDays(T(), -365)).order('day').order('at', { nullsFirst: true });}),
+        X.readOwnedPages('body_log',owner,function(q){return q.order('day', { ascending: false });},300)
       ]);
       if(owner!==X.ME)return;
       H.meals = r[0]; H.pantry = r[1]; H.appliances = r[2]; H.workouts = r[3]; H.body = r[4];
