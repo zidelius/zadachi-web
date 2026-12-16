@@ -1384,6 +1384,21 @@ function carryReview(items,today){
     +(!shared?'<button class="btn2" data-a="open" data-id="'+id+'">Открыть</button>':'')
     +'<button class="btn2" data-a="carrySkip" data-id="'+id+'">Пропустить</button></div></section>';
 }
+function optionalGoalStep(goal,p){
+  // Offer a choice only on an empty day. Never fill rest or replace a completed plan.
+  if(!goal||p.next||p.capacity===0||p.done.length||p.carry.length)return null;
+  var ids=new Set(goal.stageIds?.length?goal.stageIds:goal.link_task_ids);
+  var candidates=myTasks().filter(function(t){
+    if(!ids.has(t.id)||t.owner!==ME||t.done||t.due_date||t.due_time||hiddenTask(t)||
+       t.archived_at||t.status==='archived'||t.status==='pending'||t.recur&&t.recur!=='none'||(t.remind_at||[]).length)return false;
+    var n=DAYPLAN.minutes(t.estimate_min,1);
+    return p.budget==null||n===null||n<=p.budget;
+  });
+  return candidates.sort(function(a,b){
+    return Number(!a.estimate_min)-Number(!b.estimate_min)||DAYPLAN.priority(b)-DAYPLAN.priority(a)||
+      String(a.deadline_date||'9').localeCompare(String(b.deadline_date||'9'))||sorter(a,b);
+  })[0]||null;
+}
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
   var today=T(),slot=PlanBudget.slot,nowMin=slot&&slot.day===today?slot.minutes:null;
@@ -1392,7 +1407,8 @@ function todayView(){
   out+=taskModeNav()+quickForm();
   var linked=goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
   var resume=linked?'<div class="habit-return"><button class="habit-link" data-a="habOpen" data-id="'+esc(linked.id)+'">'+esc(linked.name)+'</button>'+resumeHabit(linked,goal)+'</div>':'';
-  var heading=p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
+  var option=!linked&&optionalGoalStep(goal,p);
+  var heading=option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
   out+='<section class="day-plan"'+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
   if(p.next&&!p.future&&p.budget!==undefined)out+=stepPicker(nowMin);
   if(p.next){
@@ -1420,6 +1436,15 @@ function todayView(){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
   }else if(linked){
     out+=resume;
+  }else if(option){
+    var duration=DAYPLAN.minutes(option.estimate_min,1);
+    out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+
+      (goal.stageIds?.includes(option.id)?'<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>':'')+
+      '<p class="day-next"><b>'+esc(option.title)+'</b></p><p class="gh">Без даты · '+(duration?duration+' мин по оценке':'время не оценено')+
+      (option.deadline_date?' · срок '+esc(fmtDM(option.deadline_date)):'')+'</p>'+
+      '<div class="day-actions"><button class="btn" data-a="moveOpen" data-id="'+esc(option.id)+'">Выбрать день</button>'+
+      '<button class="btn2" data-a="open" data-id="'+esc(option.id)+'">К задаче</button></div>'+
+      '<button class="day-goal" data-a="go" data-v="inbox">Разобрать входящие</button>';
   }else{
     out+='<p class="day-next">Сегодня нет открытых задач в плане.</p><div class="day-actions"><button class="btn2" data-a="go" data-v="inbox">Разобрать входящие</button></div>';
   }
