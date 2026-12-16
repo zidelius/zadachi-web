@@ -29,7 +29,8 @@
     return (t.subs||[]).find(function(s){return !s.done&&String(s.t||'').trim();})||null;
   }
   // A missing duration establishes a start only, never an assumed meeting length.
-  function firstOverlap(planned,now,toMinutes){
+  function toMinutes(s){return Number(s.slice(0,2))*60+Number(s.slice(3,5));}
+  function firstOverlap(planned,now){
     var slots=[];
     planned.forEach(function(task){
       if(!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(task.due_time||''))return;
@@ -72,7 +73,6 @@
     var deadline=due.find(function(t){return !future(t);});
     var laterDeadline=due.find(future);
     var ready=planned.filter(function(t){return !future(t);});
-    var toMinutes=function(s){return Number(s.slice(0,2))*60+Number(s.slice(3,5));};
     var remaining=function(t){return toMinutes(t.due_time)+(minutes(t.estimate_min,1)||1)-toMinutes(clock);};
     var appointed=clock&&ready.find(function(t){return t.due_time&&remaining(t)>0;});
     var next=deadline||appointed||ready[0]||later[0]||null;
@@ -105,7 +105,7 @@
       else if(estimate!==null)refreshIn=Math.min(gap,Math.max(1,gap-estimate+1));
     }
     if(appointed&&!deadline)refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
-    var overlap=clock?firstOverlap(planned,toMinutes(clock),toMinutes):null;
+    var overlap=clock?firstOverlap(planned,toMinutes(clock)):null;
     if(overlap)refreshIn=Math.min(refreshIn??MAX_DAY,overlap.until-toMinutes(clock));
     var at=refreshIn===null?null:toMinutes(clock)+refreshIn;
     var refreshAt=at===null||at>=MAX_DAY?null:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
@@ -113,10 +113,27 @@
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
+  // A move changes the plan only. Do not copy today's budget onto later days.
+  function moveImpact(task,others,day,limits){
+    var siblings=others.filter(function(t){return !t.done&&t.id!==task.id&&t.due_date===day;});
+    var moved=Object.assign({},task,{due_date:day});
+    var p=build(siblings.concat(moved),day,limits);
+    var conflict=null;
+    if(task.due_time){
+      // An unrelated pair earlier that day must not mask this task's own collision.
+      for(var i=0;i<siblings.length;i++){
+        var other=siblings[i];
+        if(!other.due_time)continue;
+        var pair=firstOverlap([moved,other],0);
+        if(pair&&(!conflict||pair.sameStart)){conflict=pair;if(pair.sameStart)break;}
+      }
+    }
+    return {known:p.known,unknown:p.unknown,capacity:p.capacity,conflict:conflict};
+  }
   function match(t,query){
     function norm(x){return String(x||'').toLocaleLowerCase('ru').replace(/ё/g,'е');}
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,match:match};
+  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,moveImpact:moveImpact,match:match};
 });
