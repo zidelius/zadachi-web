@@ -2858,11 +2858,39 @@ function showPlanChoice(){
   var panel=document.getElementById('drop-plan');
   if(panel){panel.focus({preventScroll:true});panel.scrollIntoView?.({block:'center'});}
 }
+function taskStepLines(text){
+  return String(text||'').split(/\r?\n/).map(function(line){
+    var value=line.trim().replace(/^(?:[-*•]|\d{1,3}[.)])\s+/,'');
+    var box=/^\[([ xх])\]\s+(.+)$/i.exec(value);
+    return {t:box?box[2].trim():value,done:!!box&&box[1]!==' '};
+  }).filter(function(step){return step.t;});
+}
+function stepCount(d){
+  var rows=taskStepLines(d._stepText),done=rows.filter(function(row){return row.done;}).length;
+  return rows.length?'Шагов: '+rows.length+' · уже выполнено: '+done:'Каждая непустая строка станет подзадачей.';
+}
+function stepListForm(d){
+  var opened=d._stepText!==undefined;
+  return '<div class="step-list">'+(opened?
+    '<label><span class="gl">Подзадачи · по одной на строку</span><textarea class="fld" rows="3" id="d-steps" placeholder="Подключить микрофон&#10;Записать припев">'+esc(d._stepText)+'</textarea></label>'+
+    '<p class="gh" id="step-count" role="status">'+stepCount(d)+'</p>':
+    '<button type="button" class="link" data-a="stepListOpen">+ Добавить шаги</button>')+
+    '<button type="button" class="link" data-a="stepListMove" hidden></button></div>';
+}
+function updateStepList(s){
+  var button=document.querySelector('#sheet [data-a="stepListMove"]');
+  if(!button)return;
+  var text=!!s._stepText?.trim(),details=!!s.details?.trim();
+  button.hidden=text===details;
+  button.textContent=text?'Вернуть шаги в описание':'Перенести описание в шаги';
+  var count=document.getElementById('step-count');if(count)count.textContent=stepCount(s);
+}
 function taskForm(d){
   var t=T(),h='';
   if(d._noteId)h+='<p class="gh">'+(d._notePart===null?'Из заметки':'Только выделенный текст')+' · исходная заметка останется без изменений.</p>';
   if(d._draft)h+='<div class="sum" style="border-style:dashed;flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><span>Черновик восстановлен</span><button class="link" data-a="draftClear">Начать заново</button></div>';
   h+=FORMUI.line('class="fld" id="d-title" placeholder="Что сделать" aria-label="Название"',d.title);
+  if(!d.id)h+=stepListForm(d);
   var rem=taskReminderSummary(d);
   h+='<div class="sum"><b>План: '+(d.due_date?dayWord(d.due_date)+(d.due_time?' в '+d.due_time:''):'день не выбран')+'</b>'+(d.deadline_date?'<span>Крайний срок: '+fmtDM(d.deadline_date)+'</span>':'')+(rem&&rem!=='Нет'?'<span>'+esc(rem)+'</span>':'')+(d.recur!=='none'&&d.due_date?'<span>Повтор: '+esc(recurText(d))+'</span>':'')+'</div>';
   if(!d.id&&SET.showTpl!==false)h+='<div id="task-template-chips">'+templateChips(d)+'</div>';
@@ -3070,7 +3098,8 @@ function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pendi
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   bindTemplateInput(root,s);
-  [['d-title','title'],['d-details','details'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='task-edit'&&!s.id)saveDraft(true);});});
+  if(s.type==='task-edit'&&!s.id)updateStepList(s);
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var sn=root.querySelector('#s-name');if(sn)sn.addEventListener('change',function(){var v=sn.value.trim();var me=prof(ME);if(me)me.name=v;q(sb.from('profiles').update({name:v}).eq('id',ME)).then(function(){render();toast('Имя сохранено');}).catch(err);});
   root.querySelectorAll('input[data-tin]').forEach(function(el){if(true)return;
     var done=false;function apply(){if(done)return;var raw=el.value.trim(),k=el.getAttribute('data-tin');if(!raw)return;var v=parseTime(raw);
@@ -3167,7 +3196,7 @@ function saveDraft(quiet){
   var s=UI.sheet;if(!s||s.id)return;
   if(s.type==='task-edit'){
     if(s._newId&&captureAt(s._newId))return;
-    if(!(s.title||'').trim()&&!(s.details||'').trim()){
+    if(!(s.title||'').trim()&&!(s.details||'').trim()&&!(s._stepText||'').trim()){
       var d=DraftLocal.task;
       if(s._draftToken&&d&&d._draftToken===s._draftToken)return saveLocalDraft('task',null,{token:s._draftToken});
       return;
@@ -3500,6 +3529,19 @@ var A={
     toast('Пункт убран',function(){return patchTask(id,{subs:before.subs},{action_revision:revision});});
   },
   clearDeadline:function(){if(UI.sheet&&UI.sheet.type==='task-edit'){UI.sheet.deadline_date='';renderSheet();}},
+  stepListOpen:function(){
+    var s=UI.sheet;if(s?.type!=='task-edit'||s.id||taskSaving.has(s))return;
+    if(s._stepText===undefined)s._stepText='';
+    renderSheet();document.getElementById('d-steps')?.focus();
+  },
+  stepListMove:function(){
+    var s=UI.sheet;if(s?.type!=='task-edit'||s.id||taskSaving.has(s))return;
+    var steps=!!s._stepText?.trim(),details=!!s.details?.trim();
+    if(steps===details)return;
+    if(steps){s.details=s._stepText;delete s._stepText;}
+    else{s._stepText=s.details;s.details='';}
+    renderSheet();document.getElementById(steps?'d-details':'d-steps')?.focus();
+  },
   dropPlan:function(v){
     var s=UI.sheet;
     if(!s||!droppingPlan.has(s)||taskSaving.has(s)||!['off','daily','cancel'].includes(v))return;
@@ -3523,6 +3565,7 @@ var A={
     if(s.due_date&&s.recur==='custom'&&s.rule&&s.rule.unit==='week'&&!(s.rule.days&&s.rule.days.length)){toast('Выбери хотя бы один день недели');return;}
     var rule=anchoredRule(s,s._anchorChanged);if(s.due_date&&s.recur==='custom')rule.every=Math.max(1,+rule.every||1);
     var f={title:s.title.trim(),details:s.details||'',list_id:s.list_id||null,prio:+s.prio||0,due_date:s.due_date||null,due_time:s.due_date?(s.due_time||null):null,remind_every:s.due_date&&s.due_time?+s.remind_every||0:0,remind_times:+s.remind_times||0,remind_at:s.remind_at||[],recur:s.due_date?s.recur:'none',recur_n:+s.recur_n||2,recur_days:s.recur_days||[],rule:rule};
+    if(!s.id&&s._stepText)f.subs=taskStepLines(s._stepText).map(function(step){return Object.assign({id:crypto.randomUUID()},step);});
     if(s.deadline_date!==undefined)f.deadline_date=s.deadline_date||null;
     if(s.estimate_min!==undefined)f.estimate_min=estimate;
     taskSaving.add(s);renderSheet();
