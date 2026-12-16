@@ -1365,7 +1365,7 @@ async function updateDayLimits(s,limits){
 }
 function dayLimitsForm(s){
   var d=PlanBudget.busy?' disabled':'',saved=dayLimits();
-  return '<p class="gh">Только на сегодня и на этом устройстве. Укажи свободное время и оставь часть на отдых или непредвиденное.</p>'
+  return '<p class="gh">Укажи оставшееся время на сегодня, включая резерв на отдых. Сравним его с открытыми задачами. Время не уменьшается автоматически. Настройка только на этом устройстве.</p>'
     +(s.planConflict?'<p role="status" class="gh"><b>Время изменилось в другой вкладке.</b> '+(saved?'Сейчас указано '+esc(saved.available)+' мин, резерв '+esc(saved.rest)+' мин.':'Сейчас время не указано.')+' Твой ввод остался в форме. Сохрани его, только если хочешь заменить эти значения.</p>':'')
     +'<label><span class="gl">Доступно минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-available" value="'+esc(s.available==null?'':s.available)+'" inputmode="numeric"'+d+'></label>'
     +'<label><span class="gl">Оставить в резерве, минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-rest" value="'+esc(s.rest==null?'':s.rest)+'" inputmode="numeric"'+d+'></label>';
@@ -1419,10 +1419,30 @@ function dayLoad(p,focusIds){
         +'<button class="btn2" data-a="moveOpen" data-id="'+esc(option.task.id)+'">Выбрать другой день</button>';
     }else out+=advise+' Сроки сами не изменятся.';
     out+='</div>';
-  }else if(p.capacity>0&&(p.unknown||dueUnknown)){
-    out+='<p class="gh">Точно неизвестно, '+(hasDue?'хватит ли времени на '+dueWork+'.':'поместится ли весь план.')+'</p>';
+  }else if(p.capacity>0&&(hasPlan||hasDue)){
+    var left=p.capacity-p.known-dueKnown,unknown=p.unknown+dueUnknown;
+    if(unknown){
+      out+='<p class="gh day-balance">'+(left?'На дела без оценки — до '+left+' мин. ':'По оценкам лимит исчерпан. ')+
+        'Точно неизвестно, '+(hasDue?'хватит ли времени на '+dueWork+'.':'поместится ли весь план.')+'</p>';
+    }else{
+      out+='<p class="gh day-balance">'+(left?'По оценкам не распределено: '+left+' мин.':'Лимит распределён полностью по оценкам.')+'</p>';
+    }
   }
-  return out;
+  return out+estimateReview(p);
+}
+function estimateReview(p){
+  if(p.capacity===0)return '';
+  var rows=p.deadlines.concat(p.planned).filter(function(t){return t.estimate_min==null&&canEstimate(t);});
+  if(!rows.length||rows.length===1&&rows[0]===p.next)return '';
+  var state=PlanBudget.estimates;
+  if(!state||state.day!==T())state=PlanBudget.estimates={day:T(),limit:5,open:false};
+  var extra=rows.length-state.limit;
+  return '<details class="day-estimates"'+(state.open?' open':'')+'><summary>Оценить длительность · '+rows.length+'</summary>'+
+    rows.slice(0,state.limit).map(function(t){
+      var due=t.deadline_date&&t.deadline_date<=T();
+      var label=due?(t.deadline_date===T()?'Срок сегодня':'Срок прошёл')+(t.due_date!==T()?' · вне плана':'')+' · ':'';
+      return '<button type="button" data-a="estimateOpen" data-id="'+esc(t.id)+'">'+label+esc(t.title)+'</button>';
+    }).join('')+(extra>0?'<button type="button" data-a="estimateMore">Ещё '+Math.min(extra,5)+'</button>':'')+'</details>';
 }
 function canEstimate(t){
   return t&&t.owner===ME&&!t.done&&!t.archived_at&&t.status!=='declined'&&t.status!=='archived'&&
@@ -2183,6 +2203,8 @@ function render(){
   displayedDay=T();
   var app=document.getElementById('app');
   app.querySelectorAll('details[data-day-fold]').forEach(rememberDayFold);
+  var estimates=app.querySelector('.day-estimates');
+  if(estimates&&estimates._state===PlanBudget.estimates&&estimates._state)estimates._state.open=estimates.open;
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
   var listRoute=UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
   var listKey=listRoute?JSON.stringify([listRoute,pc,UI.taskQuery,displayedDay]):null;
@@ -2375,6 +2397,8 @@ function bindSearch(id,key,container,results){
   });
 }
 function bindMain(){
+  var estimates=document.querySelector('#app .day-estimates');
+  if(estimates)estimates._state=PlanBudget.estimates;
   document.querySelectorAll('#app details[data-day-fold]').forEach(function(el){
     el._dayFoldState=dayFoldState();
     el.addEventListener('toggle',function(){rememberDayFold(el);});
@@ -3164,6 +3188,7 @@ var A={
   },
   chk:function(v,id,el){var t=findTask(id);if(!t)return;if(el&&SET.rewards){el.classList.add('pop');}if(t.done)reopenTask(id);else completeTask(id);},
   open:function(v,id){openTask(id);},
+  estimateMore:function(){if(PlanBudget.estimates){PlanBudget.estimates.limit+=5;render();}},
   estimateOpen:function(v,id){
     var t=findTask(id);
     if(!canEstimate(t)||t.estimate_min!=null){render();return;}
