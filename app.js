@@ -1423,52 +1423,77 @@ function taskModeNav(){
 function quickForm(){
   return '<form class="quick" id="quick" autocomplete="off"><button class="iconbtn quick-submit" type="submit" aria-label="Добавить задачу"'+(Capture.working?' disabled':'')+'>'+I('plus')+'</button>'+FORMUI.line('id="qin" placeholder="Новая задача" aria-label="Быстро добавить задачу" aria-describedby="quick-hint quick-preview"',UI.quick)+micBtn('q')+'<button class="iconbtn" type="button" data-a="add" aria-label="Подробнее"'+(Capture.working?' disabled':'')+'>'+I('edit')+'</button></form><p id="quick-hint" class="quick-hint muted">Например: «завтра записать демо, срок в пятницу».</p><div id="quick-preview" class="quick-preview" aria-live="polite">'+quickPreview(UI.quick)+'</div>'+captureShelf();
 }
-function emptyPlanBudget(){return {saved:null,busy:false,error:false,readVersion:0};}
+function emptyPlanBudget(){return {saved:null,calendar:{},calendarError:false,busy:false,error:false,readVersion:0};}
 var PlanBudget=emptyPlanBudget();
-function dayLimits(){
-  var saved=PlanBudget.saved;
-  return saved&&saved.day===T()&&DAYPLAN.minutes(saved.available,0)!==null&&DAYPLAN.minutes(saved.rest,0)!==null&&+saved.rest<=+saved.available?saved:null;
+function dayLimits(day){
+  day=day||T();
+  var saved=Object.prototype.hasOwnProperty.call(PlanBudget.calendar,day)?PlanBudget.calendar[day]:PlanBudget.saved;
+  return saved&&saved.day===day&&DAYPLAN.minutes(saved.available,0)!==null&&DAYPLAN.minutes(saved.rest,0)!==null&&+saved.rest<=+saved.available?saved:null;
 }
 async function loadDayLimits(owner,epoch){
   var state=PlanBudget,seq=++state.readVersion;
   try{
-    var saved=await TASKCAPTURE.getPlan(owner);
+    var saved=await TASKCAPTURE.getPlan(owner),calendar;
+    try{calendar=await TASKCAPTURE.getCalendarPlans(owner);}catch(ignore){calendar=null;}
     if(!currentSession(owner,epoch)||state.readVersion!==seq)return false;
-    var changed=state.error||JSON.stringify(state.saved)!==JSON.stringify(saved);
-    state.saved=saved;state.error=false;return changed;
+    var changed=state.error||state.calendarError!==(calendar===null)||JSON.stringify(state.saved)!==JSON.stringify(saved)||
+      calendar&&JSON.stringify(state.calendar)!==JSON.stringify(calendar);
+    state.saved=saved;state.error=false;state.calendarError=!calendar;
+    if(calendar)state.calendar=calendar;
+    return changed;
   }catch(e){
     if(!currentSession(owner,epoch)||state.readVersion!==seq)return false;
     var changed=!state.error;state.error=true;return changed;
   }
 }
 function refreshDayLimits(){
-  if(!appReady()||PlanBudget.busy)return;
+  if(!appReady())return;
+  if(PlanBudget.busy){PlanBudget.refreshPending=true;return;}
   var owner=ME,epoch=sessionEpoch;
   loadDayLimits(owner,epoch).then(function(changed){
-    if(changed&&currentSession(owner,epoch)&&!UI.sheet&&UI.view==='tasks'&&UI.tasksMode==='today'&&UI.filter==='all')render();
+    if(!changed||!currentSession(owner,epoch))return;
+    if(UI.sheet?.type==='move'&&UI.sheet.compareDays)renderSheet();
+    else if(!UI.sheet&&(UI.view==='calendar'||UI.view==='tasks'&&UI.tasksMode==='today'&&UI.filter==='all'))render();
   });
 }
 window.addEventListener('focus',refreshDayLimits);
-window.addEventListener('storage',function(e){if(ME&&e.key==='zadachi-day-plan:'+ME)refreshDayLimits();});
+window.addEventListener('storage',function(e){if(ME&&(e.key==='zadachi-day-plan:'+ME||e.key==='zadachi-calendar-plans:'+ME))refreshDayLimits();});
 async function updateDayLimits(s,limits){
   var owner=ME,epoch=sessionEpoch,state=PlanBudget;
   if(state.busy||!appReady())return;
-  if(typeof TASKCAPTURE.updatePlan!=='function'){toast('Обнови страницу, чтобы сохранить время. Минуты в форме не изменились.');return;}
+  if(typeof TASKCAPTURE.updatePlan!=='function'||s.calendarBudget&&typeof TASKCAPTURE.updateCalendarPlan!=='function'){toast('Обнови страницу, чтобы сохранить время. Минуты в форме не изменились.');return;}
   state.busy=true;state.readVersion++;renderSheet();
   try{
-    var result=await TASKCAPTURE.updatePlan(owner,limits,s.priorPlan);
+    var result=s.calendarBudget?await TASKCAPTURE.updateCalendarPlan(owner,s.targetDay,limits,s.priorPlan):
+      await TASKCAPTURE.updatePlan(owner,limits,s.priorPlan);
     if(!currentSession(owner,epoch))return;
-    state.saved=result.plan;state.error=false;
+    if(s.calendarBudget){state.calendar=result.plan;state.calendarError=false;}
+    else{state.saved=result.plan;state.error=false;}
     if(UI.sheet===s){
       if(result.applied)closeSheet();
-      else{s.priorPlan=result.plan;s.planConflict=true;}
+      else{s.priorPlan=s.calendarBudget?result.plan[s.targetDay]||null:result.plan;s.planConflict=true;}
     }
   }catch(e){if(currentSession(owner,epoch))toast('Не удалось сохранить время. Введённые минуты остались в форме.');}
-  finally{state.busy=false;if(currentSession(owner,epoch))render();}
+  finally{
+    state.busy=false;
+    if(currentSession(owner,epoch)){
+      render();
+      if(state.refreshPending){state.refreshPending=false;refreshDayLimits();}
+    }
+  }
+}
+function openDayLimits(day){
+  var today=T(),calendar=day!==today||Object.prototype.hasOwnProperty.call(PlanBudget.calendar,day);
+  var prior=calendar?PlanBudget.calendar[day]||null:PlanBudget.saved;
+  var saved=dayLimits(day);
+  UI.sheet={type:'day-limits',openedDay:today,targetDay:day,calendarBudget:calendar,priorPlan:prior,
+    available:saved?.available,rest:saved?.rest};
+  renderSheet(true);
 }
 function dayLimitsForm(s){
-  var d=PlanBudget.busy?' disabled':'',saved=dayLimits();
-  return '<p class="gh">Укажи оставшееся время на сегодня, включая резерв на отдых. Сравним его с открытыми задачами. Время не уменьшается автоматически. Настройка только на этом устройстве.</p>'
+  var d=PlanBudget.busy?' disabled':'',saved=dayLimits(s.targetDay);
+  var hint=s.targetDay===T()?'Укажи оставшееся время на сегодня, включая резерв на отдых.':'Сколько времени будет в этот день, включая отдых? Резерв вычтем из времени на задачи.';
+  return '<p class="gh">'+hint+' Время не уменьшается автоматически. Настройка только на этом устройстве.</p>'
     +(s.planConflict?'<p role="status" class="gh"><b>Время изменилось в другой вкладке.</b> '+(saved?'Сейчас указано '+esc(saved.available)+' мин, резерв '+esc(saved.rest)+' мин.':'Сейчас время не указано.')+' Твой ввод остался в форме. Сохрани его, только если хочешь заменить эти значения.</p>':'')
     +'<label><span class="gl">Доступно минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-available" value="'+esc(s.available==null?'':s.available)+'" inputmode="numeric"'+d+'></label>'
     +'<label><span class="gl">Оставить в резерве, минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-rest" value="'+esc(s.rest==null?'':s.rest)+'" inputmode="numeric"'+d+'></label>';
@@ -1778,7 +1803,7 @@ function todayView(){
     out+='<p class="day-next">Сегодня нет открытых задач в плане.</p><div class="day-actions"><button class="btn2" data-a="go" data-v="inbox">Разобрать входящие</button></div>';
   }
   if(p.capacity!==null)out+='<p class="gh">На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.</p>';
-  if(PlanBudget.error)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
+  if(PlanBudget.error||PlanBudget.calendarError)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
   out+=dayOverlap(p.overlap)+dayLoad(p,focusIds)+'</section>'+dayLinks(p,today);
   if(p.deadlines.length){
     out+=sec('Срок подошёл · вне плана',String(p.deadlines.length),true);
@@ -1903,17 +1928,27 @@ function calendarIndex(hidden){
   };
 }
 function calendarLoad(entry,day,today,compact){
-  if(day<today||!entry.plan.length)return '';
-  // Calendar describes the whole scheduled day, not the remaining time right now.
-  var p=DAYPLAN.build(entry.plan,day,null,[],null,[],'00:00');
-  if(!p.planned.length)return '';
+  if(day<today)return '';
+  var limits=dayLimits(day);
+  if(!entry.plan.length&&!(compact&&limits))return '';
+  var p=DAYPLAN.build(entry.plan,day,limits,[],null,[],'00:00');
+  if(!p.planned.length&&!(compact&&limits))return '';
   var parts=[];
   if(p.known)parts.push('По оценкам: '+p.known+' мин');
   if(p.unknown)parts.push('Без оценки: '+p.unknown);
+  if(compact&&limits)parts.push('На задачи: '+p.capacity+' мин');
+  if(p.overload)parts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
   var info='<div class="cal-load">'+parts.join(' · ')+'</div>';
   if(!p.overlap)return info;
   return info+(compact?'<button class="cal-conflict" data-a="calPickDay" data-v="'+day+'">'+
     (p.overlap.sameStart?'Одинаковое начало':'Пересечение по плану')+'</button>':dayOverlap(p.overlap));
+}
+function calendarBudgetButton(day,today){
+  if(day<today)return '';
+  var limits=dayLimits(day);
+  var label=limits?'На задачи: '+(limits.available-limits.rest)+' мин · отдых: '+limits.rest+' мин':'Задать время и отдых';
+  return '<button type="button" class="btn2 cal-budget" data-a="calendarBudget" data-v="'+day+'">'+esc(label)+'</button>'+
+    (PlanBudget.calendarError||PlanBudget.error?'<p class="gh">Не удалось обновить время на этом устройстве.</p>':'');
 }
 function calendarOrder(a,b){
   return Number(a.done)-Number(b.done)||String(a.due_time||'99').localeCompare(String(b.due_time||'99'))||sorter(a,b);
@@ -1991,7 +2026,7 @@ function calView(){
       h+='<button class="wd'+(d===t?' today':'')+(d===k?' sel':'')+'" data-a="calPick" data-v="'+d+'" aria-label="'+esc(entry.label)+'"><small>'+WD[i]+'</small>'+calendarDayNumber(d,entry)+'<i class="'+(busy?'y':'')+'"></i></button>';
     }
     h+='</div>'+(hasDue?calendarLegend():'');
-    var current=at(k);
+    var current=at(k);h+=calendarBudgetButton(k,t);
     if(current.outside.length){
       h+=sec('Крайний срок · вне плана дня',String(current.outside.length));
       current.outside.forEach(function(x){h+=taskRow(x,'deadline');});
@@ -3377,10 +3412,10 @@ function moveEstimatePicker(s){
     }).join('')+'</div>'+(value?'<p class="gh" role="status">Сохраню '+value+' мин при выборе дня. <button class="link" type="button" data-a="moveEstimate" data-v="clear">Сбросить</button></p>':'')+'</div>';
 }
 function compareMoveDays(t,choices){
-  var today=T(),clock=nowHM(),limits=dayLimits();
+  var today=T(),clock=nowHM();
   var others=myTasks().filter(function(x){return !x.done&&!hiddenTask(x)&&x.id!==t.id;});
   choices.forEach(function(option){
-    var day=addDays(today,+option[0]),p=DAYPLAN.moveImpact(t,others,day,day===today?limits:null);
+    var day=addDays(today,+option[0]),p=DAYPLAN.moveImpact(t,others,day,dayLimits(day));
     var facts=[],alerts=[];
     var outside=others.filter(function(x){return x.deadline_date===day&&x.due_date!==day;}).length;
     if(p.known)facts.push('По оценкам: '+p.known+' мин');
@@ -3418,7 +3453,7 @@ function moveSheet(t){
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
     +(allowEstimate?moveEstimatePicker(s):'')
     +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
-      (expanded?'<p class="gh">План с этой задачей. На сегодня учтён резерв отдыха, если задан.</p>':'')+'</div>':'')
+      (expanded?'<p class="gh">План с этой задачей. Доступное время указано за вычетом отдыха, если задано.</p>':'')+'</div>':'')
     +(series?'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
     :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+deadlineDate(t.deadline_date)+'.':draft?'День и оценку можно отменить вместе.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
 }
@@ -3456,7 +3491,7 @@ function renderSheet(first){
     foot='<button class="btn" data-a="estimateSave">Сохранить оценку</button>';
   }
   else if(s.type==='move'){var tm=findTask(s.id);if(!tm){UI.sheet=null;return renderSheet();}title=tm.recur&&tm.recur!=='none'?'Расписание серии':tm.due_date?'Перенести план':'Запланировать';body=moveSheet(tm);}
-  else if(s.type==='day-limits'){title='Время на сегодня';body=dayLimitsForm(s);var budgetBusy=PlanBudget.busy?' disabled':'';foot='<button class="btn" data-a="saveDayLimits"'+budgetBusy+'>Сохранить</button><button class="btn2" data-a="clearDayLimits"'+budgetBusy+'>Не указывать</button>';}
+  else if(s.type==='day-limits'){title=s.targetDay===T()?'Время на сегодня':'Время · '+deadlineDate(s.targetDay);body=dayLimitsForm(s);var budgetBusy=PlanBudget.busy?' disabled':'';foot='<button class="btn" data-a="saveDayLimits"'+budgetBusy+'>Сохранить</button><button class="btn2" data-a="clearDayLimits"'+budgetBusy+'>Не указывать</button>';}
   else if(s.type==='send'){var ts=findTask(s.id);title='Отправить задачу';body=sendSheet(ts);}
   else if(s.type==='habit-edit'){title=s.id?'Изменить привычку':'Новая привычка';body=habitForm(s);foot='<button class="btn" data-a="saveHabit"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Создать привычку')+'</button>';}
   else if(s.type==='habit'){var hb=findHabit(s.id);if(!hb){UI.sheet=null;return renderSheet();}title='Привычка';body=habitDetail(hb,s.off||0);
@@ -3855,13 +3890,16 @@ var A={
     PlanBudget.slot=slot&&slot.day===T()&&slot.minutes===n?null:{day:T(),minutes:n};
     render();
   },
-  dayLimits:function(){UI.sheet=Object.assign({type:'day-limits',openedDay:T(),priorPlan:PlanBudget.saved},dayLimits()||{});renderSheet(true);},
+  dayLimits:function(){openDayLimits(T());},
+  calendarBudget:function(day){
+    if(UI.view==='calendar'&&UI.cal==='day'&&day===UI.calDay&&asDay(day)&&day>=T())openDayLimits(day);
+  },
   saveDayLimits:function(){
     var s=UI.sheet;if(!s||s.type!=='day-limits')return;
     if(s.openedDay!==T()){closeSheet();render();toast('Начался новый день. Открой настройки времени снова.');return;}
     var available=DAYPLAN.minutes(s.available,0),rest=DAYPLAN.minutes(s.rest,0);
     if(available===null||(rest===null&&s.rest)||rest>available){toast('Укажи минуты от 0 до 1440. Резерв не должен превышать доступное время.');return;}
-    return updateDayLimits(s,{day:T(),available:available,rest:rest||0});
+    return updateDayLimits(s,{day:s.targetDay,available:available,rest:rest||0});
   },
   clearDayLimits:function(){
     var s=UI.sheet;if(!s||s.type!=='day-limits')return;
