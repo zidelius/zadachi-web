@@ -316,7 +316,17 @@ body.pc .ov .sh{border-radius:18px;max-height:86vh}
 .nav span.l{flex:1;min-width:0;overflow-wrap:anywhere}
 .me{margin-top:auto;display:flex;align-items:center;gap:10px;padding:0 6px 0 12px}
 .me .nm{flex:1;font-size:var(--text-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:640px){.wcols{grid-template-columns:1fr}}
+.cal-load{font-size:var(--text-small);color:var(--muted);margin:4px 0 8px;overflow-wrap:anywhere}
+.wcol .cal-load{margin:0 0 2px}
+.wcol h4 button,.wcol .cal-more,.wcol .cal-conflict{width:100%;text-align:left;min-height:var(--target);overflow-wrap:anywhere}
+.wcol .cal-more,.wcol .cal-conflict{padding:6px 8px;font-size:var(--text-small);font-weight:var(--weight-strong);border-radius:8px;border:1px solid var(--line)}
+.wcol .cal-conflict{border-inline-start:3px solid var(--warn)}
+@media (max-width:900px){
+  .wcols{grid-template-columns:minmax(0,1fr)}
+  .wcol{min-height:0;padding:4px 10px}
+  .wcol h4{margin:0}
+  .wcol:has(.it){padding-bottom:10px}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ===== Помощник ===== */

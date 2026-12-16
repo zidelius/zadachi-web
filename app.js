@@ -1833,7 +1833,7 @@ function calendarIndex(hidden){
   return function(day){
     var entry=at(day);
     if(!entry.items){
-      var planned=entry.plan.sort(sorter),outside=entry.outside.sort(sorter);
+      var planned=entry.plan.sort(calendarOrder),outside=entry.outside.sort(sorter);
       var completed=new Map(planned.filter(function(task){return task.done;}).map(function(task){return [task.id,task];}));
       entry.matches=new Map();
       entry.log.forEach(function(l){
@@ -1849,6 +1849,22 @@ function calendarIndex(hidden){
     }
     return entry;
   };
+}
+function calendarLoad(entry,day,today,compact){
+  if(day<today||!entry.plan.length)return '';
+  // Calendar describes the whole scheduled day, not the remaining time right now.
+  var p=DAYPLAN.build(entry.plan,day,null,[],null,[],'00:00');
+  if(!p.planned.length)return '';
+  var parts=[];
+  if(p.known)parts.push('По оценкам: '+p.known+' мин');
+  if(p.unknown)parts.push('Без оценки: '+p.unknown);
+  var info='<div class="cal-load">'+parts.join(' · ')+'</div>';
+  if(!p.overlap)return info;
+  return info+(compact?'<button class="cal-conflict" data-a="calPickDay" data-v="'+day+'">'+
+    (p.overlap.sameStart?'Одинаковое начало':'Пересечение по плану')+'</button>':dayOverlap(p.overlap));
+}
+function calendarOrder(a,b){
+  return Number(a.done)-Number(b.done)||String(a.due_time||'99').localeCompare(String(b.due_time||'99'))||sorter(a,b);
 }
 function calendarTitle(x,day){
   var due=!x.done&&x.deadline_date===day,planned=x.due_date===day;
@@ -1892,7 +1908,7 @@ function calView(){
       h+='<div class="task">'+ctrl+'<div class="tb"><span class="tt">'+esc(x.name)+'</span><span class="meta"><span>'+esc(k>t?'По текущему расписанию':cell.label)+'</span></span></div></div>';});}
     var inHistory=new Set(Array.from(current.matches).filter(function(pair){return !!logUndoBtn(pair[0]);}).map(function(pair){return pair[1];}));
     var ts=current.plan.filter(function(x){return !inHistory.has(x);}),lg=current.log,partial=k<=t&&(!habitsHistoryKnown(k)||k<addDays(t,-400)||!historyKnown('log',k));
-    if(ts.length){h+=sec('Запланировано','');ts.forEach(function(x){h+=taskRow(x,k<t?'overdue':k===t?'today':'later');});}
+    if(ts.length){h+=sec('Запланировано','')+calendarLoad(current,k,t,false);ts.forEach(function(x){h+=taskRow(x,k<t?'overdue':k===t?'today':'later');});}
     if(lg.length){
       h+=sec('Сделано','');
       lg.forEach(function(l){
@@ -1906,10 +1922,11 @@ function calView(){
   }else if(mode==='week'){
     var m0=addDays(k,-dow(k));h+='<div class="wcols">';
     for(var j=0;j<7;j++){
-      var dd=addDays(m0,j),col=at(dd);
+      var dd=addDays(m0,j),col=at(dd),limit=isPC()?7:4,total=col.items.length+col.extra.length;
       h+='<div class="wcol"><h4 class="'+(dd===t?'t':'')+'"><button data-a="calPickDay" data-v="'+dd+'" aria-label="'+esc(col.label)+'">'+WD[j]+', '+fromKey(dd).getDate()+'</button></h4>'+
-        col.items.map(function(x){return '<button class="it'+(x.done?' d':'')+'" data-a="open" data-id="'+esc(x.id)+'">'+calendarTitle(x,dd)+'</button>';}).join('')+
-        col.extra.map(function(l){return '<div class="it d">'+esc(l.title)+'</div>';}).join('')+'</div>';
+        calendarLoad(col,dd,t,true)+col.items.slice(0,limit).map(function(x){return '<button class="it'+(x.done?' d':'')+'" data-a="open" data-id="'+esc(x.id)+'">'+calendarTitle(x,dd)+'</button>';}).join('')+
+        col.extra.slice(0,Math.max(0,limit-col.items.length)).map(function(l){return '<div class="it d">'+esc(l.title)+'</div>';}).join('')+
+        (total>limit?'<button class="cal-more" data-a="calPickDay" data-v="'+dd+'">Ещё '+(total-limit)+' · весь день</button>':'')+'</div>';
     }
     h+='</div>';
   }else if(mode==='month'){
@@ -3816,7 +3833,20 @@ var A={
   calNav:function(v){var n=+v,k=UI.calDay;UI.calDay=UI.cal==='day'?addDays(k,n):UI.cal==='week'?addDays(k,7*n):UI.cal==='month'?addMonths(k,n):keyOf(new Date(fromKey(k).getFullYear()+n,0,1));render();},
   calToday:function(){UI.calDay=T();render();},
   calPick:function(v){UI.calDay=v;render();},
-  calPickDay:function(v){UI.calDay=v;UI.cal='day';render();},
+  calPickDay:function(v,id,el){
+    var conflict=el?.classList.contains('cal-conflict');
+    UI.calDay=v;UI.cal='day';render();
+    var main=document.querySelector('#app .main');
+    if(!main||UI.view!=='calendar')return;
+    var pair=conflict&&main.querySelector('.day-overlap');
+    if(pair){
+      pair.querySelector('button')?.focus({preventScroll:true});
+      pair.scrollIntoView?.({block:'center'});
+    }else{
+      listScroller(main,isPC()).scrollTop=0;
+      main.querySelector('.wd.sel')?.focus({preventScroll:true});
+    }
+  },
   /* привычки */
   habNew:startHabit,
   habitDraftClear:function(){clearDraft('habit-edit');startHabit();},
