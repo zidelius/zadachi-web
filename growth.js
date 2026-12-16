@@ -11,7 +11,7 @@
     ['Питание','health'],['Сон','calm'],['Восстановление','calm'],['Уход','care'],
     ['Обучение','skills'],['Личные дела','effectiveness'],['Отношения','calm']
   ]);
-  var areaFilter='',pins=[],areasOpen=false;
+  var areaFilter='',pins=[],areasOpen=false,balanceOpen=false;
   function areaOf(g){return g.life_area||DOMAINS[g.domain]||g.domain;}
   function cleanArea(v){return text(v).trim().replace(/\s+/g,' ');}
   function pinKey(){return 'zd-goal-areas-v1:'+G.user;}
@@ -51,7 +51,9 @@
     d.life_area=legacy?null:name;d.customArea=!name;
   }
   function balance(r){
-    var groups=new Map();
+    var previous=document.querySelector('.area-balance');
+    if(previous&&previous.dataset.epoch===String(G.epoch))balanceOpen=previous.open;
+    var groups=new Map(),most=null,quiet=null;
     pins.forEach(function(k){groups.set(k,[]);});
     activeGoals().forEach(function(g){
       var k=areaOf(g);if(!groups.has(k))groups.set(k,[]);
@@ -71,12 +73,20 @@
         if(h.owner!==X.ME||!habits.has(h.id))return;
         Object.keys(X.D.marks[h.id]||{}).forEach(function(d){if(d>=r.start&&d<=T()&&X.cnt(h,d)>0)days.add(d);});
       });
+      if(goals.length&&!days.size&&!quiet)quiet={name:name,goal:goals[0]};
+      if(days.size>=2&&(!most||days.size>most.count))most={name:name,count:days.size};
       var label=!goals.length?'Нет активной цели':!days.size?'Нет записей за период':days.size+' '+X.plural(days.size,'день','дня','дней')+' с действиями';
       lines.push('<li><b>'+E(name)+'</b> · '+label+(minutes?' · практика '+minutes+' мин':'')+'</li>');
     });
-    return '<details class="day-fold area-balance"><summary>Баланс направлений · '+groups.size+'</summary><ul>'+lines.join('')+
+    var partial=!X.historyKnown('marks',r.start)||!X.historyKnown('log',r.start)||G.sessions.length>=1000;
+    var hint='';
+    if(!partial&&most&&quiet){
+      hint='<div class="balance-hint"><p>«'+E(most.name)+'» — '+most.count+' '+X.plural(most.count,'день','дня','дней')+' с действиями. «'+E(quiet.name)+'» — нет записей. Если это направление сейчас важно, проверь следующий шаг.</p>'+
+        button('grProjectGoal','К цели «'+E(quiet.goal.title)+'»',quiet.goal.id)+'</div>';
+    }
+    return '<details class="day-fold area-balance" data-epoch="'+G.epoch+'"'+(balanceOpen?' open':'')+'><summary>Баланс направлений · '+groups.size+'</summary>'+hint+'<ul>'+lines.join('')+
       '</ul><p class="growth-note">По текущим связям активных целей: занятия, выполненные дела и отметки привычек. Один день на направление считается один раз. Отсутствие записи не означает пропуск.</p>'+
-      (!X.historyKnown('marks',r.start)||!X.historyKnown('log',r.start)||G.sessions.length>=1000?'<p>История может быть неполной.</p>':'')+'</details>';
+      (partial?'<p>История может быть неполной.</p>':'')+'</details>';
   }
   var STATUS={active:'В работе',paused:'На паузе',achieved:'Достигнута',archived:'В архиве'};
   var confirmedGoalRejections=new WeakSet();
@@ -85,7 +95,7 @@
   function emptyGoal(){return{id:null,title:'',aspiration:'',domain:'skills',metric:'manual',target_value:'1',current_value:'0',unit:'раз',started_on:T(),due_day:'',note:'',link_list_ids:[],link_task_ids:[],link_habit_ids:[]};}
   function emptyPractice(){return{id:null,skill_name:'',goal_id:'',day:T(),minutes:'20',focus:'',result:''};}
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   async function load(){
     var user=X.ME;if(!user)return;
@@ -972,6 +982,7 @@
     var d=UI[p[0]];if(d)d[p[1]]=e.target.value;
   });
   document.addEventListener('toggle',function(e){
+    if(e.target.matches?.('.area-balance')&&e.target.isConnected)balanceOpen=e.target.open;
     if(e.target.matches?.('.area-pins')&&e.target.isConnected)areasOpen=e.target.open;
   },true);
   document.addEventListener('change',function(e){
