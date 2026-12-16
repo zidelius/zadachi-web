@@ -63,6 +63,7 @@
   }
   function planView(g,note){
     var task=ownTask(state.taskId),link=task&&(g.link_task_ids||[]).includes(task.id),p=state.plan,suggest=plannedTitle(note);
+    if(task&&X.hiddenTask(task))return '<p class="muted">Следующая задача уже есть в скрытом списке.</p>';
     if(link)return '<div class="cycle-review-planned"><p><b>Следующая задача:</b> '+E(task.title)+taskDates(task)+'</p><button class="btn2" type="button" data-a="grOpenTask" data-v="'+E(task.id)+'">Открыть задачу</button></div>';
     if(!p&&!task&&!suggest)return'';
     if(!p&&!task)return '<button class="btn2" type="button" data-a="cycleReviewPlan" data-v="'+E(note.id)+'">Запланировать следующий шаг</button>';
@@ -156,7 +157,7 @@
     if(!g||!data.ok)return;
     var r=period(g,data);sync(g,r);
     var note=ownNote(state.noteId),p=state.plan,k=state.key,existing=ownTask(state.taskId);
-    if(planning||!note||note.id!==form.dataset.note||(!p&&!existing))return;
+    if(planning||!note||note.id!==form.dataset.note||(!p&&!existing)||existing&&X.hiddenTask(existing))return;
     var title=p?String(p.title||'').trim():'',day=p?p.day:'',task=null;
     planning=true;if(p)p.message='';X.render();
     try{
