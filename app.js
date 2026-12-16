@@ -1654,6 +1654,39 @@ function dayFold(key,label,items,group){
   return '<details class="day-fold" data-day-fold="'+key+'"'+(state[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
     (key==='upcoming'?'<p class="gh">Срок в ближайшие 7 дней, а день не выбран или стоит после срока.</p>':'')+search+'<div id="'+key+'-results">'+foldResults(key,list)+'</div></details>';
 }
+function plannedRows(list){
+  var query=list.query.trim(),matches=[],timed=[];
+  list.items.forEach(function(t){
+    if(!query||DAYPLAN.match(t,query))matches.push(t);
+    else if(t.due_time||t.deadline_date&&t.deadline_date<=list.day)timed.push(t);
+  });
+  // Сохраняем исходный порядок. Важные строки не прячем за кнопкой раскрытия.
+  var pinned=new Set(matches.filter(function(t){
+    return t.id===list.next||DAYPLAN.priority(t)>=2||t.due_time||t.deadline_date&&t.deadline_date<=list.day;
+  }));
+  var room=Math.max(0,list.limit-pinned.size);
+  var visible=matches.filter(function(t){
+    if(pinned.has(t))return true;
+    if(!room)return false;
+    room--;return true;
+  });
+  list.shown=visible.length;
+  var left=matches.length-visible.length;
+  function rows(items){return items.map(function(t){return taskRow(t,'today');}).join('');}
+  var status=left?'Показано: '+visible.length+' из '+matches.length:matches.length?'Найдено: '+matches.length:'Совпадений нет';
+  return (query||left?'<p class="meta" role="status">'+status+'</p>':'')+
+    rows(visible)+(left?'<button type="button" class="btn2" data-a="morePlanned">Ещё '+Math.min(left,12)+'</button>':'')+
+    (timed.length?sec('Также по времени или сроку',String(timed.length))+rows(timed):'');
+}
+function planSection(p,today){
+  var state=dayFoldState(),list=state.plannedList;
+  if(!p.planned.length){state.plannedList=null;return '';}
+  if(!list||list.day!==today)list=state.plannedList={day:today,limit:12,query:''};
+  list.items=p.planned;list.next=p.next?.id;
+  var search=p.planned.length>8||list.query?'<div class="search">'+I('search')+
+    FORMUI.line('id="planned-q" role="searchbox" placeholder="Найти в плане" aria-label="Поиск в плане на сегодня"',list.query)+clearSearchButton('planned-q',list.query)+'</div>':'';
+  return sec('План на сегодня',String(p.planned.length))+search+'<div id="planned-results">'+plannedRows(list)+'</div>';
+}
 function shortPlanAvailable(){
   var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits(),[],5,[],nowHM());
   return !!p.next&&!p.future;
@@ -1666,6 +1699,7 @@ function dayLinks(p,day){
   var habits=listedHabits(),long=p.planned.length+p.deadlines.length>=8;
   var links=[];
   function link(key,label){links.push('<button type="button" class="btn2" data-a="dayJump" data-v="'+key+'">'+label+'</button>');}
+  if(p.planned.length>8)link('planned','Найти в плане');
   if(habits.length&&(long||habits.length>4)){
     var left=habits.filter(function(h){return pendingHabit(h,day);});
     link('habits',!left.length||left.some(function(h){return !habitMarkKnown(h,day);})?'Все привычки':'Привычки · осталось '+left.length);
@@ -1739,10 +1773,7 @@ function todayView(){
   }
   out+=upcomingPlans(visible,today,option);
   out+=carryReview(p.carry,today);
-  if(p.planned.length){
-    out+=sec('План на сегодня',String(p.planned.length));
-    p.planned.forEach(function(t){out+=taskRow(t,'today');});
-  }
+  out+=planSection(p,today);
   out+=habitsRow();
   if(p.next)out+=resume;
   if(p.carry.length)out+=dayFold('carry','Раньше в плане',p.carry,'overdue');
@@ -2557,7 +2588,7 @@ function render(){
   }
   bindMain();
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
-    if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-habit-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
+    if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-habit-q'||el.id==='planned-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
   if(step)focusCardStep(app,step.task,step.sub,true);
   FORMUI.fitAll(app);
   if(chatOpen)asRestore(chatState);
@@ -2731,6 +2762,10 @@ function bindSearch(id,key,container,results,state){
   });
 }
 function bindMain(){
+  if(document.getElementById('planned-q')){
+    var planned=dayFoldState().plannedList;
+    bindSearch('planned-q','query','planned-results',function(){return plannedRows(planned);},planned);
+  }
   var estimates=document.querySelector('#app .day-estimates');
   if(estimates)estimates._state=PlanBudget.estimates;
   document.querySelectorAll('#app details[data-day-fold]').forEach(function(el){
@@ -3641,8 +3676,23 @@ var A={
     var start=list.limit;list.limit+=12;box.innerHTML=foldResults(key,list);
     box.querySelectorAll('.task [data-a="open"]')[start]?.focus({preventScroll:true});
   },
+  morePlanned:function(){
+    if(staleDayAction())return;
+    var list=dayFoldState().plannedList,box=document.getElementById('planned-results');
+    if(!box||!list||list.day!==T())return;
+    var shown=new Set(Array.from(box.querySelectorAll('[data-swipe]'),function(el){return el.dataset.swipe;}));
+    list.limit=list.shown+12;box.innerHTML=plannedRows(list);
+    var first=Array.from(box.querySelectorAll('[data-swipe]')).find(function(el){return !shown.has(el.dataset.swipe);});
+    first?.querySelector('[data-a="open"]')?.focus({preventScroll:true});
+    first?.scrollIntoView?.({block:'nearest'});
+  },
   dayJump:function(key){
     if(UI.view!=='tasks'||UI.tasksMode!=='today')return;
+    if(key==='planned'){
+      var search=document.getElementById('planned-q');
+      if(search){search.focus({preventScroll:true});search.scrollIntoView?.({block:'center'});}
+      return;
+    }
     if(key==='habits'){
       var day=T(),left=listedHabits().filter(function(h){return pendingHabit(h,day);});
       UI.habitPending=left.length>0&&left.every(function(h){return habitMarkKnown(h,day);});
