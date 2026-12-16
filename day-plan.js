@@ -28,6 +28,28 @@
   function firstIncomplete(t){
     return (t.subs||[]).find(function(s){return !s.done&&String(s.t||'').trim();})||null;
   }
+  // A missing duration establishes a start only, never an assumed meeting length.
+  function firstOverlap(planned,now,toMinutes){
+    var slots=[];
+    planned.forEach(function(task){
+      if(!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(task.due_time||''))return;
+      var start=toMinutes(task.due_time),length=minutes(task.estimate_min,1);
+      if(length?start+length<=now:start<now)return;
+      slots.push({task:task,start:start,end:length?start+length:null});
+    });
+    slots.sort(function(a,b){return a.start-b.start;});
+    var prior=null;
+    for(var i=0;i<slots.length;i++){
+      var slot=slots[i];
+      if(prior&&(prior.start===slot.start||prior.end>slot.start)){
+        var end=prior.end&&slot.end?Math.min(prior.end,slot.end):null;
+        return {first:prior.task,second:slot.task,sameStart:prior.start===slot.start,
+          minutes:end===null?null:end-slot.start,until:end===null?slot.start+1:end};
+      }
+      prior=slot;
+    }
+    return null;
+  }
   function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
     var rank=function(a,b){return compare(a,b,day,focus,stage);};
@@ -83,9 +105,11 @@
       else if(estimate!==null)refreshIn=Math.min(gap,Math.max(1,gap-estimate+1));
     }
     if(appointed&&!deadline)refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
+    var overlap=clock?firstOverlap(planned,toMinutes(clock),toMinutes):null;
+    if(overlap)refreshIn=Math.min(refreshIn??MAX_DAY,overlap.until-toMinutes(clock));
     var at=refreshIn===null?null:toMinutes(clock)+refreshIn;
     var refreshAt=at===null||at>=MAX_DAY?null:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
-    return {pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
+    return {overlap:overlap,pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
