@@ -1373,8 +1373,10 @@ function carryReview(items,today){
   var pending=active?items.filter(function(t){return !state.skipped.has(t.id);}):items;
   var head='<section class="day-review" aria-label="Разбор прошлых планов">';
   if(!active)return head+'<button class="btn2" data-a="carryStart">Разобрать прошлые планы · '+items.length+'</button></section>';
-  var t=pending[0];
-  if(!t)return head+'<p class="gh">Оставлено на потом: '+items.length+'. Даты не изменены.</p><button class="btn2" data-a="carryStart">Начать заново</button></section>';
+  var t=pending.find(function(item){return item.id===state.returned;})||pending[0],available=new Set(items.map(function(item){return item.id;}));
+  var last=Array.from(state.skipped).reverse().find(function(id){return available.has(id);});
+  var back=last?'<button class="btn2" data-a="carryBack" data-id="'+esc(last)+'">Вернуть пропущенную</button>':'';
+  if(!t)return head+'<p class="gh">Оставлено на потом: '+items.length+'. Даты не изменены.</p><div class="day-actions">'+back+(items.length>1?'<button class="btn2" data-a="carryStart">Начать заново</button>':'')+'<button class="btn2" data-a="carryClose">Закрыть</button></div></section>';
   var id=esc(t.id),series=t.recur&&t.recur!=='none',shared=t.owner!==ME||isShared(listOf(t));
   return head+'<div class="day-plan-head"><h2 tabindex="-1">Осталось разобрать: '+pending.length+'</h2><button class="btn2" data-a="carryClose">Закрыть</button></div>'
     +'<div aria-live="polite"><p class="day-next"><b>'+esc(t.title)+'</b></p>'
@@ -1382,7 +1384,7 @@ function carryReview(items,today){
     +(t.deadline_date?' · Срок: '+fmtDM(t.deadline_date):' · Без срока')+(shared?' · Общая задача':'')+'</p></div>'
     +'<div class="day-actions"><button class="btn" data-a="'+(shared?'open':'moveOpen')+'" data-id="'+id+'">'+(shared?'Открыть':series?'Расписание':'Выбрать день')+'</button>'
     +(!shared?'<button class="btn2" data-a="open" data-id="'+id+'">Открыть</button>':'')
-    +'<button class="btn2" data-a="carrySkip" data-id="'+id+'">Пропустить</button></div></section>';
+    +'<button class="btn2" data-a="carrySkip" data-id="'+id+'">Пропустить</button>'+back+'</div></section>';
 }
 function optionalGoalStep(goal,p){
   // Offer a choice only on an empty day. Never fill rest or replace a completed plan.
@@ -2879,11 +2881,17 @@ var A={
     document.querySelector('.day-review h2')?.focus({preventScroll:true});
   },
   carryClose:function(){PlanBudget.review=null;render();document.querySelector('[data-a="carryStart"]')?.focus({preventScroll:true});},
+  carryBack:function(v,id){
+    var state=PlanBudget.review;
+    if(!state||state.day!==T()||!state.skipped.delete(id))return;
+    state.returned=id;render();
+    document.querySelector('.day-review h2')?.focus({preventScroll:true});
+  },
   carrySkip:function(v,id){
     var state=PlanBudget.review;
     if(!state||state.day!==T())return;
     state.skipped.add(id);render();
-    document.querySelector('.day-review h2,.day-review [data-a="carryStart"]')?.focus({preventScroll:true});
+    document.querySelector('.day-review h2,.day-review [data-a="carryBack"]')?.focus({preventScroll:true});
   },
   stepWindow:function(v){
     var n=Number(v),slot=PlanBudget.slot;
@@ -3407,7 +3415,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','stepWindow','carryStart','carrySkip','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','stepWindow','carryStart','carrySkip','carryBack','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
