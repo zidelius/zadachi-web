@@ -591,6 +591,10 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .period-picker button{flex:1;min-width:0;min-height:44px;font-weight:600;font-size:var(--text-label);border-radius:10px}
 .period-picker [aria-pressed=true]{background:var(--acc);color:var(--on-acc);text-decoration:underline;text-underline-offset:4px}
 .period-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:12px;margin:14px 0;overflow-wrap:anywhere}
+.review-days label{display:block;margin:10px 0;font-size:var(--text-label)}
+.review-days input[type=search]{box-sizing:border-box;width:100%;min-width:0}
+.review-days .growth-card{overflow-wrap:anywhere}
+#gr-day-results>.btn2{margin:10px 6px 0 0}
 .period-compare{margin-bottom:14px;min-width:0;overflow-wrap:anywhere;font-size:var(--text-label)}
 .period-compare table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:10px 0}
 .period-compare th,.period-compare td{text-align:right;padding:8px 2px;border-bottom:1px solid var(--line)}
