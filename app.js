@@ -843,18 +843,22 @@ function quickMeta(raw){
   return {text:s,deadline:deadline,minutes:minutes,prio:prio};
 }
 function quickLimit(title){return /(^|[\s,;])(?:до|к|не\s+позднее|срок|дедлайн)\s+(?:\d{1,2}:\d\d|\d{1,2}(?=\s*$|\s+(?:утра|вечера|дня|ночи))|[а-яё]+\s+(?:утра|вечера|дня|ночи))/i.test(title);}
-function taskQuietHint(time){
+function quietMinute(time){
   if(!time||!SET.quiet)return '';
   var at=parseTime(String(time).slice(0,5)),from=parseTime(SET.quiet.from),to=parseTime(SET.quiet.to);
   if(!at||!from||!to||from===to)return '';
   var quiet=from<to?at>=from&&at<to:at>=from||at<to;
-  return quiet?'Тихие часы: уведомление в '+at+' пропускается.':'';
+  return quiet?at:'';
+}
+function taskQuietHint(time){
+  var at=quietMinute(time);
+  return at?'Тихие часы: уведомление в '+at+' пропускается.':'';
 }
 function taskQuietTimes(t){
   if(t.done||t.assignee&&t.assignee!==ME)return [];
   var times=(t.remind_at||[]).slice();
   if(t.due_date&&t.due_time)times.push(t.due_time);
-  return Array.from(new Set(times.filter(taskQuietHint).map(function(v){return parseTime(String(v).slice(0,5));}))).sort();
+  return Array.from(new Set(times.map(quietMinute).filter(Boolean))).sort();
 }
 function taskReminderSummary(t){
   var quiet=taskQuietTimes(t);
@@ -2791,6 +2795,16 @@ function taskForm(d){
   if(!d.id)h+='<div id="template-tools">'+templateTools(d)+'</div>';
   return h;
 }
+function habitTimes(values){
+  return Array.from(new Set(values.filter(Boolean).map(function(v){
+    return /^\d{1,2}:\d{2}(?::00)?$/.test(v)?parseTime(v.replace(/^(\d{1,2}:\d{2}):00$/,'$1'))||v:v;
+  }))).sort();
+}
+function habitQuietHint(id,times){
+  if(id&&window.WELL?.plans?.().some(function(p){return p.habit_id===id&&p.kind==='med';}))return '';
+  var quiet=times.filter(quietMinute);if(!quiet.length)return '';
+  return '<p class="gh habit-quiet" role="status"><b>Тихие часы: '+esc(quiet.join(', '))+'</b>. Для обычных привычек эти сигналы пропускаются.</p>';
+}
 function habitForm(d){
   var h=d._draft&&!d.id?'<div class="sum"><span>Черновик привычки восстановлен</span><button class="link" data-a="habitDraftClear">Начать заново</button></div>':'';
   h+=FORMUI.line('class="fld" id="d-name" placeholder="Название привычки" aria-label="Название"',d.name);
@@ -2799,9 +2813,10 @@ function habitForm(d){
   h+=chips('Сколько раз в день',[1,2,3,4,5,8,10].map(function(x){return[x,x+' '+plural(x,'раз','раза','раз')];}),d.target,'target','',customChip('target',d.target,[1,2,3,4,5,8,10],'раз'));
   h+=chips('Дни',[['all','Каждый день'],['wk','По будням'],['pick','Выбрать']],d.dmode,'dmode');
   if(d.dmode==='pick')h+=wdChips(d.days,'hday','Какие дни');
-  var ht=(d.times||[]).slice().sort(),pre=['08:00','09:00','12:00','15:00','20:00','21:00'];
-  h+='<div><div class="gl">Напоминать в</div><div class="chips">'+pre.concat(ht.filter(function(x){return pre.indexOf(x)<0;})).sort().map(function(x){var on=ht.indexOf(x)>=0;return '<button class="chip'+(on?' on':'')+'" data-a="htime" data-v="'+x+'" aria-pressed="'+on+'">'+x+'</button>';}).join('')+timeField('h_add','','своё: 7:30')+'</div><div class="gh">'+(ht.length?'Можно выбрать несколько времён. После выполнения плана на день следующие сигналы не придут.':'Без напоминаний, пока не выберешь время.')+'</div></div>';
-  if(ht.length)h+=chips('Повторять, пока не отмечу',[0,15,30,60,120].map(function(x){return[x,x?(x<60?x+' мин':(x/60)+' ч'):'Нет'];}),+d.remind_every||0,'remind_every','После первого напоминания будет напоминать снова через это время, пока не отметишь. В тихие часы не беспокоит.',customChip('remind_every',+d.remind_every||0,[0,15,30,60,120],'мин'));
+  var ht=habitTimes(d.times||[]),pre=['08:00','09:00','12:00','15:00','20:00','21:00'];
+  h+='<div><div class="gl">Напоминать в</div><div class="chips">'+pre.concat(ht.filter(function(x){return pre.indexOf(x)<0;})).sort().map(function(x){var on=ht.indexOf(x)>=0;return '<button class="chip'+(on?' on':'')+'" data-a="htime" data-v="'+esc(x)+'" aria-pressed="'+on+'">'+esc(x)+'</button>';}).join('')+timeField('h_add','','своё: 7:30')+'</div><div class="gh">'+(ht.length?'Можно выбрать несколько времён. После выполнения плана на день следующие сигналы не придут.':'Без напоминаний, пока не выберешь время.')+'</div></div>';
+  h+=habitQuietHint(d.id,ht);
+  if(ht.length)h+=chips('Повторять, пока не отмечу',[0,15,30,60,120].map(function(x){return[x,x?(x<60?x+' мин':(x/60)+' ч'):'Нет'];}),+d.remind_every||0,'remind_every','Интервал отсчитывается от первого выбранного времени до выполнения плана на день.',customChip('remind_every',+d.remind_every||0,[0,15,30,60,120],'мин'));
   return h;
 }
 function habitDetail(hb,off){
@@ -2809,6 +2824,7 @@ function habitDetail(hb,off){
   var state=habitToday(hb,t),c=state.count,known=state.known,disabled=state.plus?'':' disabled';
   var amount=known?(state.status?String(c):c+'/'+tgt(hb)):'?';
   var done=!state.status&&c>=tgt(hb);
+  var times=habitTimes([hb.remind].concat(hb.remind_at||[]));
   var sub=habitCell(hb,t).label,ev=habitEvidence(hb,mon,addDays(mon,6));
   var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+(state.minus?'':' disabled')+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+amount+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
   h+='<div style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'"><div class="calnav" style="margin:0 0 10px"><button class="iconbtn" data-a="hwk" data-v="-7" aria-label="Прошлая неделя">'+I('left')+'</button><b>'+fmt(addDays(mon,3),{month:'long'})+'</b><button class="iconbtn" data-a="hwk" data-v="7" aria-label="Следующая неделя"'+(off>=0?' disabled style="opacity:.3"':'')+'>'+I('right')+'</button></div><div class="hweek">';
@@ -2821,8 +2837,8 @@ function habitDetail(hb,off){
     h+='<p class="hint">Записи за завершённые дни выбранной недели · '+esc(fmtDM(ev.start))+' — '+esc(fmtDM(ev.end))+'. Исторические отметки не сравниваются с текущим планом.</p>'+
       '<div class="stats"><div><b>'+observed+'</b><small>Дней с отметками</small></div><div><b>'+amount+'</b><small>Действий записано</small></div><div><b>'+ev.unknown+'</b><small>Дней с неполными данными</small></div></div>';
   }else h+='<p class="hint">В выбранной неделе пока нет завершённых дней с начала привычки.</p>';
-  h+='<div class="fields"><div class="fr">'+I('bell')+'<span>Напоминание</span><b style="font-weight:500">'+(hb.remind?[hb.remind].concat(hb.remind_at||[]).join(', ')+(hb.remind_every?', потом каждые '+hb.remind_every+' мин':''):'нет')+'</b></div><div class="fr">'+I('cal')+'<span>Дни</span><b style="font-weight:500">'+daysText(hb)+'</b></div><div class="fr">'+I('star')+'<span>В день</span><b style="font-weight:500">'+tgt(hb)+' '+plural(tgt(hb),'раз','раза','раз')+'</b></div></div>';
-  return h;
+  h+='<div class="fields"><div class="fr">'+I('bell')+'<span>Напоминание</span><b style="font-weight:500">'+(times.length?esc(times.join(', '))+(hb.remind_every?' · повтор от '+esc(times[0])+' каждые '+esc(hb.remind_every)+' мин':''):'нет')+'</b></div><div class="fr">'+I('cal')+'<span>Дни</span><b style="font-weight:500">'+daysText(hb)+'</b></div><div class="fr">'+I('star')+'<span>В день</span><b style="font-weight:500">'+tgt(hb)+' '+plural(tgt(hb),'раз','раза','раз')+'</b></div></div>';
+  return h+(hb.finished?'':habitQuietHint(hb.id,times));
 }
 function listForm(d){
   var h=FORMUI.line('class="fld" id="d-lname" placeholder="Название списка" aria-label="Название списка"',d.name);
@@ -3149,7 +3165,7 @@ async function saveHabit(){
   if(!s.name||!s.name.trim()){toast('Напиши название');return false;}
   var days=s.dmode==='all'?[]:s.dmode==='wk'?[0,1,2,3,4]:s.days.slice().sort();
   if(s.dmode==='pick'&&!days.length){toast('Выбери хотя бы один день');return false;}
-  var tms=[...new Set(s.times||[])].sort(),editing=!!s.id;
+  var tms=habitTimes(s.times||[]),editing=!!s.id;
   var f={name:s.name.trim(),icon:s.icon,color:s.color,target:+s.target||1,days:days,remind:tms[0]||null,remind_at:tms.slice(1),remind_every:tms.length?(+s.remind_every||0):0};
   var id=s.id||s._newId||(s._newId=crypto.randomUUID());
   if(!editing)saveDraft(true);
@@ -3455,7 +3471,7 @@ var A={
   restoreHabit:function(v,id){return setHabitArchived(id,false);},
   logUndo:function(v,id){var l=D.log.find(function(x){return String(x.id)===id;});if(l)reopenTask(l.task_id,l.id);},
   dTog:function(v){UI.dopen=UI.dopen===v?null:v;render();},
-  habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:[h.remind].concat(h.remind_at||[]).filter(Boolean),remind_every:h.remind_every||0};renderSheet(true);},
+  habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:habitTimes([h.remind].concat(h.remind_at||[])),remind_every:h.remind_every||0};renderSheet(true);},
   saveHabit:saveHabit,
   /* списки */
   lists:function(){UI.sheet={type:'lists'};renderSheet(true);},
@@ -3540,7 +3556,7 @@ var A={
   tpOk:function(){tpDone();},
   tpClose:function(v,id,el,e){if(e.target===el){TP=null;tpRender();}},
   tpClose2:function(){TP=null;tpRender();},
-  htime:function(v){var a=UI.sheet.times=UI.sheet.times||[],i=a.indexOf(v);if(i>=0)a.splice(i,1);else a.push(v);a.sort();renderSheet();},
+  htime:function(v){var a=UI.sheet.times=habitTimes(UI.sheet.times||[]),i=a.indexOf(v);if(i>=0)a.splice(i,1);else a.push(v);a.sort();renderSheet();},
   retrySettings:function(){if(SettingsState.pending.size&&!SettingsState.busy){SettingsState.error=false;queueSettings();}},
   asOn:function(){if(aiPaused())return;SET.assistant=true;saveSettings('assistant');render();},
   asClear:function(){if(aiPaused()||!confirm('Очистить переписку с помощником?'))return;AS.msgs=[];sourceDraft=null;asSave();render();},
