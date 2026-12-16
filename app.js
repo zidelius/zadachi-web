@@ -2029,7 +2029,7 @@ function calendarHabitRows(rows,state,t){
     var cell=habitCell(x,k),on=k===t?cell.mark==='✓':observedHabitCount(x,k)>0;
     var ctrl=k<=t?'<button class="chk'+(on?' on':'')+'" data-a="habDay" data-id="'+esc(x.id)+'" data-v="'+k+'"'+(habitCellEditable(x,cell)?'':' disabled')+' aria-label="'+esc(x.name+' · '+cell.label)+'"><span style="'+(on?'background:'+esc(x.color)+';border-color:'+esc(x.color):'')+'">'+(on?I('check'):'')+'</span></button>':'';
     var name='<span class="tt">'+esc(x.name)+'</span><span class="meta">'+esc(k>t?'По текущему расписанию':cell.label)+'</span>';
-    h+='<div class="task">'+ctrl+(k===t?'<button class="tb" data-a="habOpen" data-id="'+esc(x.id)+'">'+name+'</button>':'<div class="tb" tabindex="-1">'+name+'</div>')+'</div>';
+    h+='<div class="task">'+ctrl+(k===t?'<button class="tb" data-a="habOpen" data-id="'+esc(x.id)+'">'+name+'</button>':k<t&&habitCellEditable(x,cell)?'<button class="tb" data-a="pastCount" data-id="'+esc(x.id)+'" data-v="'+k+'">'+name+'<span class="meta">Изменить количество</span></button>':'<div class="tb" tabindex="-1">'+name+'</div>')+'</div>';
   });
   if(left>0)h+='<button class="btn2" data-a="calHabitsMore">Ещё '+Math.min(6,left)+'</button> ';
   if(state.limit>state.initial&&found.length>state.initial)h+='<button class="btn2" data-a="calHabitsLess">Свернуть</button>';
@@ -3567,6 +3567,17 @@ function renderSheet(first){
   else if(s.type==='day-limits'){title=s.targetDay===T()?'Время на сегодня':'Время · '+deadlineDate(s.targetDay);body=dayLimitsForm(s);var budgetBusy=PlanBudget.busy?' disabled':'';foot='<button class="btn" data-a="saveDayLimits"'+budgetBusy+'>Сохранить</button><button class="btn2" data-a="clearDayLimits"'+budgetBusy+'>Не указывать</button>';}
   else if(s.type==='send'){var ts=findTask(s.id);title='Отправить задачу';body=sendSheet(ts);}
   else if(s.type==='habit-edit'){title=s.id?'Изменить привычку':'Новая привычка';body=habitForm(s);foot='<button class="btn" data-a="saveHabit"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Создать привычку')+'</button>';}
+  else if(s.type==='past-count'){
+    var habit=findHabit(s.id);
+    if(!habit||habit.finished||habit.owner!==ME){UI.sheet=null;return renderSheet();}
+    title='Повторы за день';
+    body='<div class="sum"><b>'+esc(habit.name)+'</b><span>'+esc(fmtLong(s.day))+' · записано: '+s.before+'</span></div>'+
+      '<div class="hdtl"><div class="ctl"><button class="pm" data-a="countDelta" data-v="-1" aria-label="Минус один повтор"'+(!s.count?' disabled':'')+'>−</button>'+
+      '<input class="fld" style="width:5em;text-align:center" type="number" id="past-count" aria-label="Количество повторов" inputmode="numeric" min="0" max="'+s.max+'" step="1" value="'+(s.count??'')+'"'+(s.busy?' disabled':'')+'><button class="pm" data-a="countDelta" data-v="1" aria-label="Плюс один повтор"'+(s.count>=s.max?' disabled':'')+'>+</button></div></div>'+
+      '<p class="gh">Укажи, сколько раз получилось в тот день. Норма на сегодня не изменится.</p>'+
+      (s.count>1?'<button class="link" data-a="countDelta" data-v="clear">Выбрать 0</button>':'');
+    foot='<button class="btn" data-a="savePastCount"'+(s.count===null||s.count===s.before||s.busy?' disabled':'')+'>'+(s.busy?'Сохраняю…':s.count===null?'Введи число от 0 до '+s.max:s.count?'Сохранить: '+s.count:'Снять отметку')+'</button>';
+  }
   else if(s.type==='habit'){var hb=findHabit(s.id);if(!hb){UI.sheet=null;return renderSheet();}title='Привычка';body=habitDetail(hb,s.off||0);
     foot=hb.finished?'<button class="btn2" data-a="restoreHabit" data-id="'+hb.id+'">Вернуть из архива</button>':'<div class="row2"><button class="btn2" data-a="habPause" data-id="'+hb.id+'">'+(hb.paused?'Продолжить':'Пауза')+'</button><button class="btn2" data-a="habEdit" data-id="'+hb.id+'">Изменить</button><button class="btn2" data-a="habFinish" data-id="'+hb.id+'">В архив</button></div>';}
   else if(s.type==='lists'){title='Списки';body=listsSheet();foot='<button class="btn" data-a="listNew">'+I('plus')+'Новый список</button>';}
@@ -3595,6 +3606,17 @@ function bindSheet(){
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
   [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  var count=root.querySelector('#past-count');
+  if(count)count.addEventListener('input',function(){
+    if(s.busy)return;
+    var n=count.valueAsNumber,ok=Number.isInteger(n)&&n>=0&&n<=s.max;
+    s.count=ok?n:null;
+    var save=root.querySelector('[data-a="savePastCount"]');
+    save.disabled=!ok||n===s.before;
+    save.textContent=!ok?'Введи число от 0 до '+s.max:n?'Сохранить: '+n:'Снять отметку';
+    root.querySelector('[data-a="countDelta"][data-v="-1"]').disabled=!ok||!n;
+    root.querySelector('[data-a="countDelta"][data-v="1"]').disabled=!ok||n>=s.max;
+  });
   var sn=root.querySelector('#s-name');if(sn)sn.addEventListener('change',function(){var v=sn.value.trim();var me=prof(ME);if(me)me.name=v;q(sb.from('profiles').update({name:v}).eq('id',ME)).then(function(){render();toast('Имя сохранено');}).catch(err);});
   root.querySelectorAll('input[data-tin]').forEach(function(el){if(true)return;
     var done=false;function apply(){if(done)return;var raw=el.value.trim(),k=el.getAttribute('data-tin');if(!raw)return;var v=parseTime(raw);
@@ -4263,12 +4285,40 @@ var A={
     else{if(await setMark(h,t,c+1)===null)return;toast(c+1>=tgt(h)?(SET.rewards?'Отлично! ':'')+h.name+': выполнено по сегодняшнему плану':h.name+': '+(c+1)+' из '+tgt(h),function(){setMark(h,t,c,c+1);});}},
   habPlus:function(v,id){return adjustToday(id,1);},
   habMinus:function(v,id){return adjustToday(id,-1);},
+  pastCount:function(day,id){
+    var h=findHabit(id);
+    if(!h||h.owner!==ME||!asDay(day)||day>=T()||!habitCellEditable(h,habitCell(h,day)))return;
+    var n=observedHabitCount(h,day);
+    UI.sheet={type:'past-count',id:id,day:day,before:n,count:n,max:Math.max(100,n),back:UI.sheet};
+    renderSheet(true);
+  },
+  countDelta:function(v){
+    var s=UI.sheet;if(s?.type!=='past-count'||s.busy)return;
+    if(v==='clear')s.count=0;
+    else if(v==='1'||v==='-1')s.count=Math.min(s.max,Math.max(0,s.count+Number(v)));
+    renderSheet();
+  },
+  savePastCount:async function(){
+    var s=UI.sheet;if(s?.type!=='past-count'||s.busy||!Number.isInteger(s.count)||s.count<0||s.count>s.max||s.count===s.before)return;
+    var h=findHabit(s.id),epoch=sessionEpoch;
+    if(!h||h.owner!==ME||s.day>=T()||!habitCellEditable(h,habitCell(h,s.day)))return;
+    if(!s.count&&s.before>1&&!confirm('Снять все отметки за '+fmtLong(s.day)+'? «'+h.name+'» · записано: '+s.before+'.'))return;
+    s.busy=true;renderSheet();
+    var saved=await setMark(h,s.day,s.count,s.before);
+    if(epoch!==sessionEpoch)return;
+    s.busy=false;
+    if(UI.sheet===s){if(saved!==null)UI.sheet=s.back;renderSheet(true);}
+    if(saved!==null)toast((s.count?'Записано: '+s.count:'Отметка снята')+' · '+fmtDM(s.day),function(){
+      var current=findHabit(s.id);
+      if(epoch===sessionEpoch&&current&&current.owner===ME)return setMark(current,s.day,s.before,s.count);
+    });
+  },
   habDay:async function(v,id){
     var h=findHabit(id),owner=ME;
     if(!h||!v||!habitCellEditable(h,habitCell(h,v)))return;
     if(v===T())return A.habTap(v,id);
     var old=observedHabitCount(h,v),after=old?0:1;
-    if(old>1&&!confirm('Снять все отметки за '+fmtLong(v)+'? «'+h.name+'» · записано: '+old+'.'))return;
+    if(old&&(old>1||tgt(h)>1))return A.pastCount(v,id);
     // Calendar history is a fact; today's target must never fill a past day.
     if(await setMark(h,v,after,old)===null)return;
     toast((old?'Отметка снята':'Записано: 1')+' · '+fmtDM(v),function(){if(ME===owner)return setMark(h,v,old,after);});
