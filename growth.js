@@ -286,11 +286,50 @@
     if(ids.length>=20||ids.includes(id))return;
     UI.goal.link_list_ids=ids.concat(id);refreshProjects();
   }
+  // Queries and expansion belong to a draft, not to the goal we send to the server.
+  var pickerStates=new WeakMap();
+  function pickerState(d,key){
+    if(!pickerStates.has(d))pickerStates.set(d,{});
+    var state=pickerStates.get(d);
+    return state[key]||(state[key]={query:'',limit:8});
+  }
+  function linkRows(d,key){
+    var task=key==='link_task_ids',state=pickerState(d,key),query=state.query.trim();
+    var source=task?(X.D.tasks||[]).concat(X.D.archivedTasks||[]):X.D.habits||[];
+    var rows=new Map(),selected=new Set(d[key]),others=[];
+    source.forEach(function(r){
+      if(r.owner!==X.ME||rows.has(r.id))return;
+      rows.set(r.id,r);
+      if(selected.has(r.id)||(task?r.archived_at||r.done||r.status==='declined':r.finished))return;
+      others.push(r);
+    });
+    var matches=query?others.filter(function(r){return DAYPLAN.match(task?r:{title:r.name},query);}):others;
+    var ids=d[key].concat(matches.slice(0,state.limit).map(function(r){return r.id;}));
+    var html=ids.map(function(id){
+      var row=rows.get(id),label=row?(task?row.title:row.name):'Связь удалена или недоступна — можно убрать';
+      var status=row&&(row.archived_at||row.finished)?' · в архиве':row?.done?' · выполнено':'';
+      return '<label class="chip"><input type="checkbox" id="gr-link-'+key+'-'+E(id)+'" data-gr-link="'+key+'" value="'+E(id)+'"'+(selected.has(id)?' checked':'')+(G.saving?' disabled':'')+'><span>'+E(label)+status+'</span></label>';
+    }).join('');
+    var left=matches.length-state.limit;
+    if(left>0)html+=button('grLinksMore','Ещё '+Math.min(left,8)+' из '+left,key);
+    if(query&&!matches.length)html+='<span class="muted" role="status">Других совпадений нет.</span>';
+    if(!html)html='<span class="muted">'+(task?'Нет открытых личных задач. Их можно добавить в разделе «Задачи».':'Обычных привычек пока нет.')+'</span>';
+    return {html:html,search:!!state.query||others.length+selected.size>8};
+  }
+  function linkPicker(d,key,label,placeholder){
+    var data=linkRows(d,key);
+    return '<div class="growth-wide goal-picker"><div class="gl">'+label+' · <span id="gr-selected-'+key+'">Выбрано: '+d[key].length+'</span></div>'+
+      (data.search?'<input type="search" class="fld" id="gr-search-'+key+'" data-gr-search="'+key+'" aria-label="'+placeholder+'" placeholder="'+placeholder+'" value="'+E(pickerState(d,key).query)+'" autocomplete="off" maxlength="160"'+(G.saving?' disabled':'')+'>':'')+
+      '<div class="growth-links chips" id="gr-options-'+key+'">'+data.html+'</div></div>';
+  }
+  function updateLinks(key){
+    var list=document.getElementById('gr-options-'+key);
+    if(list&&UI.goal)list.innerHTML=linkRows(UI.goal,key).html;
+  }
   function linksForm(d){
-    var choose=function(rows,key,available){var owned=rows.filter(function(r){return r.owner===X.ME;}),linked=owned.filter(function(r){return d[key].indexOf(r.id)>=0;});return linked.concat(owned.filter(function(r){return d[key].indexOf(r.id)<0&&available(r);}).slice(0,60));};
-    var tasks=choose((X.D.tasks||[]).concat(X.D.archivedTasks||[]),'link_task_ids',function(t){return !t.archived_at&&!t.done&&t.status!=='declined';}),habits=choose(X.D.habits||[],'link_habit_ids',function(h){return !h.finished;});
-    var list=function(rows,key,name){var displayed=rows.slice();d[key].forEach(function(id){if(!displayed.some(function(r){return r.id===id;})){var missing={id:id};missing[name]='Связь удалена или недоступна — можно убрать';displayed.push(missing);}});return displayed.map(function(row){return '<label class="chip"><input type="checkbox" id="gr-link-'+key+'-'+row.id+'" data-gr-link="'+key+'" value="'+E(row.id)+'"'+(d[key].indexOf(row.id)>=0?' checked':'')+(G.saving?' disabled':'')+'> '+E(row[name])+(row.archived_at||row.finished?' · в архиве':row.done?' · выполнено':'')+'</label>';}).join('');};
-    return '<div class="growth-wide goal-stages" tabindex="-1" id="gr-projects">'+projectDraft(d)+'</div><div class="growth-wide"><div class="gl">Связанные задачи</div><div class="growth-links chips">'+(list(tasks,'link_task_ids','title')||'<span class="muted">Нет открытых личных задач. Их можно добавить в разделе «Задачи».</span>')+'</div></div><div class="growth-wide"><div class="gl">Привычки, которые помогают цели</div><div class="growth-links chips">'+(list(habits,'link_habit_ids','name')||'<span class="muted">Обычных привычек пока нет.</span>')+'</div></div>';
+    return '<div class="growth-wide goal-stages" tabindex="-1" id="gr-projects">'+projectDraft(d)+'</div>'+
+      linkPicker(d,'link_task_ids','Связанные задачи','Найти задачу для цели')+
+      linkPicker(d,'link_habit_ids','Связанные привычки','Найти привычку для цели');
   }
   function pendingGoalForm(p){
     return '<form class="growth-card growth-form" data-gr-form="goal" data-goal-pending="'+E(p.id)+'">'+
@@ -1062,6 +1101,15 @@
     grCheckinEdit:function(day){if(G.saving||!realDay(day))return;UI.tab='checkin';checkinFor(day);X.render();},
     grCheckinLookup:function(){if(!G.saving&&UI.checkin&&UI.checkinPhase==='error')return loadHistoricalCheckin(UI.checkin);},
     grCheckinUseSaved:useSavedCheckin,grCheckinKeepMine:function(){return saveCheckin(true);},
+    grLinksMore:function(key){
+      if(!UI.goal||G.saving||!['link_task_ids','link_habit_ids'].includes(key))return;
+      var list=document.getElementById('gr-options-'+key);
+      if(!list)return;
+      var before=new Set(Array.from(list.querySelectorAll('input'),function(input){return input.value;}));
+      pickerState(UI.goal,key).limit+=8;updateLinks(key);
+      var next=Array.from(list.querySelectorAll('input')).find(function(input){return !before.has(input.value);});
+      next?.focus({preventScroll:true});
+    },
     grPracticeMore:function(){practiceLimit+=10;updatePracticeList();},
     grPracticeEdit:function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!startEdit('practice',s))return;UI.practice=Object.assign(emptyPractice(),s,{goal_id:s.goal_id||'',base_practice:Object.assign({},s)});UI.tab='skills';X.render();focusEntry('practice');},
     grPracticeForGoal:function(id){
@@ -1089,7 +1137,14 @@
       }finally{G.saving=false;X.render();}
     }
   });
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&e.target.matches?.('[data-gr-search]')&&!e.isComposing)e.preventDefault();
+  });
   document.addEventListener('input',function(e){
+    var search=e.target.getAttribute?.('data-gr-search');
+    if(search&&UI.goal){
+      var state=pickerState(UI.goal,search);state.query=e.target.value;state.limit=8;updateLinks(search);return;
+    }
     if(e.target.id==='gr-practice-search'){practiceSearch=e.target.value;practiceLimit=10;updatePracticeList();return;}
     var key=e.target.getAttribute&&e.target.getAttribute('data-gr-field');if(!key)return;var p=key.split(':');
     if(p[0]==='checkin'){setCheckinField(p[1],e.target.value);return;}
@@ -1120,7 +1175,16 @@
     var p=key.split(':');if(key==='checkin:day'){if(!G.saving&&realDay(e.target.value)){checkinFor(e.target.value);X.render();}}
     else if(p[0]==='checkin')setCheckinField(p[1],e.target.value);
     else {var d=UI[p[0]];if(d)d[p[1]]=e.target.value;if(key==='goal:metric')X.render();}}
-    var link=e.target.getAttribute&&e.target.getAttribute('data-gr-link');if(link&&UI.goal){var ids=UI.goal[link]||[];UI.goal[link]=e.target.checked?Array.from(new Set(ids.concat([e.target.value]))):ids.filter(function(id){return id!==e.target.value;});}
+    var link=e.target.getAttribute?.('data-gr-link');
+    if(link&&UI.goal){
+      var ids=UI.goal[link]||[],id=e.target.value;
+      if(e.target.checked&&ids.length>=20&&!ids.includes(id)){
+        e.target.checked=false;X.toast('Уже выбрано 20. Сними одну отметку, чтобы заменить связь.');return;
+      }
+      UI.goal[link]=e.target.checked?Array.from(new Set(ids.concat(id))):ids.filter(function(k){return k!==id;});
+      var count=document.getElementById('gr-selected-'+link);
+      if(count)count.textContent='Выбрано: '+UI.goal[link].length;
+    }
   });
   document.addEventListener('submit',function(e){var kind=e.target.getAttribute&&e.target.getAttribute('data-gr-form');if(!kind)return;e.preventDefault();save(kind,e.target.getAttribute('data-practice-pending')||e.target.getAttribute('data-goal-pending'));});
   window.addEventListener('storage',function(e){if(X.ME&&X.UI.view==='growth'&&UI.tab==='skills'&&e.key===practiceKey(X.ME))X.render();});
