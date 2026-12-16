@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -596,6 +596,45 @@
     if(period==='day')return day;
     return X.addDays(day,-((new Date(day+'T12:00:00').getDay()+6)%7));
   }
+  var compareOpen=false,compareHabit='';
+  function comparePeriods(start){
+    var panel=document.querySelector('.period-compare');
+    if(panel&&panel.dataset.epoch===String(G.epoch))compareOpen=panel.open;
+    if(period==='day'||start===T())return '';
+    var previous=period==='week'?X.addDays(start,-7):X.addDays(start,-1).slice(0,8)+'01';
+    var length=Math.min(X.diff(T(),start),X.diff(start,previous));
+    var years=X.addDays(start,length-1).slice(0,4)!==previous.slice(0,4);
+    var habits=ownRows(X.D.habits,X.ME);
+    if(!habits.some(function(h){return h.id===compareHabit;}))compareHabit='';
+    function read(from){
+      var to=X.addDays(from,length-1),practice=new Set(),marks=new Set(),minutes=0;
+      var label=from===to?X.fmtDM(from):from.slice(0,7)===to.slice(0,7)?Number(from.slice(-2))+'–'+X.fmtDM(to):X.fmtDM(from)+' – '+X.fmtDM(to);
+      if(from.slice(0,4)!==to.slice(0,4))label=X.fmtDM(from)+' '+from.slice(0,4)+' – '+X.fmtDM(to)+' '+to.slice(0,4);
+      else if(years)label+=' '+to.slice(0,4);
+      G.sessions.forEach(function(s){
+        if(s.day>=from&&s.day<=to){practice.add(s.day);minutes+=Number(s.minutes);}
+      });
+      var partial=!X.historyKnown('marks',from);
+      if(!partial)habits.forEach(function(h){
+        if(compareHabit&&h.id!==compareHabit)return;
+        Object.keys(X.D.marks[h.id]||{}).forEach(function(day){
+          if(day>=from&&day<=to&&X.cnt(h,day)>0)marks.add(day);
+        });
+      });
+      return {label:label,days:practice.size||'—',minutes:practice.size?minutes:'—',habits:partial?'?':marks.size||'—'};
+    }
+    var a=read(previous),b=read(start);
+    function row(name,key){return '<tr><th scope="row">'+name+'</th><td>'+a[key]+'</td><td>'+b[key]+'</td></tr>';}
+    return '<details class="day-fold period-compare" data-epoch="'+G.epoch+'"'+(compareOpen?' open':'')+'><summary>Сравнить с '+(period==='week'?'прошлой неделей':'прошлым месяцем')+'</summary>'+
+      '<p class="growth-note">Одинаковое число дней без сегодняшнего.</p>'+
+      '<p>Было: '+E(a.label)+'<br>Сейчас: '+E(b.label)+'</p>'+
+      '<table aria-label="Записи за сопоставимые дни"><thead><tr><th scope="col">По записям</th><th scope="col">Было</th><th scope="col">Сейчас</th></tr></thead><tbody>'+
+      row('Дни практики','days')+row('Минуты практики','minutes')+row('Дни с отметками привычек','habits')+'</tbody></table>'+
+      (habits.length>1?'<label><span class="gl">Какие отметки сравнить</span><select class="fld" id="gr-compare-habit"><option value="">Все привычки</option>'+habits.map(function(h){
+        return '<option value="'+E(h.id)+'"'+(compareHabit===h.id?' selected':'')+'>'+E(h.name)+(h.finished?' · архив':h.paused?' · пауза':'')+'</option>';
+      }).join('')+'</select></label>':'')+
+      '<p class="growth-note">'+(a.habits==='?'||b.habits==='?'?'? — история отметок неполна. ':'')+'Прочерк — нет записей, а не обязательно пропуск. Несколько отметок за день считаются одним днём.</p></details>';
+  }
   function reviewJournal(from,to){
     var user=G.user,epoch=G.epoch,key=from+':'+to;
     if(journal&&journal.key===key)return journal;
@@ -721,7 +760,7 @@
       '<div class="growth-stats"><div class="growth-stat"><b>'+(r.sessions.length?r.minutes+' мин':'Нет записей')+'</b><span>практика</span><small>'+
       (r.sessions.length+' '+X.plural(r.sessions.length,'занятие','занятия','занятий'))+'</small></div>'+
       stat('отмеченный сон в среднем',r.sleep,' ч')+stat('энергия по ощущениям',r.energy,' / 5')+stat('напряжение по ощущениям',r.stress,' / 5')+
-      '</div><section class="growth-card"><h2>Что попробовать дальше</h2>'+
+      '</div>'+comparePeriods(r.start)+'<section class="growth-card"><h2>Что попробовать дальше</h2>'+
       decisionView(prior)+
       (hint?'<p>'+E(hint)+'</p>':'')+'<div class="growth-actions">'+button('grCheckinEdit','Записать итог и шаг',T(),'btn')+
       button('grReviewTask',scheduled?'Открыть обзор · '+(scheduled.due_date?E(X.fmtDM(scheduled.due_date)):'без даты'):'Обзор через неделю',scheduled?.id||'new')+(period==='week'?button('grAsk','Разобрать последние 7 дней с помощником'):'')+'</div></section>'+
@@ -1200,11 +1239,15 @@
     var d=UI[p[0]];if(d)d[p[1]]=e.target.value;
   });
   document.addEventListener('toggle',function(e){
+    if(e.target.matches?.('.period-compare')&&e.target.isConnected)compareOpen=e.target.open;
     if(e.target.matches?.('.period-habits')&&e.target.isConnected)periodHabitsOpen=e.target.open;
     if(e.target.matches?.('.area-balance')&&e.target.isConnected)balanceOpen=e.target.open;
     if(e.target.matches?.('.area-pins')&&e.target.isConnected)areasOpen=e.target.open;
   },true);
   document.addEventListener('change',function(e){
+    if(e.target.id==='gr-compare-habit'){
+      compareHabit=e.target.value;X.render();document.getElementById('gr-compare-habit')?.focus({preventScroll:true});return;
+    }
     if(e.target.id==='gr-project'){attachProject(e.target.value);return;}
     if(e.target.id==='gr-goal-area'&&UI.goal&&!G.saving){
       changeArea(UI.goal,e.target.value);UI.goal.areaEdited=true;X.render();
