@@ -28,7 +28,7 @@
   function firstIncomplete(t){
     return (t.subs||[]).find(function(s){return !s.done&&String(s.t||'').trim();})||null;
   }
-  function build(tasks,day,limits,focusIds,nowMinutes,stageIds){
+  function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
     var rank=function(a,b){return compare(a,b,day,focus,stage);};
     var open=tasks.filter(function(t){return !t.done;});
@@ -42,25 +42,50 @@
     var known=0,unknown=0;
     planned.forEach(function(t){var n=minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
     var overload=capacity!==null&&known>capacity;
-    var deadline=planned.filter(function(t){return score(t,day);}).concat(deadlines)
-      .sort(function(a,b){return byDeadline(a,b,rank);})[0]||null;
-    var next=deadline||planned[0]||null;
+    var due=planned.filter(function(t){return score(t,day);}).concat(deadlines)
+      .sort(function(a,b){return byDeadline(a,b,rank);});
+    // A clock time is a plan, not a deadline. Keep the whole plan visible.
+    var future=function(t){return !!clock&&t.due_date===day&&/^(?:[01]\d|2[0-3]):[0-5]\d/.test(t.due_time||'')&&t.due_time.slice(0,5)>clock;};
+    var later=planned.filter(future).sort(function(a,b){return a.due_time.localeCompare(b.due_time)||rank(a,b);});
+    var deadline=due.find(function(t){return !future(t);});
+    var laterDeadline=due.find(future);
+    var ready=planned.filter(function(t){return !future(t);});
+    var toMinutes=function(s){return Number(s.slice(0,2))*60+Number(s.slice(3,5));};
+    var remaining=function(t){return toMinutes(t.due_time)+(minutes(t.estimate_min,1)||1)-toMinutes(clock);};
+    var appointed=clock&&ready.find(function(t){return t.due_time&&remaining(t)>0;});
+    var next=deadline||appointed||ready[0]||later[0]||null;
     var nextReason=deadline?'deadline':next?'planned':'empty';
     var windowMin=minutes(nowMinutes,1);
     var budget=windowMin===null?capacity:capacity===null?windowMin:Math.min(capacity,windowMin);
+    var gap=later.length?toMinutes(later[0].due_time)-toMinutes(clock):null;
+    var timeBound=gap!==null&&next&&!future(next)&&(budget===null||gap<budget);
+    if(timeBound)budget=gap;
+    var constrained=windowMin!==null||gap!==null;
+    var preferred=next;
     if(capacity===0){next=null;nextReason='rest';}
-    else if(next&&budget!==null&&(minutes(next.estimate_min,1)>budget||windowMin!==null&&minutes(next.estimate_min,1)===null)){
+    else if(next&&!future(next)&&budget!==null&&(minutes(next.estimate_min,1)>budget||constrained&&minutes(next.estimate_min,1)===null)){
       // Do not suggest a smaller optional task in place of a hard deadline.
       // If nothing has a known fit, an unestimated step is possible, not a promise.
-      var smaller=deadline?null:(planned.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
-        ||planned.find(function(t){return minutes(t.estimate_min,1)===null;}));
+      var smaller=deadline||appointed?null:(ready.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
+        ||ready.find(function(t){return minutes(t.estimate_min,1)===null;}));
       if(smaller) {
         next=smaller;
-        if(windowMin!==null&&minutes(next.estimate_min,1)===null)nextReason='review';
+        if(constrained&&minutes(next.estimate_min,1)===null)nextReason='review';
       }
       else nextReason='review';
     }
-    return {planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:!!deadline,
+    if(next&&future(next))nextReason='later';
+    // Refresh only when the chosen task stops fitting or the displayed budget changes.
+    var refreshIn=gap;
+    if(gap!==null&&next&&!future(next)){
+      var estimate=minutes(next.estimate_min,1);
+      if(nextReason==='review'||windowMin!==null)refreshIn=Math.max(1,gap-budget+1);
+      else if(estimate!==null)refreshIn=Math.min(gap,Math.max(1,gap-estimate+1));
+    }
+    if(appointed&&!deadline)refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
+    var at=refreshIn===null?null:toMinutes(clock)+refreshIn;
+    var refreshAt=at===null||at>=MAX_DAY?null:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
+    return {pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
