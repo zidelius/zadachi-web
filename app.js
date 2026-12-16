@@ -1651,6 +1651,12 @@ var AS_TASK_MOVING=new Set();
 var AI_WAITS={};
 function aiWaitRemaining(kind){var x=AI_WAITS[ME+':'+kind]||0;return Math.max(0,Math.ceil((x-Date.now())/1000));}
 function aiSetWait(kind,seconds){if(typeof seconds==='number'&&isFinite(seconds)&&seconds>0)AI_WAITS[ME+':'+kind]=Date.now()+Math.min(86400,Math.ceil(seconds))*1000;}
+function aiWaitText(seconds){
+  if(seconds<60)return 'Подожди ещё '+seconds+' сек.';
+  if(seconds<3600)return 'Подожди около '+Math.ceil(seconds/60)+' мин.';
+  var until=new Date(Math.ceil((Date.now()+seconds*1000)/60000)*60000);
+  return 'Попробуй '+(until.toDateString()===new Date().toDateString()?'сегодня':'завтра')+' после '+pad(until.getHours())+':'+pad(until.getMinutes())+'.';
+}
 function asKey(){return 'zadachi-assistant-'+ME;}
 function asLoad(){if(AS.loaded===ME)return;AS.loaded=ME;sourceDraft=null;AS.draft='';AS.unread=false;AS.forceBottom=true;try{AS.msgs=JSON.parse(localStorage.getItem(asKey())||'[]');}catch(e){AS.msgs=[];}}
 function asSave(){try{localStorage.setItem(asKey(),JSON.stringify(AS.msgs.slice(-40)));}catch(e){}}
@@ -1711,7 +1717,15 @@ function assistantView(){
   if(!AS.msgs.length)h+='<div class="empty">С чего начать? Например: «У меня 20 минут. Помоги выбрать главное».<br><br>Чтобы учесть свои записи, выбери разделы над полем ввода. Изменения — только после подтверждения.</div>';
   AS.msgs.forEach(function(m,mi){
     if(m.role==='user'){h+='<div class="m u" data-mi="'+mi+'">'+(m.photos&&m.photos.length&&window.HEALTH?HEALTH.asPhotos(m.photos):'')+nl(m.content)+'</div>';return;}
-    if(m.error){h+='<div class="m a err" data-mi="'+mi+'">'+nl(m.content)+(m.retry&&mi===AS.msgs.length-1?'<div style="margin-top:10px"><button class="btn2" data-a="asRetry" data-v="'+mi+'"'+(AS.busy?' disabled':'')+'>Повторить с текущим выбором</button></div>':'')+'</div>';return;}
+    if(m.error){
+      h+='<div class="m a err" data-mi="'+mi+'">'+nl(m.content);
+      if(mi===AS.msgs.length-1&&!AS.busy&&(m.retry||m.quickDay===T())){
+        h+='<div class="growth-actions" style="margin-top:10px">'+
+          (m.quickDay===T()?'<button type="button" class="btn2" data-a="asQuickDraft" data-v="'+mi+'">В быстрый ввод без ИИ</button>':'')+
+          (m.retry?'<button type="button" class="btn2" data-a="asRetry" data-v="'+mi+'">Повторить с текущим выбором</button>':'')+'</div>';
+      }
+      h+='</div>';return;
+    }
     h+='<div class="m a" data-mi="'+mi+'">'+nl(m.content);
     if(m.plan_title&&window.PLANBOT)h+=PLANBOT.planIntro(m,mi);
     (m.questions||[]).forEach(function(q2){h+='<div class="q">'+I('msg')+'<span>'+esc(q2)+'</span></div>';});
@@ -1736,7 +1750,7 @@ function assistantView(){
 async function askAssistant(mode,label,noteId,opts){
   if(aiPaused())return;
   if(AS.busy||!ME)return;asLoad();if(!SET.assistant){A.go('assistant');toast('Сначала включи помощника');return;}
-  var wait=aiWaitRemaining('assistant');if(wait){toast('Лимит API: подожди ещё '+wait+' сек. Повторный запрос не отправлен.');return;}
+  var wait=aiWaitRemaining('assistant');if(wait){toast(aiWaitText(wait)+' Повторный запрос не отправлен.');return;}
   var requestUser=ME,moveBaseline=new Map(D.tasks.filter(function(t){return t.owner===ME&&!t.done;}).map(function(t){return [t.id,asTaskDate(t)];}));
   var photos=(opts&&opts.photos)||[],route=opts&&opts.route||null,deep=!!(opts&&opts.deep);
   var sources=Array.from(draftSources(route)),text=scopedQuestion(label,route,sources);
@@ -1757,10 +1771,10 @@ async function askAssistant(mode,label,noteId,opts){
     var limits=sources.includes('tasks')?dayLimits():null;
     var r=await sb.functions.invoke(FN_NAME,{body:{context_version:1,sources:sources,day_budget:limits?{available:+limits.available,rest:+limits.rest}:null,mode:mode,current_text:text,deep:deep,messages:history.slice(-12),history_omitted_turns:Math.max(0,history.length-12),today:T(),now:fmtLong(T())+', '+nowHM(),note_id:sources.includes('notes')?(noteId||route?.noteId||null):null,images:images}});
     if(ME!==requestUser)throw new Error('Аккаунт изменился');
-    if(r.error){var msg=r.error.message;try{var j=await r.error.context.json();if(j&&j.error)msg=j.error;if(j&&['rate_limit','token_rate_limit','daily_limit'].indexOf(j.error_code)>=0)aiSetWait('assistant',j.retry_after_seconds);if(j&&['billing','daily_limit','request_too_large','permission','authentication','unavailable'].indexOf(j.error_code)>=0)retryAllowed=false;}catch(x){}throw new Error(msg);}
+    if(r.error){var msg=r.error.message;try{var j=await r.error.context.json();if(ME!==requestUser)return;if(j&&j.error)msg=j.error;if(j&&['rate_limit','token_rate_limit','daily_limit'].indexOf(j.error_code)>=0)aiSetWait('assistant',j.retry_after_seconds);if(j&&['billing','daily_limit','budget_unavailable','budget_paused','request_too_large','permission','authentication','unavailable'].indexOf(j.error_code)>=0)retryAllowed=false;}catch(x){}throw new Error(msg);}
     var a=r.data||{},es=window.HEALTH?HEALTH.asEntries(a,photos):[],hasItems=(a.tasks||[]).length||es.length;
     AS.msgs.push({role:'assistant',content:a.reply||'Готово.',route:route?{title:route.title,goalId:route.goalId,goalTitle:route.goalTitle}:null,plan_title:hasItems?(a.plan_title||((route||mode==='support'||mode==='habits')?'Предложенный план':'')):'',tasks:a.tasks||[],moves:asMoves(a.moves,moveBaseline),questions:a.questions||[],entries:es});
-  }catch(e){if(ME===requestUser)AS.msgs.push({role:'assistant',error:true,retry:retryAllowed?{mode:mode,label:label,noteId:noteId||null,photos:photos,route:route,deep:deep}:null,content:'Не получилось: '+(e.message||'ошибка связи')+(/Failed to send|fetch/i.test(e.message||'')?'. Проверь, что функция помощника (assistant) опубликована в Supabase.':'')});}
+  }catch(e){if(ME===requestUser)AS.msgs.push({role:'assistant',error:true,quickDay:mode==='chat'&&!route&&!noteId&&!photos.length&&label&&label.length<=160&&!/[\r\n]/.test(label)?T():null,retry:retryAllowed?{mode:mode,label:label,noteId:noteId||null,photos:photos,route:route,deep:deep}:null,content:/Failed to send|fetch|NetworkError/i.test(e.message||'')?'Нет ответа от помощника. Проверь соединение. Задачи доступны без ИИ.':'Не получилось: '+(e.message||'ошибка связи')});}
   AS.busy=false;if(ME!==requestUser)return;asSave();render();
 }
 function asNearBottom(c){return c.scrollHeight-c.clientHeight-c.scrollTop<64;}
@@ -2128,7 +2142,7 @@ function bindMain(){
   var af=document.getElementById('asform');if(af){var ai=document.getElementById('asin');var sizeInput=function(){ai.style.height='42px';ai.style.height=Math.max(42,Math.min(ai.scrollHeight,160))+'px';};sizeInput();
     ai.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();af.requestSubmit?af.requestSubmit():af.dispatchEvent(new Event('submit',{cancelable:true}));}});
     ai.addEventListener('input',function(){AS.draft=ai.value;sizeInput();if(AS.follow)asScroll();});ai.addEventListener('focus',asViewport);ai.addEventListener('blur',asViewport);
-    af.addEventListener('submit',function(e){e.preventDefault();var v=ai.value.trim(),ph=window.HEALTH?HEALTH.asPendingPaths():[];if((!v&&!ph.length)||AS.busy)return;var wait=aiWaitRemaining('assistant');if(wait){toast('Лимит API: подожди ещё '+wait+' сек. Черновик сохранён.');return;}if(window.HEALTH&&HEALTH.asUploading()){toast('Фото ещё загружается, секунду');return;}ai.value='';AS.draft='';var pics=window.HEALTH?HEALTH.asTake():[],opts=window.CYCLE?CYCLE.options():{};opts.photos=pics;askAssistant('chat',v||'Разбери фото',null,opts);});}
+    af.addEventListener('submit',function(e){e.preventDefault();var v=ai.value.trim(),ph=window.HEALTH?HEALTH.asPendingPaths():[];if((!v&&!ph.length)||AS.busy)return;var wait=aiWaitRemaining('assistant');if(wait){toast(aiWaitText(wait)+' Текст остался в поле ввода.');return;}if(window.HEALTH&&HEALTH.asUploading()){toast('Фото ещё загружается, секунду');return;}ai.value='';AS.draft='';var pics=window.HEALTH?HEALTH.asTake():[],opts=window.CYCLE?CYCLE.options():{};opts.photos=pics;askAssistant('chat',v||'Разбери фото',null,opts);});}
   var nq=document.getElementById('nq');if(nq)nq.addEventListener('input',function(){UI.q=nq.value;document.getElementById('nlist').innerHTML=notesList();});
 }
 function refreshCaptureShelf(){
@@ -3117,6 +3131,25 @@ var A={
   retrySettings:function(){if(SettingsState.pending.size&&!SettingsState.busy){SettingsState.error=false;queueSettings();}},
   asOn:function(){if(aiPaused())return;SET.assistant=true;saveSettings('assistant');render();},
   asClear:function(){if(aiPaused()||!confirm('Очистить переписку с помощником?'))return;AS.msgs=[];sourceDraft=null;asSave();render();},
+  asQuickDraft:async function(v){
+    var i=+v,m=AS.msgs[i],prev=AS.msgs[i-1],owner=ME,epoch=sessionEpoch;
+    if(!owner||AS.loaded!==owner||AS.busy||Capture.working||i!==AS.msgs.length-1||
+       !m?.error||m.quickDay!==T()||prev?.role!=='user'||prev.photos?.length||!prev.content?.trim())return;
+    var value=prev.content.trim(),conflict='В быстром вводе уже есть черновик. Сначала разбери его на «Сегодня».';
+    if(UI.quick.trim()&&UI.quick.trim()!==value){toast(conflict);return;}
+    if(!UI.quick.trim()){
+      try{
+        // Compare and write in the same journal transaction, including other tabs.
+        await TASKCAPTURE.setDraft(owner,'quick',value,{source:''});
+        var saved=await TASKCAPTURE.getDrafts(owner);
+        if(!currentSession(owner,epoch))return;
+        if(saved.quick!==value||UI.quick.trim()&&UI.quick.trim()!==value){toast(conflict);return;}
+        UI.quick=value;delete DraftLocal.slots.quick;
+      }catch(e){if(currentSession(owner,epoch))toast('Не удалось перенести текст. Он остался в чате.');return;}
+    }
+    if(AS.msgs[i]!==m||UI.view!=='assistant'||AS.busy)return;
+    m.quickDay=null;asSave();A.go('tasks');document.getElementById('qin')?.focus();
+  },
   asRetry:function(v){var i=+v,m=AS.msgs[i];if(i!==AS.msgs.length-1||!m||!m.error||!m.retry||AS.busy)return;var r=m.retry,route=window.CYCLE?.context()||null;
     if((r.route?.navId||null)!==(route?.navId||null)){toast('Контекст изменился. Открой нужный раздел и проверь запрос заново.');return;}
     if((r.photos||[]).length&&!confirm('Повторно отправить фото из этого сообщения и выбранные сейчас данные?'))return;
@@ -3428,7 +3461,7 @@ window.__app={intentTaskId:intentTaskId,A:A,UI:UI,D:D,parseQuick:parseQuick,reco
   navClock:function(){return TP;},restoreClock:function(s){TP=s;tpRender();},
   planForReview:function(){return DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits());},
   setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
-  AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait};
+  AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});
 })();

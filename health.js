@@ -181,7 +181,7 @@
   }
   async function callAI(body) {
     if(X.recovery)throw new Error('ИИ временно выключен в резервной версии.');
-    var owner=X.ME,wait=X.aiWaitRemaining?X.aiWaitRemaining('health'):0;if(wait)throw new Error('Лимит API: подожди ещё '+wait+' сек. Повторный запрос не отправлен.');
+    var owner=X.ME,wait=X.aiWaitRemaining?X.aiWaitRemaining('health'):0;if(wait)throw new Error((X.aiWaitText?X.aiWaitText(wait):'Подожди ещё '+wait+' сек.')+' Повторный запрос не отправлен.');
     var ses = await sb.auth.getSession();
     var tok = ses.data && ses.data.session && ses.data.session.access_token;
     if (!tok) throw new Error('Нужно войти заново');
