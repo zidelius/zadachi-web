@@ -22,9 +22,9 @@
     if(S.loading)return S.loading;
     var pending=(async function(){try{
       var r=await Promise.all([
-        q(sb.from('pantry').select('*').eq('owner',user).order('name').limit(2000)),
-        q(sb.from('cooking_plans').select('*').eq('owner',user).order('created_at',{ascending:false}).limit(300)),
-        q(sb.from('cooking_results').select('*').eq('owner',user).order('created_at',{ascending:false}).limit(300))
+        X.readOwnedPages('pantry',user,function(q){return q.order('name');}),
+        X.readOwnedPages('cooking_plans',user,function(q){return q.eq('status','draft').order('created_at',{ascending:false});}),
+        X.readOwnedPages('cooking_results',user,function(q){return q.order('created_at',{ascending:false});},300)
       ]);if(X.ME!==user||S.user!==user)return;
       S.pantry=own(r[0],user);S.plans=own(r[1],user);S.results=own(r[2],user);S.ok=true;S.error='';
       // The fridge renderer belongs to HEALTH; keep its stock view authoritative
@@ -89,13 +89,13 @@
     if(d.output_expires&&!realDay(d.output_expires))throw new Error('Проверь срок годности.');
     return{owner:X.ME,title:title,ingredients:ingredients,output_name:name,output_qty:n(d.output_qty),output_unit:u,output_kind:d.output_kind,output_expires:d.output_expires||null,note:str(d.note).trim().slice(0,10000)};
   }
-  async function freshStocks(){var user=X.ME;if(!user)throw new Error('Сначала войди');var rows=await q(sb.from('pantry').select('*').eq('owner',user).limit(2000));if(X.ME!==user)throw new Error('Аккаунт изменился');return own(rows,user);}
+  async function freshStocks(){var user=X.ME;if(!user)throw new Error('Сначала войди');var rows=await X.readOwnedPages('pantry',user,function(q){return q.order('name');});if(X.ME!==user)throw new Error('Аккаунт изменился');return own(rows,user);}
   async function getPlan(id){var user=X.ME,row=await q(sb.from('cooking_plans').select('*').eq('owner',user).eq('id',id).maybeSingle());if(X.ME!==user||!row||row.owner!==user)throw new Error('План приготовления недоступен. Обнови раздел.');return row;}
   function fingerprint(row){return JSON.stringify([norm(row.title),row.ingredients,row.output_name,row.output_qty,unit(row.output_unit),row.output_kind]);}
   async function saveDraft(d,proposal){
     var stocks=await freshStocks(),row=validateDraft(d,stocks),user=X.ME;
     if(d.id){var existing=await q(sb.from('cooking_plans').select('*').eq('owner',user).eq('id',d.id).maybeSingle());if(existing){if(existing.status!=='draft'){if(proposal)return{row:existing,existing:true};throw new Error('Приготовление уже учтено; создайте новый черновик.');}if(proposal)return{row:existing,existing:true};if(d.revision!=null&&existing.revision!==d.revision)throw new Error('Черновик изменён на другом устройстве. Открой его заново.');var updated=await q(sb.from('cooking_plans').update(row).eq('owner',user).eq('id',d.id).eq('revision',existing.revision).select().maybeSingle());if(!updated)throw new Error('Черновик изменился. Обнови раздел.');return{row:updated,existing:false};}}
-    if(proposal){var candidates=await q(sb.from('cooking_plans').select('*').eq('owner',user).eq('status','draft').limit(300));var duplicate=own(candidates,user).find(function(p){return fingerprint(p)===fingerprint(row);});if(duplicate)return{row:duplicate,existing:true};}
+    if(proposal){var candidates=await X.readOwnedPages('cooking_plans',user,function(q){return q.eq('status','draft');});var duplicate=own(candidates,user).find(function(p){return fingerprint(p)===fingerprint(row);});if(duplicate)return{row:duplicate,existing:true};}
     if(!d.id){d.id=crypto.randomUUID();if(X.asSave)X.asSave();}
     row.id=d.id;
     try{return{row:await q(sb.from('cooking_plans').insert(row).select().single()),existing:false};}
@@ -129,7 +129,15 @@
     var result=await saveDraft(Object.assign({},e.d,{id:e.d._inventory_id}),true);e._existing=result.existing;await refresh();return result;
   }
   function summaryText(){ensure();return 'Черновики готовки (не списаны):\n'+S.plans.filter(function(p){return p.status==='draft';}).slice(0,20).map(function(p){return p.id+' '+p.title+': '+preview(p);}).join('\n');}
-  async function exportData(){var user=X.ME;if(!user)return{cooking_plans:[],cooking_results:[],coverage:{}};var out={coverage:{}};for(var table of ['cooking_plans','cooking_results']){var all=[],offset=0,done=false;while(offset<10000){var rows=own(await q(sb.from(table).select('*').eq('owner',user).order('id').range(offset,offset+499)),user);if(X.ME!==user)throw new Error('Аккаунт изменился');all=all.concat(rows);offset+=500;if(rows.length<500){done=true;break;}}out[table]=all;out.coverage[table]={truncated:!done};}return out;}
+  async function exportData(){
+    var user=X.ME;if(!user)return{cooking_plans:[],cooking_results:[],coverage:{}};
+    var out={coverage:{}};
+    for(var table of ['cooking_plans','cooking_results']){
+      var rows=await X.readOwnedPages(table,user,null,10001);
+      out[table]=rows.slice(0,10000);out.coverage[table]={truncated:rows.length>10000};
+    }
+    return out;
+  }
   async function saveForm(){if(S.saving)return;S.saving=true;U.error='';X.render();try{var result=await saveDraft(U.draft,false);if(X.ME!==result.row.owner)throw new Error('Аккаунт изменился');U.draft=empty();U.open=false;await refresh();X.toast('Черновик сохранён. Продукты не списаны.');}catch(e){U.error=e.message||str(e);}finally{S.saving=false;X.render();}}
   Object.assign(A,{
     invNew:function(){ensure();U.open=true;U.draft=empty();U.error='';X.render();},invClose:function(){U.open=false;X.render();},
