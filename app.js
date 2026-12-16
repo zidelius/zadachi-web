@@ -317,6 +317,8 @@ function watchDayBoundary(){
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;
   if(!appReady()||document.hidden)return;
   refreshVisibleDay();
+  var change=document.querySelector('.day-plan[data-next-time]')?.dataset.nextTime;
+  if(change&&change<=nowHM())render();
   // Use local calendar midnight (not 24 hours), also recheck clock/zone changes.
   var now=new Date(),next=fromKey(addDays(keyOf(now),1)).getTime();
   dayBoundaryTimer=setTimeout(watchDayBoundary,Math.max(1,Math.min(60000,next-now.getTime()+25)));
@@ -1375,18 +1377,19 @@ function carryReview(items,today){
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
   var today=T(),slot=PlanBudget.slot,nowMin=slot&&slot.day===today?slot.minutes:null;
-  var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),today,dayLimits(),focusIds,nowMin,goal?.stageIds);
+  var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),today,dayLimits(),focusIds,nowMin,goal?.stageIds,nowHM());
   var out='<div class="top"><div><div class="date">'+fmtLong(today)+'</div><h1 class="dh">Сегодня</h1></div>'+(isPC()?'':'<button class="iconbtn" data-a="settings" aria-label="Настройки">'+I('gear')+'</button>')+'</div>';
   out+=taskModeNav()+quickForm();
   var linked=goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
   var resume=linked?'<div class="habit-return"><button class="habit-link" data-a="habOpen" data-id="'+esc(linked.id)+'">'+esc(linked.name)+'</button>'+resumeHabit(linked,goal)+'</div>':'';
-  var heading=linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
-  out+='<section class="day-plan" aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
-  if(p.next&&p.budget!==undefined)out+=stepPicker(nowMin);
+  var heading=p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
+  out+='<section class="day-plan"'+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
+  if(p.next&&!p.future&&p.budget!==undefined)out+=stepPicker(nowMin);
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
     var due=p.next.deadline_date,urgent=due&&due<=today,outside=p.next.due_date!==today;
     var review=p.nextReason==='review',stepAction=sub||review?'dayStep':'open';
+    if(p.next.due_time&&!outside)out+='<p class="gh day-time"><b>По плану в '+esc(p.next.due_time.slice(0,5))+'</b></p>';
     if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
     var check=sub||review?'':'<button class="chk" data-a="chk" data-id="'+esc(p.next.id)+'" aria-label="Выполнено: '+esc(p.next.title)+'"><span></span></button>';
     if(goal?.stageIds?.includes(p.next.id))out+='<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>';
@@ -1394,7 +1397,13 @@ function todayView(){
       +(urgent?'<p class="gh"><b>'+(due===today?'Срок сегодня':'Срок прошёл: '+fmtDM(due))+'</b>'+(outside?' · Вне плана на сегодня':'')+'</p>':'')
       +(DAYPLAN.priority(p.next)?'<p class="gh">'+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(p.next)]+'</p>':'')
       +'<div class="day-actions"><button class="btn" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button></div>';
-    if(nowMin&&p.budget!=null&&!review)out+='<p class="gh">Сейчас до '+p.budget+' мин'+(p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
+    if(p.laterDeadline&&p.laterDeadline.id!==p.next.id){
+      var pending=p.laterDeadline;
+      out+='<p class="gh day-stage"><b>'+(pending.deadline_date===today?'Срок сегодня':'Срок прошёл: '+fmtDM(pending.deadline_date))+'</b> · по плану в '+esc(pending.due_time.slice(0,5))+' · '+esc(pending.title)+'</p>';
+    }
+    if(p.upcoming&&p.upcoming.id!==p.next.id&&p.upcoming!==p.laterDeadline)out+='<p class="gh day-stage">По плану в '+esc(p.upcoming.due_time.slice(0,5))+' · '+esc(p.upcoming.title)+'</p>';
+    if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
+    if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+p.budget+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
     if(review)out+='<p class="gh">'+(n===null?'Есть '+p.budget+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(p.budget??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
     else if(n===null)out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
   }else if(p.nextReason==='rest'){
