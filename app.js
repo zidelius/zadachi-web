@@ -131,7 +131,7 @@ function mergeSnapshotRows(rows,changes){
 function appReady(){return !!ME&&readyEpoch===sessionEpoch;}
 function emptyData(){return {nmembers:[],profiles:[],lists:[],members:[],tasks:[],archivedTasks:[],log:[],habits:[],marks:{},notes:[],archivedNotes:[],templates:[],comments:{},history:{log:null,marks:null}};}
 var D=emptyData();
-var UI={view:'tasks',tasksMode:'today',taskQuery:'',archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,sheet:null,quick:''};
+var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,sheet:null,quick:''};
 var SET_DEF={theme:'light',accent:'#141414',layout:'auto',autoMove:true,quiet:{from:'23:00',to:'08:00'},hours:{from:'09:00',to:'21:00'},rewards:true,assistant:false,showTpl:true,def:{date:'none',time:'none',at:'09:00',every:10,times:0}};
 var SET=JSON.parse(JSON.stringify(SET_DEF));
 function prof(id){return D.profiles.filter(function(p){return p.id===id;})[0];}
@@ -1733,17 +1733,30 @@ function taskResults(fl){
   if(fl){out+='<div class="hint"><button class="link" data-a="listEdit" data-id="'+fl.id+'">Настроить список</button>'+(fl.hidden?' · скрытый список: его задачи не видны во «Все»':'')+'</div>';}
   return out;
 }
+function inboxResults(personal){
+  var today=T(),query=UI.inboxQuery.trim(),h='';
+  var rows=query?personal.filter(function(t){return DAYPLAN.match(t,query);}):personal;
+  if(!rows.length)return '<div class="empty" role="status">'+(query?'Ничего не найдено. Измени запрос или очисти поиск.':'Новых записей нет. Добавь название, а день и список выбери позже.')+'</div>';
+  rows.sort(function(a,b){
+    var x=a.deadline_date||'9',y=b.deadline_date||'9';
+    if(x!==y&&(x<=today||y<=today))return x<y?-1:1;
+    return sorter(a,b)||(x===y?0:x<y?-1:1);
+  });
+  var visible=rows.slice(0,UI.inboxLimit),more=rows.length-visible.length;
+  if(query||more)h+='<p class="gh" role="status">Показано '+visible.length+' из '+rows.length+'</p>';
+  visible.forEach(function(t){h+='<div class="inbox-task">'+taskRow(t,'nodate')+'<button class="btn2" data-a="moveOpen" data-id="'+esc(t.id)+'">Запланировать</button></div>';});
+  if(more)h+='<button type="button" class="btn2" data-a="inboxMore">Ещё '+Math.min(more,20)+'</button>';
+  return h;
+}
 function inboxView(){
   var inc=inbox(),out=sent(),personal=personalInbox();
   var h='<div class="top"><div><div class="date">'+fmtLong(T())+'</div><h1 class="dh">Входящие</h1></div></div>';
   h+=quickForm()+sec('Личные · без списка и плана',String(personal.length));
-  if(!personal.length)h+='<div class="empty">Новых записей нет. Добавь название, а день и список выбери позже.</div>';
-  personal.sort(sorter).forEach(function(t){h+='<div class="inbox-task">'+taskRow(t,'nodate')+'<button class="btn2" data-a="moveOpen" data-id="'+esc(t.id)+'">Запланировать</button></div>';});
-  h+=sec('Прислали тебе',inc.length?String(inc.length):'');
-  if(!inc.length)h+='<div class="empty">Новых задач нет.</div>';
+  if(personal.length>8||UI.inboxQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="inbox-q" role="searchbox" placeholder="Найти во входящих" aria-label="Поиск по личным входящим"',UI.inboxQuery)+clearSearchButton('inbox-q',UI.inboxQuery)+'</div>';
+  h+='<div id="inbox-results">'+inboxResults(personal)+'</div>';
+  if(inc.length)h+=sec('Прислали тебе',String(inc.length));
   inc.forEach(function(t){h+='<div class="task"><div class="tb" style="padding-left:0"><span class="tt">'+esc(t.title)+'</span><span class="meta"><span>'+I('users')+'от '+esc(pname(t.owner))+'</span>'+(t.due_date?'<span class="tm">'+dayWord(t.due_date)+(t.due_time?' в '+t.due_time:'')+'</span>':'')+'</span><span class="row2" style="margin-top:8px;max-width:360px"><button class="btn" style="height:40px" data-a="accept" data-id="'+t.id+'">Принять</button><button class="btn2" data-a="decline" data-id="'+t.id+'">Отклонить</button><button class="btn2" data-a="open" data-id="'+t.id+'">Открыть</button></span></div></div>';});
-  h+=sec('Отправленные','');
-  if(!out.length)h+='<div class="empty">Ты пока никому не отправлял задачи. Открой задачу и нажми «Отправить».</div>';
+  if(out.length)h+=sec('Отправленные',String(out.length));
   out.sort(sorter).forEach(function(t){h+=taskRow(t,groupOf(t)||'later');});
   return h;
 }
@@ -2292,7 +2305,7 @@ function render(){
   if(estimates&&estimates._state===PlanBudget.estimates&&estimates._state)estimates._state.open=estimates.open;
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
   var listRoute=UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
-  var listKey=listRoute?JSON.stringify([listRoute,pc,UI.taskQuery,displayedDay]):null;
+  var listKey=listRoute?JSON.stringify([listRoute,pc,UI.view==='inbox'?UI.inboxQuery:UI.taskQuery,displayedDay]):null;
   var position=captureListPosition(mainEl,pc,listKey),strips=captureStrips(mainEl);
   var chatState=asCapture(),chatOpen=!RECOVERY_MODE&&UI.view==='assistant'&&SET.assistant;
   if(AS.observer){AS.observer.disconnect();AS.observer=null;}
@@ -2474,11 +2487,12 @@ function bindSearch(id,key,container,results){
   function update(){
     if(!input.isConnected)return;
     UI[key]=input.value;
+    if(key==='inboxQuery')UI.inboxLimit=20;
     clear.style.display=input.value?'':'none';
     document.getElementById(container).innerHTML=results();
-    if(key==='taskQuery'){
+    if(key==='taskQuery'||key==='inboxQuery'){
       var main=input.closest('.main');
-      main._listKey=JSON.stringify([main._listRoute,isPC(),UI.taskQuery,displayedDay]);
+      main._listKey=JSON.stringify([main._listRoute,isPC(),UI[key],displayedDay]);
     }
   }
   input.addEventListener('input',update);
@@ -2497,6 +2511,7 @@ function bindMain(){
   if(f){var qi=document.getElementById('qin');qi.addEventListener('input',function(){quickText(qi.value);updateQuickPreview(qi.value);var same=document.getElementById('capture-same-title');if(same&&!Capture.same)same.remove();});
     f.addEventListener('submit',function(e){e.preventDefault();if(staleDayAction())return;var v=qi.value.trim();if(v)submitCapture(v,false);else qi.focus();});}
   bindSearch('task-q','taskQuery','task-results',function(){return taskResults(UI.filter==='all'?null:findList(UI.filter));});
+  bindSearch('inbox-q','inboxQuery','inbox-results',function(){return inboxResults(personalInbox());});
   bindSearch('archive-q','archiveQuery','archive-results',archiveResults);
   bindSearch('nq','q','nlist',notesList);
   var af=document.getElementById('asform');if(af){var ai=document.getElementById('asin');var sizeInput=function(){ai.style.height='42px';ai.style.height=Math.max(42,Math.min(ai.scrollHeight,160))+'px';};sizeInput();
@@ -3224,6 +3239,7 @@ var A={
   toLogin:function(){authScreen('login');},toReset:function(){authScreen('reset');},
   retryBoot:function(){if(document.getElementById('load-failure'))return start();},
   go:function(v){UI.view=v;if(v==='tasks'){UI.filter='all';UI.tasksMode='today';UI.taskQuery='';}UI.sel=null;render();try{window.scrollTo(0,0);}catch(e){}},
+  inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
   taskMode:function(v){UI.view='tasks';UI.filter='all';UI.tasksMode=v==='all'?'all':'today';UI.taskQuery='';UI.sel=null;var sc=document.querySelector('.main');if(sc)sc.scrollTop=0;render();},
   filter:function(v){UI.view='tasks';UI.tasksMode='all';UI.filter=v;UI.sel=null;render();},
   carryStart:function(){
@@ -3863,7 +3879,7 @@ function hidePreviousSession(){
   PlanBudget=emptyPlanBudget();
   SettingsState=emptySettingsState();
   DataLoads=emptyDataLoads();
-  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,quick:''});
+  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,quick:''});
   closeSheet();renderNote();
   if(window.NOTEFILES)NOTEFILES.restoreNav(null);
   authScreen('login');
