@@ -185,6 +185,7 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .editor{container:editor / inline-size;position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 .editor .bar{display:flex;align-items:center;gap:6px;padding:8px 12px;max-width:820px;width:100%;margin:0 auto}
 .editor .bar .sp{flex:1;min-width:0}
+.editor .bar .btn2.note-selected,.editor .bar .btn2.note-selected:hover{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .editor .bar>.iconbtn{flex-shrink:0}
 .editor .bar .btn2{min-width:0;overflow-wrap:anywhere}
 @container editor (max-width:600px){

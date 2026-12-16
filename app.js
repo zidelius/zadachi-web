@@ -131,7 +131,7 @@ function mergeSnapshotRows(rows,changes){
 function appReady(){return !!ME&&readyEpoch===sessionEpoch;}
 function emptyData(){return {nmembers:[],profiles:[],lists:[],members:[],tasks:[],archivedTasks:[],log:[],habits:[],marks:{},notes:[],archivedNotes:[],templates:[],comments:{},history:{log:null,marks:null}};}
 var D=emptyData();
-var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,sheet:null,quick:''};
+var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,sheet:null,quick:''};
 var SET_DEF={theme:'light',accent:'#141414',layout:'auto',autoMove:true,quiet:{from:'23:00',to:'08:00'},hours:{from:'09:00',to:'21:00'},rewards:true,assistant:false,showTpl:true,def:{date:'none',time:'none',at:'09:00',every:10,times:0}};
 var SET=JSON.parse(JSON.stringify(SET_DEF));
 function prof(id){return D.profiles.filter(function(p){return p.id===id;})[0];}
@@ -1895,14 +1895,28 @@ function habitResults(){
   return h;
 }
 function notesView(){
-  var t=T(),has=D.notes.some(function(n){return n.daily===t;});
+  var t=T();
   return '<div class="top"><div><div class="date">'+fmtLong(t)+'</div><h1 class="dh">Заметки</h1></div><button class="btn2" data-a="noteNew">'+I('plus')+'Заметка</button></div><div class="search">'+I('search')+FORMUI.line('id="nq" role="searchbox" placeholder="Поиск" aria-label="Поиск по заметкам"',UI.q)+clearSearchButton('nq',UI.q)+'</div><div id="nlist">'+notesList()+'</div>';
+}
+function notePreview(body,query){
+  var text=(body||'').trim();
+  if(!text)return 'Пусто';
+  var start=0;
+  if(query){
+    var normalized=text.toLowerCase().replace(/ё/g,'е');
+    var hits=query.replace(/ё/g,'е').split(/\s+/).map(function(word){return normalized.indexOf(word);}).filter(function(i){return i>=0;});
+    if(hits.length)start=Math.max(0,Math.min.apply(null,hits)-24);
+  }
+  return (start?'…':'')+text.slice(start,start+160)+(text.length>start+160?'…':'');
 }
 function notesList(){
   var qq=UI.q.trim().toLowerCase(),t=T(),has=D.notes.some(function(n){return n.daily===t&&n.owner===ME;});
-  var ns=D.notes.filter(function(n){return !qq||(n.title+' '+n.body).toLowerCase().indexOf(qq)>=0;}).sort(function(a,b){return a.updated_at<b.updated_at?1:-1;});
+  var ns=D.notes.filter(function(n){return !qq||DAYPLAN.match({title:n.title,details:n.body},qq);}).sort(function(a,b){return a.updated_at<b.updated_at?1:-1;});
   var h=qq?'':'<button class="daily" data-a="daily">'+I('edit')+'<span><b>'+(has?'Открыть заметку дня':'Заметка на сегодня')+'</b><small>'+fmtLong(t)+'</small></span></button>';
-  ns.forEach(function(n){var shr=n.owner!==ME?' <span class="badge">от '+esc(pname(n.owner))+'</span>':noteMembers(n.id).length?' <span class="badge">общая</span>':'';var nfc=window.NOTEFILES?NOTEFILES.count(n):0;h+='<button class="note" data-a="noteOpen" data-id="'+n.id+'"><b>'+esc(n.title||'Без названия')+(n.daily?' <span class="badge">день</span>':'')+shr+(nfc?' <span class="badge nfb">'+NOTEFILES.clip+nfc+'</span>':'')+'</b><p>'+esc((n.body||'').trim()||'Пусто')+'</p></button>';});
+  var shown=ns.slice(0,UI.notesLimit);
+  if(ns.length&&(qq||ns.length>15))h+='<p class="hint" role="status">Показано '+shown.length+' из '+ns.length+'</p>';
+  shown.forEach(function(n){var shr=n.owner!==ME?' <span class="badge">от '+esc(pname(n.owner))+'</span>':noteMembers(n.id).length?' <span class="badge">общая</span>':'';var nfc=window.NOTEFILES?NOTEFILES.count(n):0;h+='<button class="note" data-a="noteOpen" data-id="'+n.id+'"><b>'+esc(n.title||'Без названия')+(n.daily?' <span class="badge">день</span>':'')+shr+(nfc?' <span class="badge nfb">'+NOTEFILES.clip+nfc+'</span>':'')+'</b><p>'+esc(notePreview(n.body,qq))+'</p></button>';});
+  if(shown.length<ns.length)h+='<button type="button" class="btn2" data-a="notesMore">Ещё '+Math.min(ns.length-shown.length,15)+'</button>';
   if(!ns.length)h+='<div class="empty">'+(qq?'Ничего не нашлось.':'Заметок пока нет.')+'</div>';
   return h;
 }
@@ -2524,6 +2538,7 @@ function bindSearch(id,key,container,results){
     if(!input.isConnected)return;
     UI[key]=input.value;
     if(key==='inboxQuery')UI.inboxLimit=20;
+    if(key==='q')UI.notesLimit=15;
     if(key==='habitQuery'){UI.habitLimit=10;UI.habitSpot=null;}
     clear.style.display=input.value?'':'none';
     document.getElementById(container).innerHTML=results();
@@ -2820,6 +2835,7 @@ function recurBlock(d){
 function remAtBlock(d,label,hint){return '<div><div class="gl">'+label+'</div><div class="chips">'+(d.remind_at||[]).slice().sort().map(function(x){return '<button class="chip on" data-a="remAtDel" data-v="'+x+'" aria-label="Убрать напоминание в '+x+'">'+x+' '+I('x')+'</button>';}).join('')+timeField('remind_add','','добавить: 7:00')+'</div><div class="gh">'+hint+'</div></div>';}
 function taskForm(d){
   var t=T(),h='';
+  if(d._noteId)h+='<p class="gh">'+(d._notePart===null?'Из заметки':'Только выделенный текст')+' · исходная заметка останется без изменений.</p>';
   if(d._draft)h+='<div class="sum" style="border-style:dashed;flex-direction:row;align-items:center;justify-content:space-between;gap:10px"><span>Черновик восстановлен</span><button class="link" data-a="draftClear">Начать заново</button></div>';
   h+=FORMUI.line('class="fld" id="d-title" placeholder="Что сделать" aria-label="Название"',d.title);
   var rem=taskReminderSummary(d);
@@ -3180,13 +3196,18 @@ function openQuickDetails(value,force){
   if(!value){openAdd('');return;}
   var info={},p=parseQuick(value,info);if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(!force&&captureConflict(value,true))return;
-  var extra={_quickSource:value,_quickForce:!!force};
+  var extra=quickTaskFields(p,info);
+  extra._quickSource=value;extra._quickForce=!!force;
+  openAdd(p.title,extra);saveDraft(true);
+}
+function quickTaskFields(p,info){
+  var extra={};
   if(p.deadline_date)extra.deadline_date=p.deadline_date;
   if(p.estimate_min)extra.estimate_min=p.estimate_min;
   if(p.prio)extra.prio=p.prio;
   if(info.unclear||p.due_date||p.deadline_date||quickLimit(p.title)){extra.due_date=p.due_date;extra.due_time=p.due_time;if(!p.due_time)extra.remind_every=extra.remind_times=0;}
   if(p.recur!=='none'){extra.recur=p.recur;extra.rule=p.rule;extra.due_date=p.due_date||T();}
-  openAdd(p.title,extra);saveDraft(true);
+  return extra;
 }
 async function moveTask(id,date){
   var t=findTask(id),s=UI.sheet;
@@ -3610,9 +3631,10 @@ var A={
     if(!n){var archived=D.archivedNotes.find(function(x){return x.daily===t;});
       if(archived){toast('Заметка дня уже есть в архиве.',async function(){if(await setNoteArchived(archived.id,false))openNote(archived.id);},'Вернуть');return;}}
     if(!n){try{n=await q(sb.from('notes').insert({title:fmtLong(t),body:'Главное на сегодня:\n- \n\nМысли:\n',daily:t}).select().single());D.notes.unshift(n);}catch(e){return err(e);}}openNote(n.id);},
+  notesMore:function(){if(UI.view==='notes'){UI.notesLimit+=15;render();}},
   noteOpen:function(v,id){openNote(id);},
   noteBack:function(){closeNote();},
-  noteTask:function(){var n=findNote(UI.noteId);openAdd(n?n.title:'',{details:n?n.body:''});},
+  noteTask:noteToTask,
   archiveNote:function(){var n=findNote(UI.noteId);if(!n||n.owner!==ME)return;
     if(noteMembers(n.id).length){
       var text='Убрать в архив? Участники снова увидят заметку, когда ты её вернёшь.';
@@ -3784,6 +3806,32 @@ async function leaveNote(){
     render();
   }catch(e){if(ME===owner)err(e);}
 }
+function noteSelection(field){
+  return field.selectionStart===field.selectionEnd?null:field.value.slice(field.selectionStart,field.selectionEnd).trim();
+}
+function noteToTask(){
+  var note=findNote(UI.noteId),field=document.getElementById('nb'),button=document.querySelector('#note [data-a="noteTask"]');
+  if(!note||!field||!button||UI.sheet)return;
+  var selection=button._selection===undefined?noteSelection(field):button._selection;
+  delete button._selection;
+  if(selection===''){toast('Выдели текст задачи.');return;}
+  var draft=taskDraft();
+  if(draft){
+    if(draft._noteId===note.id&&draft._notePart===selection){openAdd('');return;}
+    toast('Уже есть черновик задачи. Сначала заверши его.',function(){if(!UI.sheet&&taskDraft())openAdd('');},'Открыть');
+    return;
+  }
+  var title=note.title,extra={details:note.body};
+  if(selection!==null){
+    var lines=selection.split('\n'),first=lines.shift().trim();
+    var value=first.replace(/^(?:[-*•]\s+)?(?:\[ \]\s+)?/,'').trim()||first;
+    var info={},p=parseQuick(value,info);
+    title=p.title||value;extra=p.title?quickTaskFields(p,info):{};
+    extra.details=lines.join('\n').trim();
+  }
+  extra._noteId=note.id;extra._notePart=selection;
+  openAdd(title,extra);
+}
 function openNote(id){if(findNote(id)){UI.noteId=id;renderNote();}}
 function renderNote(){
   var root=document.getElementById('note'),n=UI.noteId&&findNote(UI.noteId);
@@ -3798,6 +3846,20 @@ function renderNote(){
     cur.title=ti.value;cur.body=bo.value;noteDrafts.set(noteKey(n.id),{title:cur.title,body:cur.body});
     clearTimeout(noteTimer);noteTimer=setTimeout(function(){saveNote(cur);},600);
   }
+  var action=root.querySelector('[data-a="noteTask"]');
+  function selectionLabel(){
+    var selected=noteSelection(bo)!==null;
+    action.classList.toggle('note-selected',selected);
+    action.title=selected?'Задача из выделенного текста':'Задача из заметки. Можно выделить часть текста.';
+    action.setAttribute('aria-label',selected?action.title:'Задача');
+    action.querySelector('.lbl').textContent=selected?'Из выделенного':'Задача';
+  }
+  // Android may collapse the selection when the toolbar takes focus.
+  action.addEventListener('pointerdown',function(){action._selection=noteSelection(bo);});
+  action.addEventListener('pointercancel',function(){delete action._selection;});
+  action.addEventListener('keydown',function(){delete action._selection;});
+  ['select','selectionchange','keyup','click','input'].forEach(function(event){bo.addEventListener(event,selectionLabel);});
+  selectionLabel();
   ti.addEventListener('input',upd);bo.addEventListener('input',upd);
   if(window.NOTEFILES)NOTEFILES.after();
   FORMUI.fitAll(root);
@@ -3952,7 +4014,7 @@ function hidePreviousSession(){
   PlanBudget=emptyPlanBudget();
   SettingsState=emptySettingsState();
   DataLoads=emptyDataLoads();
-  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',noteId:null,quick:''});
+  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,quick:''});
   closeSheet();renderNote();
   if(window.NOTEFILES)NOTEFILES.restoreNav(null);
   authScreen('login');
