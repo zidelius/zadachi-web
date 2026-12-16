@@ -281,6 +281,11 @@
     goalChoices.delete(g.id);
     return options.length?stageAction({open:options}):null;
   }
+  function actionTiming(t){
+    var minutes=DAYPLAN.minutes(t.estimate_min,1);
+    var plan=t.due_date?'План: '+X.dayWord(t.due_date)+(t.due_time?' в '+t.due_time.slice(0,5):''):'Без даты плана';
+    return plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+(minutes?' · '+minutes+' мин':'');
+  }
   function stageActionButton(t,g,current,options){
     if(!t)return '';
     var other=options.length>1?'<select class="fld goal-alternative" data-goal-choice="'+E(g.id)+'" aria-label="Выбрать другое действие: '+E(g.title)+'">'+
@@ -291,9 +296,7 @@
     var move=X.personalPlanTask?.(t)?'<button type="button" class="btn2" data-a="grPlanAction" data-v="'+E(g.id)+'" data-id="'+E(t.id)+'">'+
       (t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести план':'Выбрать день')+'</button>':'';
 
-    var sub=DAYPLAN.firstIncomplete(t),minutes=DAYPLAN.minutes(t.estimate_min,1);
-    var plan=t.due_date?'План: '+X.dayWord(t.due_date)+(t.due_time?' в '+t.due_time.slice(0,5):''):'Без даты плана';
-    var meta=plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+(minutes?' · '+minutes+' мин':'');
+    var sub=DAYPLAN.firstIncomplete(t),meta=actionTiming(t);
     return '<button type="button" class="btn2" data-a="grOpenTask" data-v="'+E(t.id)+'"><span>'+(goalChoices.has(g.id)?'Выбранное действие':current?'Задача этапа':'Следующее действие')+'</span><b>'+E(t.title)+'</b>'+
       (sub?'<span>Шаг: '+E(sub.t)+'</span>':'')+'<span>'+E(meta)+'</span></button>'+
       (move||other?'<div class="goal-choice">'+move+other+'</div>':'');
@@ -765,14 +768,19 @@
     var t=decisionLink.id&&X.D.tasks.concat(X.D.archivedTasks).find(function(item){return item.id===decisionLink.id&&item.owner===user;});
     var result=inline?'':'<p><b>Решение от '+E(X.fmtDM(day))+':</b> '+E(c.next_step)+'</p>';
     if(t&&X.hiddenTask(t))return result+'<p>Связанное дело в скрытом списке.</p>';
-    if(t)return (inline?'':text(c.next_step).trim()===t.title?'<div class="growth-note">Решение от '+E(X.fmtDM(day))+'</div>':result)+'<p>Связанное дело: «'+E(t.title)+'» · <b>'+(t.done?'выполнено':t.archived_at?'в архиве':t.due_date?'в плане на '+E(X.fmtDM(t.due_date)):'без даты')+'</b></p>'+
+    if(t)return (inline?'':text(c.next_step).trim()===t.title?'<div class="growth-note">Решение от '+E(X.fmtDM(day))+'</div>':result)+'<p>Связанное дело: «'+E(t.title)+'» · <b>'+(t.done?'выполнено':t.archived_at?'в архиве':E(actionTiming(t)))+'</b></p>'+
       (t.archived_at?'':t.done?'<p>Что изменилось благодаря этому делу? Оставь шаг, если он помог, или запиши другой.</p>'+button('grOpenTask','Открыть дело',t.id):
         '<div class="growth-actions">'+button('grOpenTask','Открыть дело',t.id)+
+        (X.personalPlanTask?.(t)?button('grDecisionPlan',t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести план':'Выбрать день',t.id):'')+
         (A.dayStep?button('grDecisionStep',window.DAYPLAN?.firstIncomplete?.(t)?'К первой незакрытой подзадаче':'Добавить маленький шаг',t.id):'')+'</div>');
     if(!decisionLink.id)return result+(decisionLink.error?'Не удалось проверить связь.':'Проверяю связь…');
     if(c.next_step.trim().length>160)return result+'<p>Сократи шаг до 160 знаков, чтобы добавить его как задачу.</p>'+(inline?'':button('grCheckinEdit','Изменить шаг',day));
     var p=remainingPlan(),full=p&&p.known>=p.capacity;
-    return result+button('grDecision',full?'Создать задачу без даты':'Добавить этот шаг на сегодня',day+':'+(full?'inbox':'today'));
+    return result+(full&&inline?'<p class="growth-note">На сегодня свободного времени по плану не осталось.</p>':'')+
+      '<div class="growth-actions" role="group" aria-label="Создать задачу из шага">'+
+      (full?'':button('grDecision','Добавить этот шаг на сегодня',day+':today'))+
+      button('grDecision','Создать задачу без даты',day+':inbox')+
+      button('grDecision','На завтра',day+':tomorrow')+'</div>';
   }
   var reviewTitle='Обзор целей и восстановления';
   var reviewDetails='Открыть «Цели → Итоги». Проверить факты, нагрузку и выбрать один посильный следующий шаг.';
@@ -1156,17 +1164,24 @@
   }
   function ask(){if(window.CYCLE)CYCLE.begin(UI.tab==='review'?'review':'growth');}
   Object.assign(A,{
+    grDecisionPlan:function(id){
+      if(G.saving||!G.ok||!sameGrowthUser(X.ME)||decisionLink?.epoch!==G.epoch||decisionLink.id!==id)return;
+      if(UI.tab==='checkin'&&!savedCheckinToday())return;
+      var t=X.D.tasks.find(function(item){return item.id===id;});
+      if(!X.personalPlanTask?.(t)||t.archived_at||t.status==='archived')return;
+      A.moveOpen(null,id);
+    },
     grDecisionStep:function(id){
       if(!sameGrowthUser(X.ME)||decisionLink?.epoch!==G.epoch||decisionLink.id!==id||!A.dayStep)return;
       var t=X.D.tasks.find(function(item){return item.id===id&&item.owner===X.ME;});
-      if(!t||t.done||t.archived_at||t.status==='archived')return;
+      if(!t||X.hiddenTask(t)||t.done||t.archived_at||t.status==='archived')return;
       A.go('tasks');
       A.dayStep(null,id);
     },
     grDecision:async function(value){
       if(UI.tab==='checkin'&&!savedCheckinToday())return;
       var [day,mode]=value.split(':');
-      if(!['today','inbox'].includes(mode))return;
+      if(!['today','inbox','tomorrow'].includes(mode))return;
       var plan=remainingPlan();
       if(mode==='today'&&plan&&plan.known>=plan.capacity){X.render();return;}
       var user=G.user,epoch=G.epoch;
@@ -1175,8 +1190,10 @@
       var title=text(c?.next_step).trim();if(!title||title.length>160)return;
       G.saving=true;X.render();
       try{
-        var saved=await X.createTask({title:title,due_date:mode==='today'?T():null,due_time:null,recur:'none'},{key:decisionKey(day)});
-        if(saved&&sameGrowthUser(user,epoch))X.toast(saved.done?'Шаг уже выполнен':saved.archived_at?'Шаг уже в архиве':'Шаг связан с задачей');
+        var date=mode==='today'?T():mode==='tomorrow'?X.addDays(T(),1):null;
+        var saved=await X.createTask({title:title,due_date:date,due_time:null,recur:'none'},{key:decisionKey(day)});
+        if(saved&&sameGrowthUser(user,epoch))X.toast(saved.done?'Шаг уже выполнен':saved.archived_at?'Шаг уже в архиве':
+          (saved.due_date||null)!==date?'Шаг уже сохранён. Прежний план не изменён.':'Шаг связан с задачей');
       }finally{if(sameGrowthUser(user,epoch)){G.saving=false;X.render();}}
     },
     grMoreDays:function(){daysLimit+=6;updateDays();},
