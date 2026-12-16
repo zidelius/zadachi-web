@@ -182,52 +182,73 @@
     await localSerial(key, function () { platform.localStorage.removeItem(key); });
   }
 
-  function planKey(owner) { return 'zadachi-day-plan:'+owner; }
-  function legacyPlan(owner) {
-    try { return JSON.parse(platform.localStorage.getItem(planKey(owner)) || 'null'); }
-    catch (_) { return null; }
+  function planKey(owner,id) { return 'zadachi-'+id+':'+owner; }
+  function legacyPlan(owner,id) {
+    try { return JSON.parse(platform.localStorage.getItem(planKey(owner,id)) || 'null'); }
+    catch (e) { if(id==='calendar-plans')throw e;return null; }
   }
-  async function getPlan(owner) {
+  async function readPlan(owner,id) {
     owner=uuid(owner);
     var api=apiOrNull();
-    if(api===null)return legacyPlan(owner);
-    var row=await transaction(api,'readonly',function(store,observe,result){observe(store.get([owner,'day-plan']),result);});
-    return row?row.plan:legacyPlan(owner);
+    if(api===null)return legacyPlan(owner,id);
+    var row=await transaction(api,'readonly',function(store,observe,result){observe(store.get([owner,id]),result);});
+    return row?row.plan:legacyPlan(owner,id);
   }
+  function getPlan(owner){return readPlan(owner,'day-plan');}
+  function calendarBook(value){
+    if(value===null)return {};
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Unreadable calendar plans');
+    return value;
+  }
+  async function getCalendarPlans(owner){return calendarBook(await readPlan(owner,'calendar-plans'));}
   function samePlan(a,b) {
     return a===b||!!a&&!!b&&a.day===b.day&&a.available===b.available&&a.rest===b.rest;
   }
-  async function writePlan(owner,plan,expected,guarded) {
+  async function writePlan(owner,plan,expected,guarded,day) {
     owner=uuid(owner);
-    var api=apiOrNull(),key=planKey(owner);
-    function mirror() {
-      if(plan===null)platform.localStorage.removeItem(key);
-      else platform.localStorage.setItem(key,JSON.stringify(plan));
+    var id=day?'calendar-plans':'day-plan',api=apiOrNull(),key=planKey(owner,id);
+    function mirror(value) {
+      if(value===null)platform.localStorage.removeItem(key);
+      else platform.localStorage.setItem(key,JSON.stringify(value));
     }
     function verdict(current) {
-      return guarded&&!samePlan(current,expected)?{applied:false,plan:current}:{applied:true,plan:plan};
+      if(!day)return guarded&&!samePlan(current,expected)?{applied:false,plan:current}:{applied:true,plan:plan};
+      // Compare only the edited date. Preserve other tabs' changes to other days.
+      var book=calendarBook(current),previous=book[day]||null;
+      if(!samePlan(previous,expected))return {applied:false,plan:book};
+      var next={...book};
+      // Keep that date on the same guarded record after a clear, even after midnight.
+      next[day]=plan;
+      return {applied:true,plan:next};
     }
     return localSerial(key,async function(){
       if(api===null){
-        var local=verdict(legacyPlan(owner));
-        if(local.applied)mirror();
+        var local=verdict(legacyPlan(owner,id));
+        if(local.applied)mirror(local.plan);
         return local;
       }
       var outcome=await transaction(api,'readwrite',function(store,observe,result){
-        observe(store.get([owner,'day-plan']),function(row){
-          var next=verdict(row?row.plan:legacyPlan(owner));
-          if(next.applied)store.put({owner:owner,id:'day-plan',plan:plan});
+        observe(store.get([owner,id]),function(row){
+          var next=verdict(row?row.plan:legacyPlan(owner,id));
+          if(next.applied)store.put({owner:owner,id:id,plan:next.plan});
           result(next);
         });
       });
       // Keep reading old local data possible after a rollback. A committed null
       // is authoritative even if removing its legacy mirror fails.
-      if(outcome.applied)try{mirror();}catch(e){}
+      if(outcome.applied)try{mirror(outcome.plan);}catch(e){}
       return outcome;
     });
   }
   async function setPlan(owner,plan) { await writePlan(owner,plan,null,false); }
   function updatePlan(owner,plan,expected) { return writePlan(owner,plan,expected,true); }
+
+  function updateCalendarPlan(owner,day,plan,expected){
+    if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day||
+      plan!==null&&(!plan||plan.day!==day||!Number.isInteger(plan.available)||!Number.isInteger(plan.rest)||
+      plan.rest<0||plan.rest>plan.available||plan.available>1440))throw new TypeError('Invalid day budget');
+    return writePlan(owner,plan,expected,true,day);
+  }
 
   function draftKey(owner,kind){return (kind==='quick'?'zadachi-quick-text-v1:':'zadachi-draft-')+owner;}
   function safeTaskDraft(value){return value&&value.type==='task-edit'&&!value.id?value:null;}
@@ -276,5 +297,5 @@
     }catch(error){if(api===null)throw error;}
   }
 
-  return Object.freeze({list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getDrafts:getDrafts,setDraft:setDraft});
+  return Object.freeze({list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getCalendarPlans:getCalendarPlans,updateCalendarPlan:updateCalendarPlan,getDrafts:getDrafts,setDraft:setDraft});
 });
