@@ -129,7 +129,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){completedSteps.clear();quietStep=null;pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();goalWeeks.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;if(user)restoreCompletedSteps(user);areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;habitReview=newHabitReview();pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){completedSteps.clear();quietStep=null;pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();goalWeeks.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;if(user){restoreCompletedSteps(user);loadGoalChoices();}areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;habitReview=newHabitReview();pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -289,6 +289,47 @@
     })[0];
   }
   var goalChoices=new Map(),actionPickers=new Map();
+  // A local preference, not a task edit or a second copy of the goal.
+  function choiceKey(){return 'zd-goal-actions-v1:'+G.user;}
+  function readGoalChoices(){
+    var raw=localStorage.getItem(choiceKey()),map=new Map(),day=T();
+    if(!raw)return map;
+    var record;
+    try{record=JSON.parse(raw);}catch(e){return map;}
+    if(!Array.isArray(record?.choices))return map;
+    if(record.day!==day){
+      if(typeof record.day==='string'&&realDay(record.day)&&record.day<day&&localStorage.getItem(choiceKey())===raw)
+        localStorage.removeItem(choiceKey());
+      return map;
+    }
+    record.choices.forEach(function(row){
+      if(!Array.isArray(row)||row.length!==3||!row.every(function(v){return typeof v==='string'&&v.length<=128;})||!row[0]||!row[1])return;
+      map.set(row[0],{day:day,id:row[1],stage:row[2]||undefined});
+    });
+    return map;
+  }
+  function loadGoalChoices(){
+    try{goalChoices=readGoalChoices();}catch(e){} // Storage may be disabled.
+  }
+  function saveGoalChoice(id,value,expired){
+    if(!sameGrowthUser(X.ME))return;
+    if(value)goalChoices.set(id,value);else goalChoices.delete(id);
+    try{
+      // Merge just this goal, preserving newer choices made in another tab.
+      var latest=readGoalChoices(),prior=latest.get(id);
+      if(expired&&(!prior||prior.id!==expired.id||prior.stage!==expired.stage||prior.day!==expired.day))return;
+      if(value)latest.set(id,value);else latest.delete(id);
+      if(!latest.size)localStorage.removeItem(choiceKey());
+      else localStorage.setItem(choiceKey(),JSON.stringify({day:T(),choices:Array.from(latest,function(pair){
+        return [pair[0],pair[1].id,pair[1].stage||''];
+      })}));
+    }catch(e){if(!expired)X.toast('Выбор изменён только в этом окне. На устройстве сохранить не удалось.');}
+  }
+  window.addEventListener('storage',function(e){
+    if(!sameGrowthUser(X.ME)||e.key!==null&&e.key!==choiceKey())return;
+    loadGoalChoices();
+    if(X.UI.view==='growth'&&UI.tab==='goals'&&G.ok)X.render();
+  });
   function goalActions(g,current){
     if(g.status!=='active')return [];
     if(current)return current.open;
@@ -302,7 +343,7 @@
     var saved=goalChoices.get(g.id);
     var chosen=saved&&saved.day===T()&&saved.stage===current?.id&&options.find(function(t){return t.id===saved.id;});
     if(chosen)return chosen;
-    goalChoices.delete(g.id);
+    if(saved&&G.ok&&g.owner===G.user)saveGoalChoice(g.id,null,saved);
     return options.length?stageAction({open:options}):null;
   }
   function actionTiming(t,sub){
@@ -321,20 +362,53 @@
   }
   function chooseAction(id,value){
     var ctx=choiceContext(id);if(!ctx)return;
-    if(value==='auto')goalChoices.delete(id);
-    else if(ctx.options.some(function(t){return t.id===value;}))goalChoices.set(id,{day:T(),stage:ctx.stage?.id,id:value});
+    if(value==='auto')saveGoalChoice(id,null);
+    else if(ctx.options.some(function(t){return t.id===value;}))saveGoalChoice(id,{day:T(),stage:ctx.stage?.id,id:value});
     actionPickers.delete(id);updateGoalList();
     var target=document.getElementById('goal-card-'+id)?.querySelector('.goal-stages [data-a="grOpenTask"]');
     target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
   }
-  function actionRows(id,state,options){
-    var hits=options.filter(function(t){return t.id!==state.selected&&(!state.query||DAYPLAN.match(t,state.query));});
+  function currentPickerResult(id,value,el){
+    if(!el?.isConnected||!el.closest('.action-rows')||X.UI.sheet)return false;
+    var state=actionPickers.get(id),ctx=choiceContext(id);
+    var t=ctx?.options.find(function(item){return item.id===value;});
+    if(!t||!state||state.day!==T()||state.stage!==ctx.stage?.id||
+       (t.action_revision||'')!==el.dataset.rev||!DAYPLAN.match(t,state.query)){
+      updateGoalList();return false;
+    }
+    return true;
+  }
+  function actionPlanKey(t,stage){
+    var step=DAYPLAN.firstIncomplete(t);
+    return JSON.stringify([stage||'',t.list_id,t.due_date,t.due_time,t.deadline_date,t.estimate_min,step?.id,step?.t,step?.estimate_min]);
+  }
+  function actionPlanButton(g,t,stage,alternative){
+    if(!X.personalPlanTask?.(t))return '';
+    var series=t.recur&&t.recur!=='none';
+    if(series&&alternative)return '';
+    return '<button type="button" class="btn2" data-a="grPlanAction" data-v="'+E(g.id)+'" data-goal="'+E(g.id)+'" data-id="'+E(t.id)+
+      '" data-day="'+T()+'" data-rev="'+E(t.action_revision||'')+'" data-target="'+E(g.due_day||'')+
+      '" data-selection="'+E(actionPlanKey(t,stage))+'"'+(alternative?' data-alternative="1" aria-label="'+(t.due_date?'Перенести план: ':'Выбрать день: ')+E(t.title)+'"':'')+'>'+
+      (series?'Расписание':t.due_date?'Перенести план':'Выбрать день')+'</button>';
+  }
+  function actionRows(g,state,options){
+    var id=g.id;
+    var query=state.query.trim(),matches=function(t){return DAYPLAN.match(t,query);};
+    var hits=options.filter(function(t){return query?matches(t):t.id!==state.selected;});
     var shown=hits.slice(0,state.limit);
     var html='<span class="growth-note" role="status">'+(hits.length?'Показано '+shown.length+' из '+hits.length:'Совпадений нет. Измени запрос.')+'</span>';
     shown.forEach(function(t){
-      var step=DAYPLAN.firstIncomplete(t);
-      html+='<button type="button" class="btn2" data-a="grChooseAction" data-id="'+E(id)+'" data-v="'+E(t.id)+'"><b>'+E(t.title)+'</b>'+
-        (step?'<span>Шаг: '+E(step.t)+'</span>':'')+'<span>'+E(actionTiming(t))+'</span></button>';
+      var step=DAYPLAN.firstIncomplete(t),selected=t.id===state.selected;
+      var hit=query&&X.stepHit(t,matches),note=query&&t.details&&!matches({...t,details:''})?X.inboxExcerpt(t.details,query):'';
+      var attrs=' data-id="'+E(id)+'" data-v="'+E(t.id)+'" data-rev="'+E(t.action_revision||'')+'"';
+      html+='<div class="action-result">';
+      if(!selected)html+='<button type="button" class="btn2" data-a="grChooseAction"'+attrs+'><b>'+(query?'Выбрать: ':'')+E(t.title)+'</b>'+
+        (step?'<span>Следующий шаг: '+E(step.t)+'</span>':'')+'<span>'+E(actionTiming(t))+'</span></button>';
+      if(selected||hit||note)html+='<button type="button" class="link" data-a="grActionHit"'+attrs+'>'+
+        (selected?'Уже выбрано · открыть: '+E(t.title):'Открыть совпадение')+
+        (hit||'')+(note?'<span>Заметка: '+E(note)+'</span>':'')+'</button>';
+      if(query&&!selected)html+=actionPlanButton(g,t,state.stage,true);
+      html+='</div>';
     });
     if(hits.length>shown.length)html+=button('grActionMore','Ещё '+Math.min(6,hits.length-shown.length),id);
     return html;
@@ -346,7 +420,7 @@
     return toggle+(state?'<div class="action-picker">'+
       '<input class="fld" type="search" id="gr-action-'+E(id)+'" data-action-search="'+E(id)+'" value="'+E(state.query)+'" autocomplete="off" placeholder="Задача, заметка или шаг" aria-label="Поиск действий: '+E(g.title)+'">'+
       (goalChoices.has(id)?'<button type="button" class="link" data-a="grChooseAction" data-id="'+E(id)+'" data-v="auto">Вернуть подсказку</button>':'')+
-      '<div class="action-rows">'+actionRows(id,state,options)+'</div></div>':'');
+      '<div class="action-rows">'+actionRows(g,state,options)+'</div></div>':'');
   }
   function updateActionRows(id,more,query){
     var state=actionPickers.get(id),input=document.getElementById('gr-action-'+id),ctx=choiceContext(id);
@@ -355,8 +429,8 @@
     var start=state.limit;
     if(more)state.limit+=6;else{state.query=query;state.limit=6;}
     var list=input.closest('.action-picker').querySelector('.action-rows');
-    list.innerHTML=actionRows(id,state,ctx.options);
-    if(more)list.querySelectorAll('[data-a="grChooseAction"]')[start]?.focus();
+    list.innerHTML=actionRows(ctx.goal,state,ctx.options);
+    if(more)list.querySelectorAll('.action-result')[start]?.querySelector('button')?.focus();
   }
   // Finishing an action never writes a goal measurement. For repeated tasks only
   // offer the current occurrence; the editor remains available for future ones.
@@ -385,11 +459,11 @@
       options.filter(function(x){return x.id!==t.id;}).map(function(x){
         return '<option value="'+E(x.id)+'">'+E(x.title)+(x.deadline_date?' · срок '+E(X.dayWord(x.deadline_date)):'')+'</option>';
       }).join('')+(goalChoices.has(g.id)?'<option value="auto">Вернуть подсказку</option>':'')+'</select>':'';
-    var move=X.personalPlanTask?.(t)?'<button type="button" class="btn2" data-a="grPlanAction" data-v="'+E(g.id)+'" data-id="'+E(t.id)+'">'+
-      (t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести план':'Выбрать день')+'</button>':'';
+    if(options.length===1&&goalChoices.has(g.id))other='<button type="button" class="link" data-a="grChooseAction" data-id="'+E(g.id)+'" data-v="auto">Вернуть подсказку</button>';
+    var move=actionPlanButton(g,t,current?.id,false);
 
     var sub=DAYPLAN.firstIncomplete(t),meta=actionTiming(t),done=goalDoneButton(t,g,current);
-    return '<button type="button" class="btn2" data-a="grOpenTask" data-v="'+E(t.id)+'"><span>'+(goalChoices.has(g.id)?'Выбранное действие':current?'Задача этапа':'Следующее действие')+'</span><b>'+E(t.title)+'</b>'+
+    return '<button type="button" class="btn2" data-a="grOpenTask" data-v="'+E(t.id)+'"><span>'+(goalChoices.has(g.id)?'Выбранное действие · до конца дня':current?'Задача этапа':'Следующее действие')+'</span><b>'+E(t.title)+'</b>'+
       (sub?'<span>Шаг: '+E(sub.t)+'</span>':'')+'<span>'+E(meta)+'</span></button>'+
       (done||move||other?'<div class="goal-choice">'+done+move+other+'</div>':'');
   }
@@ -542,6 +616,14 @@
        t.id!==check.id||(t.action_revision||'')!==check.rev||UI.tab!==(check.review?'review':'goals')||X.UI.view!=='growth')return false;
     var g=G.goals.find(function(g){return g.id===check.goal&&g.status==='active'&&g.owner===X.ME;});
     if(!g||check.target!==undefined&&check.target!==(g.due_day||''))return false;
+    if(check.selection){
+      var ctx=choiceContext(g.id);
+      if(!ctx||actionPlanKey(t,ctx.stage?.id)!==check.selection)return false;
+      if(!check.alternative)return selectedAction(g,ctx.stage,ctx.options)?.id===t.id;
+      var state=actionPickers.get(g.id);
+      return !!state&&state.day===T()&&state.stage===ctx.stage?.id&&state.query.trim()!==''&&
+        state.selected!==t.id&&ctx.options.some(function(item){return item.id===t.id;})&&DAYPLAN.match(t,state.query);
+    }
     if(check.weekStep&&(!X.canEstimate?.(t)||t.due_date!==T()||DAYPLAN.firstIncomplete(t)?.id!==check.weekStep||
        goalWeeks.get(g.id)?.key!=='today'))return false;
     if(check.review){
@@ -1053,10 +1135,58 @@
     var left=+g.current_value>=0&&+g.target_value<=10000000?measureChange(+g.target_value,+g.current_value,true):g.target_value-g.current_value;
     return '<div class="growth-note goal-result">Осталось ('+E(g.unit)+'): '+E(String(left).replace('.',','))+'</div>';
   }
-  function goalCard(g,hit,decisions){
+  function goalStepNotes(shown){
+    var direct=new Map(),projects=new Map(),groups=new Map(),notes=new Map(),today=T();
+    var visible=new Set(X.D.lists.filter(function(l){return l.owner===X.ME&&!l.hidden;}).map(function(l){return l.id;}));
+    function bind(map,id,g){
+      if(!map.has(id))map.set(id,new Set());
+      map.get(id).add(g);
+    }
+    shown.forEach(function(g){
+      if(g.owner!==X.ME||g.status!=='active'||g.metric!=='manual')return;
+      (g.link_task_ids||[]).forEach(function(id){bind(direct,id,g);});
+      (g.link_list_ids||[]).forEach(function(id){if(visible.has(id))bind(projects,id,g);});
+    });
+    if(!direct.size&&!projects.size)return notes;
+    stepProgressRows(today,function(t){return direct.has(t.id)||projects.has(t.list_id);}).forEach(function(r){
+      var goals=new Set([...(direct.get(r.task.id)||[]),...(projects.get(r.task.list_id)||[])]);
+      goals.forEach(function(g){
+        if(!groups.has(g))groups.set(g,[]);
+        groups.get(g).push(r);
+      });
+    });
+    groups.forEach(function(rows,g){
+      var previous=document.getElementById('goal-card-'+g.id)?.querySelector('.goal-marks');
+      var key=G.epoch+':'+today,same=previous?.dataset.key===key;
+      var count=rows.reduce(function(n,r){return n+r.marked.length;},0),size=5;
+      var start=same?Math.min(+previous.dataset.start||0,Math.floor((count-1)/size)*size):0;
+      var end=Math.min(start+size,count),offset=0,body='';
+      rows.some(function(r){
+        var from=offset;offset+=r.marked.length;
+        if(offset>start)body+='<strong>'+E(r.task.title)+'</strong><ul>'+
+          r.marked.slice(Math.max(0,start-from),end-from).map(function(s){return '<li>'+E(s.t)+'</li>';}).join('')+'</ul>';
+        return offset>=end;
+      });
+      notes.set(g,'<details class="day-fold goal-marks" data-key="'+E(key)+'" data-start="'+start+'"'+(same&&previous.open?' open':'')+'><summary>Шаги за сегодня · '+count+'</summary>'+
+        '<p class="growth-note">Отметки шагов не меняют показатель цели.</p>'+
+        (count>size?'<p tabindex="-1" class="growth-note mark-range">'+(start+1===end?'Шаг '+end:'Шаги '+(start+1)+'–'+end)+' из '+count+'</p>':'')+body+
+        (count>size?'<div class="growth-actions">'+(start?button('grMarksBack','Назад',g.id):'')+(end<count?button('grMarksNext','Дальше',g.id):'')+'</div>':'')+'</details>');
+    });
+    return notes;
+  }
+  function pageMarks(id,delta){
+    var g=manualGoal(id),card=document.getElementById('goal-card-'+id),panel=card?.querySelector('.goal-marks');
+    if(!g||!panel?.open||panel.dataset.key!==G.epoch+':'+T()||G.saving)return;
+    panel.dataset.start=Math.max(0,+panel.dataset.start+delta);
+    var html=goalStepNotes([g]).get(g);
+    if(html)panel.outerHTML=html;else panel.remove();
+    var anchor=card.querySelector('.mark-range')||card.querySelector('.goal-marks summary')||card;
+    anchor.focus({preventScroll:true});anchor.scrollIntoView?.({block:'nearest'});
+  }
+  function goalCard(g,hit,decisions,marks){
     var value=+g.current_value||0,target=+g.target_value||1,percent=Math.max(0,Math.min(100,value/target*100));
     return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+goalSearchLink(g,hit)+intention(g)+'<div class="growth-number">'+E(value)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.floor(percent)+'%</progress>'+resultStatus(g)+
-      targetReview(g)+hiddenEntryNote(g)+measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day&&!(periodGoal&&!periodGoal.source&&pastTarget(g))?'<div class="growth-note">Ориентир: '+E(targetLabel(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g,decisions||X.habitDecisions(X.D.habits))+(periodGoal&&!periodGoal.source?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal&&!periodGoal.source?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Приостановить цель',g.id+':paused')+(readyResult(g)?'':button('grGoalState','Достигнута',g.id+':achieved')):g.status==='paused'||g.status==='achieved'?button('grGoalState','Вернуть в работу',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
+      targetReview(g)+hiddenEntryNote(g)+(marks||'')+measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day&&!(periodGoal&&!periodGoal.source&&pastTarget(g))?'<div class="growth-note">Ориентир: '+E(targetLabel(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g,decisions||X.habitDecisions(X.D.habits))+(periodGoal&&!periodGoal.source?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal&&!periodGoal.source?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Приостановить цель',g.id+':paused')+(readyResult(g)?'':button('grGoalState','Достигнута',g.id+':achieved')):g.status==='paused'||g.status==='achieved'?button('grGoalState','Вернуть в работу',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
   var goalSearch='',goalLimit=6,goalTarget='',withoutStep=false,nearOnly=false,readyOnly=false;
   var compareActions=false,actionLimit=6,actionDuration='all';
@@ -1327,9 +1457,9 @@
     if(!rows.length)return '<div class="growth-empty" role="status">'+(query?'Ничего не найдено. Измени запрос или очисти поиск.':areaFilter?'В этом направлении пока нет целей.':'Начни с одного результата — например, спеть песню без подсказок.')+'</div>';
     var index=goalTarget?rows.findIndex(function(g){return g.id===goalTarget;}):-1;
     if(index>=6)rows.unshift(rows.splice(index,1)[0]);
-    var shown=rows.slice(0,goalLimit);
+    var shown=rows.slice(0,goalLimit),notes=goalStepNotes(shown);
     return filter+(query||rows.length>6?'<p class="growth-note" role="status">Показано '+shown.length+' из '+rows.length+'</p>':'')+
-      '<div class="growth-grid">'+shown.map(function(g){return goalCard(g,hits.get(g.id),decisions);}).join('')+'</div>'+
+      '<div class="growth-grid">'+shown.map(function(g){return goalCard(g,hits.get(g.id),decisions,notes.get(g));}).join('')+'</div>'+
       (shown.length<rows.length?button('grGoalsMore','Ещё '+Math.min(6,rows.length-shown.length)):'');
   }
   function updateGoalList(){
@@ -1958,7 +2088,7 @@
   function decisionLoad(day){
     var p=X.planForReview?.(day);
     if(!p)return {full:false,note:''};
-    var outside=p.deadlines.filter(function(t){return t.deadline_date===day;}).length;
+    var outside=p.deadlines.filter(function(t){return t.deadline_date===day;});
     var full=p.capacity!==null&&p.known>=p.capacity;
     var facts=[];
     if(p.capacity!==null){
@@ -1967,8 +2097,17 @@
     }
     if(p.known)facts.push('в плане по оценкам '+p.known+' мин');
     if(p.unknown)facts.push('без оценки: '+p.unknown);
-    if(outside)facts.push('сроков вне плана: '+outside);
+    if(p.capacity===null)facts.push('время не задано');
+    else if(!full&&(p.known||p.unknown))facts.push('остаток по оценкам: '+(p.capacity-p.known)+' мин'+(p.unknown?' без учёта дел без оценки':''));
+    if(outside.length){
+      var minutes=0,unknown=0;
+      outside.forEach(function(t){var n=window.DAYPLAN.minutes(t.estimate_min,1);if(n===null)unknown++;else minutes+=n;});
+      facts.push('сроков вне плана: '+outside.length+(minutes?' ('+minutes+' мин по оценкам)':'')+(unknown?' · без оценки: '+unknown:'')+'. В нагрузку дня не включены');
+    }
     return {full:full,note:facts.join(' · ')+(full?'. По плану нет свободного времени.':'')};
+  }
+  function decisionBudget(day){
+    return X.reviewBudget?button('grDecisionBudget',day===X.addDays(T(),1)?'Время и отдых на завтра':'Время и отдых на '+E(X.fmtDM(day)),T()+':'+day,'link'):'';
   }
   function decisionDateChoice(source){
     var date=decisionLink?.date;
@@ -1976,7 +2115,7 @@
     if(!realDay(date)||date<=X.addDays(T(),1))return '<p>Выбери дату, начиная с '+E(X.fmtDM(X.addDays(T(),2)))+'.</p>';
     var load=decisionLoad(date);
     return '<p class="growth-note">'+E(load.note||'На этот день время не задано.')+'</p>'+
-      (load.full?'':button('grDecision','Добавить на '+E(X.fmtDM(date)+(date.slice(0,4)!==T().slice(0,4)?' '+date.slice(0,4):'')),source+':pick:'+date));
+      decisionBudget(date)+(load.full?'':button('grDecision','Добавить на '+E(X.fmtDM(date)+(date.slice(0,4)!==T().slice(0,4)?' '+date.slice(0,4):'')),source+':pick:'+date));
   }
   function remainingPlan(includeUnset){
     var p=X.planForReview?.();
@@ -2115,11 +2254,12 @@
     return ' · Проверка по дням — '+list.join(', ');
   }
   var stepReviewOpen=false,stepReviewLimit=5,stepHistory=new Map(),stepScope='';
-  function stepProgressRows(start){
+  function stepProgressRows(start,datedFor){
     var today=T(),rows=[],seen=new Set(),logs=new Map();
     X.D.tasks.concat(X.D.archivedTasks||[]).forEach(function(t){
       if(!t?.id||seen.has(t.id))return;
       seen.add(t.id);
+      if(datedFor&&!datedFor(t))return;
       if(!Array.isArray(t.subs)||!t.subs.length||!X.personalStepTask?.(t))return;
       var counts=new Map();
       t.subs.forEach(function(s){if(s?.id)counts.set(s.id,(counts.get(s.id)||0)+1);});
@@ -2130,9 +2270,9 @@
         return typeof s.done_day==='string'&&realDay(s.done_day)&&s.done_day>=start&&s.done_day<=today;
       }).sort(function(a,b){return b.done_day.localeCompare(a.done_day);});
       // A scheduled day is not evidence that an older checkbox was ticked that day.
-      if(!marked.length&&(t.done||period!=='day'||t.due_date!==today||!done.length))return;
+      if(!marked.length&&(datedFor||t.done||period!=='day'||t.due_date!==today||!done.length))return;
       rows.push({task:t,marked:marked,done:done.length,total:steps.length,next:t.done?null:DAYPLAN.firstIncomplete(t),closedDay:null,day:marked[0]?.done_day||''});
-      if(t.done&&t.done_at)logs.set(t.id,rows[rows.length-1]);
+      if(!datedFor&&t.done&&t.done_at)logs.set(t.id,rows[rows.length-1]);
     });
     if(logs.size)X.D.log.forEach(function(l){
       var row=logs.get(l.task_id);
@@ -2401,7 +2541,23 @@
     if(text(c?.next_step).trim()!==decisionLink.title||X.D.tasks.concat(X.D.archivedTasks).some(function(t){return t.id===decisionLink.id;}))return;
     return decisionMatches(decisionLink.title).find(function(m){return m.task.id===id&&decisionLink.matches?.has(m.ref);});
   }
+  function linkedPlanRef(t){
+    return JSON.stringify([t.id,t.action_revision,t.title,t.list_id,t.due_date,t.due_time,t.deadline_date,t.estimate_min,t.recur]);
+  }
+  function decisionEstimate(t){
+    if(!X.canEstimate?.(t)||!linkedDecisionTask(t.id))return '';
+    if(t.estimate_min!=null){
+      var summary=X.decisionBalance?.(t);
+      return summary?'<p class="growth-note" data-decision-balance>'+E(summary)+'</p>':'';
+    }
+    return '<button type="button" class="link" data-a="estimateOpen" data-v="linkedDecision" data-id="'+E(t.id)+'" data-ref="'+E(linkedPlanRef(t))+'" data-day="'+E(T())+'">Оценить всю задачу</button>';
+  }
   function decisionPlanCheck(id,el){
+    if(el?.dataset.v==='linkedDecision'){
+      var t=linkedDecisionTask(id)?.task;
+      if(!t||!el.isConnected||X.UI.sheet||el.dataset.day!==T()||el.dataset.ref!==linkedPlanRef(t))return null;
+      return {linked:true,id:id,day:decisionLink.day,today:T(),epoch:G.epoch,title:decisionLink.title,ref:el.dataset.ref};
+    }
     var match=currentDecisionMatch(id,el);
     if(!match)return null;
     return {ref:match.ref,id:id,day:decisionLink.day,today:T(),epoch:G.epoch,title:decisionLink.title,step:match.step?.t||''};
@@ -2411,6 +2567,7 @@
        T()!==check.today||decisionLink?.day!==check.day||decisionLink.title!==check.title||
        UI.tab==='checkin'&&!savedCheckinToday()||!['checkin','review'].includes(UI.tab))return false;
     var c=G.checkins.find(function(row){return row.day===check.day&&row.owner===X.ME;});
+    if(check.linked)return linkedDecisionTask(t.id)?.task===t&&linkedPlanRef(t)===check.ref;
     return text(c?.next_step).trim()===check.title&&!X.D.tasks.concat(X.D.archivedTasks).some(function(row){return row.id===decisionLink.id;})&&
       decisionMatches(check.title,t)[0]?.ref===check.ref;
   }
@@ -2433,7 +2590,7 @@
     if(t&&X.hiddenTask(t))return result+'<p>Связанное дело в скрытом списке.</p>';
     if(t)return (inline?'':text(c.next_step).trim()===t.title?'<div class="growth-note">Решение от '+E(X.fmtDM(day))+'</div>':result)+'<p>Связанное дело: «'+E(t.title)+'» · <b>'+(t.done?'выполнено':t.archived_at?'в архиве':E(actionTiming(t)))+'</b></p>'+
       (t.archived_at?'':t.done?'<p>Что изменилось благодаря этому делу? Оставь шаг, если он помог, или запиши другой.</p>'+button('grOpenTask','Открыть дело',t.id):
-        linkedDecisionStart(t)+'<div class="growth-actions">'+button('grOpenTask','Открыть дело',t.id)+
+        linkedDecisionStart(t)+decisionEstimate(t)+'<div class="growth-actions">'+button('grOpenTask','Открыть дело',t.id)+
         (X.personalPlanTask?.(t)?button('grDecisionPlan',t.recur&&t.recur!=='none'?'Расписание':t.due_date?'Перенести план':'Выбрать день',t.id):'')+
         (A.dayStep?button('grDecisionStep',window.DAYPLAN?.firstIncomplete?.(t)?'К первой незакрытой подзадаче':'Добавить маленький шаг',t.id):'')+'</div>');
     if(!decisionLink.id)return result+(decisionLink.error?'Не удалось проверить связь.':'Проверяю связь…');
@@ -2449,7 +2606,7 @@
       '<label><span class="gl">День выполнения</span><input type="date" class="fld" style="box-sizing:border-box;width:100%;min-width:0" id="gr-decision-date" min="'+X.addDays(T(),2)+'" value="'+E(decisionLink.date||'')+'"></label>'+
       '<div id="gr-decision-choice" aria-live="polite">'+decisionDateChoice(day)+'</div></details>';
     return result+decisionMatchesView(matches)+(matches.length?'<details class="day-fold decision-separate"'+(decisionLink.separate?' open':'')+'><summary>Создать отдельную задачу</summary>':'')+(full&&inline?'<p class="growth-note">На сегодня свободного времени по плану не осталось.</p>':'')+
-      (tomorrow.note?'<p class="growth-note">Завтра: '+E(tomorrow.note)+'</p>':'')+
+      (tomorrow.note?'<p class="growth-note">Завтра: '+E(tomorrow.note)+'</p>':'')+decisionBudget(X.addDays(T(),1))+
       '<div class="growth-actions" role="group" aria-label="Создать задачу из шага">'+
       (full?'':button('grDecision','Добавить этот шаг на сегодня',day+':today'))+
       button('grDecision','Создать задачу без даты',day+':inbox')+
@@ -3146,6 +3303,13 @@
     grMatchPlan:function(id,unused,el){
       A.moveOpen('decision',id,el);
     },
+    grDecisionBudget:function(value,unused,el){
+      var [today,day]=value.split(':');
+      if(!el?.isConnected||G.saving||!sameGrowthUser(G.user,decisionLink?.epoch)||!G.ok||today!==T()||
+         !realDay(day)||day<=today||day!==X.addDays(today,1)&&day!==decisionLink?.date)return;
+      if(UI.tab==='checkin'&&!savedCheckinToday())return;
+      X.reviewBudget?.(day);
+    },
     grDecision:async function(value,unused,el){
       if(UI.tab==='checkin'&&!savedCheckinToday())return;
       var [day,mode,picked]=value.split(':');
@@ -3168,9 +3332,24 @@
         matches.some(function(m){return !decisionLink.matches?.has(m.ref);}))){
         X.render();X.toast('Есть дело с таким названием. Проверь его перед созданием нового.');return;
       }
+      var requestedOn=T(),accepted=new Set(matches.map(function(m){return m.ref;}));
+      function canInsert(){
+        if(!sameGrowthUser(user,epoch))return false;
+        var current=G.checkins.find(function(row){return row.day===day&&row.owner===user;});
+        var error='';
+        if(requestedOn!==T())error='Начался новый день. Проверь дату шага.';
+        else if(!G.ok||text(current?.next_step).trim()!==title||completedStep(current))error='Шаг изменился. Проверь запись ещё раз.';
+        else if(decisionMatches(title).some(function(m){return !accepted.has(m.ref);}))error='Появилось совпадение. Проверь существующее дело.';
+        else if(date){
+          var load=date===requestedOn?remainingPlan():decisionLoad(date);
+          if(date===requestedOn?load&&load.known>=load.capacity:load.full)error='День уже заполнен. Выбери другой день или оставь шаг без даты.';
+        }
+        if(error)X.toast(error);
+        return !error;
+      }
       G.saving=true;X.render();
       try{
-        var saved=await X.createTask({title:title,due_date:date,due_time:null,recur:'none'},{key:decisionKey(day)});
+        var saved=await X.createTask({title:title,due_date:date,due_time:null,recur:'none'},{key:decisionKey(day),canInsert:canInsert});
         if(saved&&sameGrowthUser(user,epoch))X.toast(saved.done?'Шаг уже выполнен':saved.archived_at?'Шаг уже в архиве':
           (saved.due_date||null)!==date?'Шаг уже сохранён. Прежний план не изменён.':'Шаг связан с задачей');
       }finally{if(sameGrowthUser(user,epoch)){G.saving=false;X.render();}}
@@ -3403,7 +3582,14 @@
       card?.querySelector(actionPickers.has(id)?'[data-action-search]':'[data-a="grActionPicker"]')?.focus();
     },
     grActionMore:function(id){updateActionRows(id,true);},
-    grChooseAction:function(value,id){chooseAction(id,value);},
+    grActionHit:function(value,id,el){
+      if(!currentPickerResult(id,value,el))return;
+      if(X.wide())A.go('tasks');
+      A.open('',value,el);
+    },
+    grChooseAction:function(value,id,el){
+      if(value==='auto'||currentPickerResult(id,value,el))chooseAction(id,value);
+    },
     grHabitPlus:function(goalId,id,el,event){
       if(!el?.isConnected||event?.detail>1||X.UI.sheet||el.dataset.day!==T()||G.saving||
          !sameGrowthUser(X.ME)||UI.tab!=='goals')return;
@@ -3456,14 +3642,9 @@
       if(!mark||el.dataset.step!==mark.key||el.getAttribute('aria-label')!==mark.label+': '+mark.name)return;
       return mark.key?A.daySubDone(mark.key,id,el,event):X.completeTask(id);
     },
-    grPlanAction:function(goalId,id){
-      if(G.saving||!sameGrowthUser(X.ME))return;
-      var g=G.goals.find(function(row){return row.id===goalId&&row.owner===X.ME;});
-      if(!g)return;
-      var current=projectStages(g).find(function(s){return s.open.length;});
-      var action=selectedAction(g,current,goalActions(g,current));
-      if(action?.id!==id||!X.personalPlanTask?.(action)){updateGoalList();return;}
-      A.moveOpen(null,id);
+    grPlanAction:function(goalId,id,el){
+      if(!el?.isConnected||el.dataset.goal!==goalId||!el.dataset.selection||G.saving||!sameGrowthUser(X.ME))return;
+      A.moveOpen('goalSelected',id,el);
     },
     grProjectGoal:function(id){
       if(!sameGrowthUser(X.ME)||!G.goals.some(function(g){return g.id===id&&g.owner===X.ME;}))return;
@@ -3705,6 +3886,8 @@
       withoutStep=!withoutStep;goalLimit=6;goalTarget='';updateGoalList();
       (document.querySelector('[data-a="grWithoutStep"]')||document.getElementById('gr-goal-search')||document.querySelector('#gr-goal-list article'))?.focus({preventScroll:true});
     },
+    grMarksBack:function(id){pageMarks(id,-5);},
+    grMarksNext:function(id){pageMarks(id,5);},
     grGoalsMore:function(){goalLimit+=6;updateGoalList();},
     grPracticeSample:function(id){
       if(G.saving||!sameGrowthUser(X.ME)||UI.tab!=='skills'||visiblePracticePending())return;
