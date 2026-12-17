@@ -1353,6 +1353,10 @@ select.fld:not([multiple]):not([size]){
 .cal-relief{max-width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal;margin-bottom:6px}
 .wcol .cal-relief{width:100%;padding:6px 8px;min-height:var(--target);font-size:var(--text-small)}
 
+.review-plan .fchip{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin:4px 4px 0 0;padding:5px 10px}
+.review-plan [data-load-group]>div{display:flex;flex-wrap:wrap;column-gap:12px;scroll-margin-block:72px}
+.review-plan [data-load-group] .btn2{width:100%;min-width:0;overflow-wrap:anywhere}
+.review-plan [data-load-group] .link{min-height:44px}
 .review-patterns[hidden]{display:none}
 .review-patterns{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0;overflow-wrap:anywhere}
 .review-patterns .btn2{white-space:normal;text-align:left;justify-content:flex-start;line-height:1.4;padding:10px 12px;min-height:44px;display:block}

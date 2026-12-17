@@ -89,15 +89,19 @@
     planned.forEach(function(t){var n=minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
     return {known:known,unknown:unknown,available:available,rest:rest,capacity:capacity};
   }
+  // A prior plan is not completion. Do not book it twice; surface the assumption.
+  function plannedEarlier(t,day,today){
+    return !!today&&day>today&&t.deadline_date===day&&t.due_date>=today&&t.due_date<day;
+  }
   function budgetPreview(tasks,day,today,limits){
-    var planned=[],outside=[];
+    var planned=[],outside=[],earlier=0;
     tasks.forEach(function(t){
       if(t.done||t.archived_at)return;
       if(t.due_date===day)planned.push(t);
-      else if(t.deadline_date&&(day===today?t.deadline_date<=today:
-        t.deadline_date===day&&(!t.due_date||t.due_date<today||t.due_date>day)))outside.push(t);
+      else if(plannedEarlier(t,day,today))earlier++;
+      else if(t.deadline_date&&(day===today?t.deadline_date<=today:t.deadline_date===day))outside.push(t);
     });
-    return {plan:workload(planned,limits),outside:workload(outside,null),outsideRows:outside};
+    return {plan:workload(planned,limits),outside:workload(outside,null),outsideRows:outside,earlier:earlier};
   }
   function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock,chosenId){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
@@ -163,20 +167,25 @@
   }
   // A move changes the plan only. Do not copy today's budget onto later days.
   // A budget is evidence for a suggestion, not a promise of free time.
-  function deadlineFit(task,others,day,limits,clock){
+  function deadlineFit(task,others,day,limits,clock,report,today){
+    function reject(code){if(typeof report==='function')report(code);return null;}
     if(!limits||!minutes(task.estimate_min,1))return null;
-    var start=clock?toMinutes(clock):0,items=others.filter(function(t){return !t.done&&t.id!==task.id;});
+    var start=clock?toMinutes(clock):0,earlier=0,items=others.filter(function(t){return !t.done&&!t.archived_at&&t.id!==task.id;});
     if(items.some(function(t){
-      return t.due_date!==day&&(t.deadline_date===day||clock&&t.deadline_date&&t.deadline_date<day);
+      if(plannedEarlier(t,day,today)){earlier++;return false;}
+      return t.due_date!==day&&(t.deadline_date===day||(clock||day===today)&&t.deadline_date&&t.deadline_date<day);
     }))return null;
     var plan=items.filter(function(t){return t.due_date===day;}).concat(task);
     var load=workload(plan,limits);
-    if(plan.some(understated)||load.capacity===null||load.unknown||load.known>load.capacity||load.known+load.rest>MAX_DAY-start)return null;
+    if(plan.some(understated))return reject('steps');
+    if(load.capacity===null||load.unknown||load.known>load.capacity)return null;
+    if(load.known+load.rest>MAX_DAY-start)return reject('end');
     var fixed=plan.filter(function(t){return t.due_time;});
     if(fixed.some(function(t){
       return !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(t.due_time)||
         toMinutes(t.due_time)<start||toMinutes(t.due_time)+Number(t.estimate_min)>MAX_DAY;
-    })||firstOverlap(fixed,0))return null;
+    }))return reject('clock');
+    if(firstOverlap(fixed,0))return reject('overlap');
     // Each untimed task needs its own space. A shared largest gap is not
     // sufficient. Best fit is conservative: never suggest a day without a packing.
     var cursor=start,gaps=[];
@@ -191,10 +200,12 @@
       for(var j=0;j<gaps.length;j++){
         if(gaps[j]>=flexible[i]&&(best<0||gaps[j]<gaps[best]))best=j;
       }
-      if(best<0)return null;
+      if(best<0)return reject('gaps');
       gaps[best]-=flexible[i];
     }
-    return {day:day,known:load.known,capacity:load.capacity,rest:load.rest};
+    var fit={day:day,known:load.known,capacity:load.capacity,rest:load.rest};
+    if(earlier)fit.earlier=earlier;
+    return fit;
   }
   // Only a later start on the same day. A start without an end bounds the search.
   function laterSlot(task,others,clock,until,quiet){
