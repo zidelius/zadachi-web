@@ -62,9 +62,27 @@
   function card(body){
     return '<section class="cycle-starter mind-lab" id="mind-lab" aria-labelledby="mind-title"><div class="cycle-starter-head"><div><div class="cycle-index">ОДНО ИЗМЕНЕНИЕ НА 7 ДНЕЙ</div><h2 id="mind-title" tabindex="-1">Проверка в реальной жизни</h2></div></div>'+body+'</section>';
   }
-  function dayButton(p,d,now){
+  function dayButton(p,d,now,date){
     var mark=p.log[d],ok=scheduled(p,d),status=mark?labels[mark]:d>last(p)?'Пауза':!ok?'Не по плану':d>now?'Впереди':'Нет записи';
-    return '<li class="cycle-day '+(mark==='full'?'done':mark==='small'?'part':!ok||d>last(p)?'off':'blank')+'"'+(d===now?' aria-current="date"':'')+'><time datetime="'+E(d)+'">'+E(X.fmtDM(d))+'</time><span>'+E(status)+'</span></li>';
+    var active=!finished(p,now)&&d<=now&&ok;
+    var content='<time datetime="'+E(d)+'">'+E(d===now?'Сегодня':X.fmtDM(d))+'</time><span>'+E(status)+'</span>';
+    return '<li class="cycle-day '+(mark==='full'?'done':mark==='small'?'part':!ok||d>last(p)?'off':'blank')+'"'+(d===now?' aria-current="date"':'')+'>'+
+      (active?'<button type="button" data-a="mindDay" data-v="'+E(d)+'" aria-pressed="'+(date===d)+'">'+content+'</button>':content)+'</li>';
+  }
+  function markGuard(g,p,d,now){
+    return JSON.stringify([X.ME,g,p.id,p.start,p.cue,p.action,p.minimum,p.habit,p.days,now,d,p.log[d]||'']);
+  }
+  function markPanel(g,p,date,now){
+    if(!date)return '<p class="muted">Выбери прошедший день по расписанию, чтобы добавить запись.</p>';
+    var mark=p.log[date],label=date===now?'Сегодня, '+X.fmtDM(date):X.fmtDM(date);
+    function choice(type,text){
+      return '<button type="button" class="'+(type==='clear'?'link':mark===type?'btn':'btn2')+'" data-a="mindMark" data-v="'+E(g.id+'|'+date+'|'+type)+'"'+
+        (type==='clear'?'':' aria-pressed="'+(mark===type)+'"')+'>'+E(text)+'</button>';
+    }
+    return '<p id="mind-current" role="status" tabindex="-1"><b>'+E(label)+'</b> · '+E(labels[mark]||'Нет записи')+'</p>'+
+      '<div class="cycle-actions" role="group" aria-labelledby="mind-current" data-mark-guard="'+E(markGuard(g.id,p,date,now))+'">'+
+      choice('full','Сделал обычный шаг')+(p.minimum?choice('small','Сделал минимум'):'')+choice('rest','Отдых / не делал')+
+      (mark?choice('clear','Убрать отметку'):'')+'</div>';
   }
   function view(g){
     if(!g||!own(g.id))return '';
@@ -82,19 +100,21 @@
         '<div class="cycle-actions"><button class="btn" type="submit">Запустить проверку</button>'+button('Не сейчас','mindClose',g.id)+'</div></form>');
     }
     if(!p)return card('<p>Запиши правило «если — то» и облегчённый вариант. Через неделю сравни ожидание с записями, а не с идеальным расписанием.</p><div class="cycle-actions">'+button('Составить проверку','mindEdit',g.id,'btn2')+'</div>');
-    var date=selected&&selected.user===X.ME&&selected.id===p.id&&inRange(p,selected.day)&&selected.day<=now&&scheduled(p,selected.day)?selected.day:!closed&&scheduled(p,now)?now:'';
-    var opts=[],days=[];for(var i=0;i<7;i++){var d=X.addDays(p.start,i);days.push(dayButton(p,d,now));if(d<=now&&scheduled(p,d))opts.push('<option value="'+E(d)+'"'+(d===date?' selected':'')+'>'+E(X.fmtDM(d))+'</option>');}
+    var date=selected&&selected.user===X.ME&&selected.goal===g.id&&selected.id===p.id&&selected.today===now&&inRange(p,selected.day)&&selected.day<=now&&scheduled(p,selected.day)?selected.day:!closed&&scheduled(p,now)?now:'';
+    var days=[],available=false;
+    for(var i=0;i<7;i++){
+      var d=X.addDays(p.start,i);
+      days.push(dayButton(p,d,now,closed?'':date));
+      if(d<=now&&scheduled(p,d))available=true;
+    }
     var s=counts(p,p.start,end(p),now);
     return card('<p class="mind-rule"><b>Когда:</b> '+E(p.cue)+' <b>Действие:</b> '+E(p.action)+'</p>'+
       (p.minimum?'<p><b>На трудный день:</b> '+E(p.minimum)+'</p>':'')+(p.reason?'<p><b>Проверяю предположение:</b> '+E(p.reason)+'</p>':'')+
       (hs.some(function(h){return h.id===p.habit;})?'<div class="cycle-actions">'+button('Открыть связанную привычку','grOpenHabit',p.habit)+'</div>':'')+
-      '<p class="muted">'+E(X.fmtDM(p.start))+' — '+E(X.fmtDM(end(p)))+' · '+(p.stop?'Пауза с '+E(X.fmtDM(p.stop))+'.':closed?'Неделя завершена.':opportunity(p)+' дней в плане.')+(forecasts(p)?' Ожидание: '+p.expected+' дней с любым шагом.':'')+'</p>'+
-      '<div class="cycle-week"><ol>'+days.join('')+'</ol></div>'+
-      '<p class="muted">Завершённые дни: '+s.full+' обычных, '+s.small+' облегчённых, '+s.rest+' дней без действия, '+s.empty+' без записи. Это наблюдения, не оценка и не мера автоматичности.</p>'+
-      (!closed&&opts.length?'<label for="mind-day"><span>Записать факт за</span><select class="fld" id="mind-day" data-goal="'+E(g.id)+'" data-id="'+E(p.id)+'"><option value="">Выбрать день</option>'+opts.join('')+'</select></label>':'')+
-      (date&&!closed?'<div class="cycle-actions" aria-label="Записать факт">'+button('Сделал обычный шаг','mindMark',g.id+'|'+date+'|full',p.log[date]==='full'?'btn':'btn2')+
-        (p.minimum?button('Сделал минимум','mindMark',g.id+'|'+date+'|small',p.log[date]==='small'?'btn':'btn2'):'')+
-        button('Отдых / не делал','mindMark',g.id+'|'+date+'|rest',p.log[date]==='rest'?'btn':'btn2')+(p.log[date]?button('Убрать отметку','mindMark',g.id+'|'+date+'|clear','link'):'')+'</div>':'')+
+      '<p class="muted">'+E(X.fmtDM(p.start))+' — '+E(X.fmtDM(end(p)))+' · '+(p.stop?'Пауза с '+E(X.fmtDM(p.stop))+'.':closed?'Неделя завершена.':opportunity(p)+' '+X.plural(opportunity(p),'день','дня','дней')+' в плане.')+(forecasts(p)?' Ожидание: '+p.expected+' '+X.plural(p.expected,'день','дня','дней')+' с любым шагом.':'')+'</p>'+
+      '<div class="cycle-week mind-week" data-experiment="'+E(p.id)+'" data-goal="'+E(g.id)+'" data-today="'+E(now)+'"><ol aria-label="Дни проверки">'+days.join('')+'</ol></div>'+
+      (!closed&&available?markPanel(g,p,date,now):'')+
+      '<p class="muted">За завершённые дни: обычный шаг — '+s.full+', минимум — '+s.small+', без действия — '+s.rest+', без записи — '+s.empty+'. Отсутствие записи не означает пропуск.</p>'+
       (closed?'<div class="cycle-actions">'+button('Подвести итог проверки','mindReview',g.id)+button('Проверить новый вариант','mindEdit',g.id)+'</div>':
         '<details class="cycle-advanced"><summary>Сигнал или распорядок изменились?</summary><p>Можно остановить эту проверку и с новым сигналом начать другую. Записи останутся, привычка не изменится.</p>'+button('Поставить проверку на паузу','mindPause',g.id)+'</details>')+
       (issue?'<p class="err" role="alert">'+E(issue)+'</p>':'')+
@@ -127,25 +147,81 @@
     editing={user:X.ME,goal:id,value:draftFor(g,p)};issue='';X.render();focus();
   };
   A.mindClose=function(){editing=null;issue='';X.render();focus();};
-  A.mindMark=function(v){
-    var a=String(v).split('|'),id=a[0],d=a[1],type=a[2],data=all(id),p=data[0];
-    if(!p||finished(p,X.T())||!inRange(p,d)||d>X.T()||!scheduled(p,d)||!(type==='clear'||Object.hasOwn(labels,type))||type==='small'&&!p.minimum)return;
+  function focusRecord(){
+    var el=document.getElementById('mind-current');
+    if(el){el.focus({preventScroll:true});el.scrollIntoView?.({block:'nearest'});}
+  }
+  function staleRecord(){
+    X.render();X.toast('День или запись изменились. Проверь актуальные данные.');
+  }
+  A.mindDay=function(d,id,el){
+    var week=el?.closest('[data-experiment]'),goal=week?.dataset.goal,now=X.T(),p=goal&&all(goal)[0];
+    if(!p||week.dataset.experiment!==p.id||week.dataset.today!==now||finished(p,now)||!inRange(p,d)||d>now||!scheduled(p,d))return staleRecord();
+    selected={user:X.ME,goal:goal,id:p.id,day:d,today:now};issue='';X.render();focusRecord();
+  };
+  // Only modify the displayed observation. Keep unknown fields and other days intact.
+  function writeObservation(id,d,today,check){
+    if(!own(id)||X.T()!==today)return null;
+    var k=key(id),raw=localStorage.getItem(k),rows=JSON.parse(raw||'null');
+    if(!Array.isArray(rows)||!rows[0])return null;
+    var row=rows[0],p=normal(row);
+    if(!p||finished(p,today)||!inRange(p,d)||d>today||!scheduled(p,d))return null;
+    if(row.log==null)row.log={};
+    if(typeof row.log!=='object'||Array.isArray(row.log)||Object.hasOwn(row.log,d)&&row.log[d]!==p.log[d])return null;
+    var next=check(p);
+    if(next===null||!(next===''||Object.hasOwn(labels,next))||next==='small'&&!p.minimum)return null;
+    var before=p.log[d]||'';
+    if(before===next)return {unchanged:true};
+    if(next)row.log[d]=next;else delete row.log[d];
+    if(localStorage.getItem(k)!==raw||X.T()!==today)return null;
+    localStorage.setItem(k,JSON.stringify(rows));
+    return {before:before,guard:markGuard(id,normal(row),d,today)};
+  }
+  A.mindMark=function(v,unused,el){
+    var guard=el?.closest('[data-mark-guard]')?.dataset.markGuard;
+    if(!guard||!el.isConnected)return;
+    var a=String(v).split('|'),id=a[0],d=a[1],type=a[2],now=X.T(),user=X.ME;
     try{
-      if(type==='clear')delete p.log[d];else p.log[d]=type;
-      write(id,data);issue='';selected={user:X.ME,id:p.id,day:d};X.toast(type==='clear'?'Запись убрана.':'Наблюдение записано в проверку.');
-    }catch(e){issue=e.message;}
-    X.render();focus();
+      var result=writeObservation(id,d,now,function(p){
+        return guard===markGuard(id,p,d,now)?(type==='clear'?'':type):null;
+      });
+      if(!result)return staleRecord();
+      if(result.unchanged)return;
+      issue='';X.render();focusRecord();
+      X.toast(X.fmtDM(d)+' · '+(labels[type]||'Запись убрана'),function(){
+        if(user!==X.ME)return;
+        try{
+          var restored=writeObservation(id,d,now,function(p){
+            return result.guard===markGuard(id,p,d,now)?result.before:null;
+          });
+          if(!restored)return staleRecord();
+          X.render();X.toast(X.fmtDM(d)+' · изменение отменено.');
+        }catch(e){X.toast('Не удалось отменить изменение. Проверь запись.');}
+      });
+    }catch(e){X.toast('Не удалось сохранить отметку на этом устройстве.');}
   };
   A.mindPause=function(id){
-    var data=all(id),p=data[0],now=X.T();if(!p||!inRange(p,now)||finished(p,now)||!window.confirm('Поставить проверку на паузу? Отметки останутся.'))return;
-    try{p.stop=now;write(id,data);issue='';X.toast('Проверка на паузе. Привычка не изменилась.');}catch(e){issue=e.message;}
-    X.render();focus();
+    var week=document.querySelector('#mind-lab [data-experiment]'),now=X.T(),user=X.ME;
+    if(!own(id)||!week||week.dataset.goal!==id||week.dataset.today!==now)return staleRecord();
+    try{
+      var k=key(id),raw=localStorage.getItem(k),rows=JSON.parse(raw||'null');
+      var p=Array.isArray(rows)&&normal(rows[0]);
+      if(!p||week.dataset.experiment!==p.id||!inRange(p,now)||finished(p,now))return staleRecord();
+      if(!window.confirm('Поставить проверку на паузу? Отметки останутся.'))return;
+      if(X.T()!==now||localStorage.getItem(k)!==raw)return staleRecord();
+      rows[0].stop=now;
+      var after=JSON.stringify(rows);
+      localStorage.setItem(k,after);issue='';X.render();focus();
+      X.toast('Проверка на паузе. Привычка не изменилась.',function(){
+        if(user!==X.ME)return;
+        try{
+          if(!own(id)||now!==X.T()||localStorage.getItem(k)!==after)return staleRecord();
+          localStorage.setItem(k,raw);X.render();X.toast('Пауза отменена.');
+        }catch(e){X.toast('Не удалось отменить паузу. Проверь запись.');}
+      });
+    }catch(e){X.toast('Не удалось поставить проверку на паузу.');}
   };
   A.mindReview=function(id){var p=all(id)[0],now=X.T();if(p&&finished(p,now))A.cycleReviewOpen(id,last(p)<now?last(p):X.addDays(now,-1));};
-  document.addEventListener('change',function(e){
-    var el=e.target;
-    if(el.id==='mind-day'){selected={user:X.ME,id:el.dataset.id,day:el.value};X.render();var n=document.getElementById('mind-day');if(n)n.focus();}
-  });
   function formValues(f){
     var val=new FormData(f),expected=val.get('expected');
     return {cue:val.get('cue'),action:val.get('action'),minimum:val.get('minimum'),reason:val.get('reason'),habit:val.get('habit'),expected:expected===''?null:Number(expected),days:val.getAll('day').map(Number)};
@@ -171,17 +247,12 @@
   }
   function changeMinimum(g,h,expected){
     if(!g||!h)return false;
-    var storageKey=key(g.id),raw=localStorage.getItem(storageKey),rows=JSON.parse(raw||'null');
-    if(!Array.isArray(rows)||!rows[0])return false;
-    var state=minimumState(g,h,rows[0]);
-    if(!state||!state.minimum||JSON.stringify(state)!==expected||state.mark&&state.mark!=='small')return false;
-    var row=rows[0];
-    if(row.log==null)row.log={};
-    if(typeof row.log!=='object'||Array.isArray(row.log)||Object.hasOwn(row.log,state.day)&&row.log[state.day]!=='small')return false;
-    if(state.mark)delete row.log[state.day];else row.log[state.day]='small';
-    if(localStorage.getItem(storageKey)!==raw||state.day!==X.T())return false;
-    localStorage.setItem(storageKey,JSON.stringify(rows));
-    return true;
+    var result=writeObservation(g.id,X.T(),X.T(),function(p){
+      var state=minimumState(g,h,p);
+      if(!state||!state.minimum||JSON.stringify(state)!==expected||state.mark&&state.mark!=='small')return null;
+      return state.mark?'':'small';
+    });
+    return !!result&&!result.unchanged;
   }
   window.MIND={minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
