@@ -1925,9 +1925,30 @@ function canEstimate(t){
 function estimateGuard(t){
   return {owner:t.owner,done:false,action_revision:t.action_revision||null,estimate_min:t.estimate_min??null};
 }
+function remainingStepTotal(s){
+  if(!s||s.done||s.recur&&s.recur!=='none'||!DAYPLAN.stepMinutes)return null;
+  var rows=s.id?s.subs:taskStepLines(s._stepText),sum=0;
+  if(!Array.isArray(rows))return null;
+  for(var step of rows){
+    if(step?.done)continue;
+    var n=DAYPLAN.stepMinutes(step);
+    if(!n||sum+n>1440)return null;
+    sum+=n;
+  }
+  return sum||null;
+}
+function stepEstimateChoice(s){
+  var n=remainingStepTotal(s);
+  if(!n)return '';
+  var current=DAYPLAN.minutes(s.estimate_min,1);
+  if(n===current)return '<p class="gh">Оценка задачи совпадает с суммой оставшихся шагов: '+n+' мин.</p>';
+  return '<button type="button" class="link" data-a="takeStepTime" data-v="'+n+'">Взять сумму шагов · '+n+' мин</button>'+
+    '<p class="gh">Только оставшиеся шаги. '+(current?'Заменит оценку '+current+' мин. ':'')+'Не пересчитывается автоматически.</p>';
+}
 function estimateSheet(s){
   return '<p class="day-next"><b>'+esc(s.title)+'</b></p><p class="gh">На всю задачу, включая подзадачи. Выбор сохранится сразу. День и срок не изменятся.</p>'+
-    '<div class="step-picker" role="group" aria-label="Сразу сохранить оценку">'+[5,15,30,60].map(function(n){
+    (s.stepTotal?'<button type="button" class="btn2" data-a="estimateSave" data-v="'+s.stepTotal+'">По оставшимся шагам · '+s.stepTotal+' мин</button><p class="gh">Не пересчитывается автоматически.</p>':'')+
+    '<div class="step-picker" role="group" aria-label="Сразу сохранить оценку">'+[5,15,30,60].filter(function(n){return n!==s.stepTotal;}).map(function(n){
       return '<button type="button" data-a="estimateSave" data-v="'+n+'">'+n+' мин</button>';
     }).join('')+'</div><label><span class="gl">Или своё время, минут</span><input id="d-estimate" class="fld" type="number" inputmode="numeric" min="1" max="1440" step="1" value="'+esc(s.estimate_min||'')+'"></label>';
 }
@@ -4291,7 +4312,7 @@ function stepListForm(d){
   var opened=d._stepText!==undefined;
   return '<div class="step-list">'+(opened?
     '<label><span class="gl">Подзадачи · по одной на строку</span><textarea class="fld" rows="3" id="d-steps" placeholder="Подключить микрофон&#10;Записать припев">'+esc(d._stepText)+'</textarea></label>'+
-    '<div class="gh">Время по желанию: Настроить звук [5 мин]</div><p class="gh" id="step-count" role="status">'+stepCount(d)+'</p>':
+    '<div class="gh">Время по желанию: Настроить звук [5 мин]</div><p class="gh" id="step-count" role="status">'+stepCount(d)+'</p><div id="step-estimate">'+stepEstimateChoice(d)+'</div>':
     '<button type="button" class="link" data-a="stepListOpen">+ Добавить шаги</button>')+
     '<button type="button" class="link" data-a="stepListMove" hidden></button></div>';
 }
@@ -4302,6 +4323,10 @@ function updateStepList(s){
   button.hidden=text===details;
   button.textContent=text?'Вернуть шаги в описание':'Перенести описание в шаги';
   var count=document.getElementById('step-count');if(count)count.textContent=stepCount(s);
+}
+function refreshStepEstimate(s){
+  var box=document.getElementById('step-estimate');
+  if(box)box.innerHTML=stepEstimateChoice(s);
 }
 function taskForm(d){
   var t=T(),h='';
@@ -4320,6 +4345,7 @@ function taskForm(d){
   if(!d.recur||d.recur==='none'||d.deadline_date)h+='<div><label><span class="gl">Крайний срок</span><input class="fld" type="date" id="d-deadline" value="'+esc(d.deadline_date||'')+'"></label><div id="deadline-hint" class="gh" aria-live="polite">'+deadlineHint(d)+'</div><div id="deadline-controls">'+deadlineControls(d)+'</div>'+'</div>';
   else h+='<p class="gh">У серии есть расписание. Отдельный крайний срок задаётся у разовой задачи.</p>';
   h+='<label><span class="gl">Оценка времени, минут</span><input class="fld" id="d-estimate" type="number" min="1" max="1440" step="1" value="'+esc(d.estimate_min==null?'':d.estimate_min)+'" inputmode="numeric" placeholder="Необязательно"></label>';
+  if(d.id&&canEstimate(d))h+='<div id="step-estimate">'+stepEstimateChoice(d)+'</div>';
   h+='<div id="task-impact" aria-live="polite">'+planPreview(d,d.due_date,false)+'</div>';
   if(d.due_date){
     h+=timeChoice('Время','due_time',d.due_time,['08:00','09:00','12:00','15:00','18:00','21:00'],'Без времени','Можно вписать своё: 7, 730 или 7:30');
@@ -4986,7 +5012,7 @@ function bindSheet(){
   });
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
-  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&(p[0]==='d-estimate'||p[0]==='d-steps'))refreshStepEstimate(s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var count=root.querySelector('#past-count');
   if(count)count.addEventListener('input',function(){
     if(s.busy)return;
@@ -5751,7 +5777,7 @@ var A={
   estimateOpen:function(v,id){
     var t=findTask(id);
     if(!canEstimate(t)||t.estimate_min!=null){render();return;}
-    UI.sheet={type:'estimate',id:id,title:t.title,guard:estimateGuard(t)};renderSheet(true);
+    UI.sheet={type:'estimate',id:id,title:t.title,stepTotal:remainingStepTotal(t),guard:estimateGuard(t)};renderSheet(true);
   },
   estimateSave:saveEstimate,
   dayStep:function(v,id){
@@ -5901,6 +5927,11 @@ var A={
     if(!s.id)saveDraft(true);renderSheet();
   },
   clearDeadline:function(){if(UI.sheet&&UI.sheet.type==='task-edit'){UI.sheet.deadline_date='';renderSheet();}},
+  takeStepTime:function(v){
+    var s=UI.sheet,field=document.getElementById('d-estimate');
+    if(s?.type!=='task-edit'||!field||taskSaving.has(s)||remainingStepTotal(s)!==Number(v))return;
+    field.value=String(v);field.dispatchEvent(new Event('input',{bubbles:true}));
+  },
   stepListOpen:function(){
     var s=UI.sheet;if(s?.type!=='task-edit'||s.id||taskSaving.has(s))return;
     if(s._stepText===undefined)s._stepText='';
