@@ -349,12 +349,21 @@ function watchDayBoundary(){
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;
   if(!appReady()||document.hidden)return;
   refreshVisibleDay();
-  var change=document.querySelector('.day-plan[data-next-time]')?.dataset.nextTime;
-  if(change&&change<=nowHM())render();
+  var plan=document.querySelector('.day-plan'),change=plan?.dataset.nextTime,clock=nowHM();
+  if(change&&change<=clock||plan?.dataset.windowClock&&clock<plan.dataset.windowClock)render();
+  else if(plan?.dataset.windowClock){
+    var slot=currentWindow(T(),clock);
+    if(!slot?.until)render();
+    else plan.querySelectorAll('[data-window-left]').forEach(function(el){
+      var value=String(Math.min(slot.minutes,+el.dataset.windowLeft));
+      if(el.textContent!==value)el.textContent=value;
+    });
+  }
   refreshTaskForecast();refreshHabitForecast();window.CYCLESTART?.refreshTiming?.();
   // Use local calendar midnight (not 24 hours), also recheck clock/zone changes.
   var now=new Date(),next=fromKey(addDays(keyOf(now),1)).getTime();
-  dayBoundaryTimer=setTimeout(watchDayBoundary,Math.max(1,Math.min(60000,next-now.getTime()+25)));
+  var minute=60000-now.getSeconds()*1000-now.getMilliseconds();
+  dayBoundaryTimer=setTimeout(watchDayBoundary,Math.max(1,Math.min(minute,next-now.getTime())+25));
 }
 function staleDayAction(){
   if(!refreshVisibleDay())return false;
@@ -1710,7 +1719,7 @@ function flexiblePlanTask(p,excess,focusIds,future){
 function reliefOption(day,calendar,forecast){
   var today=T(),limits=dayLimits(day);
   if(day<today||!limits||PlanBudget.error||PlanBudget.calendarError)return null;
-  var goal=window.CYCLE?.dayFocus?.(),focus=goal?.link_task_ids||[],slot=PlanBudget.slot;
+  var goal=window.CYCLE?.dayFocus?.(),focus=goal?.link_task_ids||[],slot=currentWindow(today,nowHM());
   if(calendar&&day>today&&forecast)return flexiblePlanTask(forecast,forecast.known-forecast.capacity,focus,true);
   var rows=myTasks().filter(function(t){return !hiddenTask(t);});
   var p=DAYPLAN.build(rows,day,limits,focus,day===today&&slot?.day===day?slot.minutes:null,goal?.stageIds,day===today?nowHM():null);
@@ -1829,10 +1838,32 @@ async function saveEstimate(v){
     });
   }finally{s.busy=false;}
 }
-function stepPicker(selected){
+function clockMinutes(hm){return +hm.slice(0,2)*60+Number(hm.slice(3,5));}
+function minuteClock(n){return pad(Math.floor(n/60))+':'+pad(n%60);}
+function currentWindow(day,clock){
+  var slot=PlanBudget.slot;
+  if(!slot)return null;
+  if(slot.day!==day||slot.until&&(clock>=slot.until||clock<slot.start)){
+    PlanBudget.slot=null;return null;
+  }
+  return slot.until?Object.assign({},slot,{minutes:clockMinutes(slot.until)-clockMinutes(clock)}):slot;
+}
+// The clock only limits suggestions. Do not write to the day plan or start a reminder.
+function windowRefresh(p,slot,clock){
+  var until=clockMinutes(slot.until),at=until;
+  if(p.next&&!p.future){
+    var need=DAYPLAN.minutes(p.next.estimate_min,1);
+    if(need&&need<=p.budget)at=Math.min(at,until-need+1);
+    if(p.budget<slot.minutes)at=Math.min(at,until-p.budget+1);
+  }
+  var next=minuteClock(Math.max(clockMinutes(clock)+1,at));
+  return p.refreshAt&&p.refreshAt<next?p.refreshAt:next;
+}
+function stepPicker(selected,until){
   return '<div class="step-picker" role="group" aria-label="Сколько времени есть сейчас">'+[5,15,30].map(function(n){
     return '<button type="button" data-a="stepWindow" data-v="'+n+'" aria-pressed="'+(selected===n)+'">'+(selected===n?'Сбросить':n===5?'Мало сил · 5 мин':n+' мин')+'</button>';
-  }).join('')+'</div>';
+  }).join('')+'<button type="button" data-a="stepUntil" aria-label="'+(until?'Свободен до '+esc(until)+', изменить время':'Свободен до какого времени сегодня')+'" aria-pressed="'+!!until+'">'+(until?'До '+esc(until):'До…')+'</button></div>'+
+    (until?'<button type="button" class="link" data-a="clearUntil">Сбросить время до '+esc(until)+'</button>':'');
 }
 function ownCarry(t,day){
   return t&&t.owner===ME&&!t.assignee&&!t.done&&!t.archived_at&&mineVisible(t)&&
@@ -2068,17 +2099,20 @@ function dayLinks(p,day){
 }
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
-  var today=T(),slot=PlanBudget.slot,nowMin=slot&&slot.day===today?slot.minutes:null;
+  var today=T(),clock=nowHM(),slot=currentWindow(today,clock),nowMin=slot?.minutes||null;
   var visible=myTasks().filter(function(t){return !hiddenTask(t);});
-  var p=DAYPLAN.build(visible,today,dayLimits(),focusIds,nowMin,goal?.stageIds,nowHM());
+  var p=DAYPLAN.build(visible,today,dayLimits(),focusIds,nowMin,goal?.stageIds,clock);
+  var until=slot?.until;
+  if(until)p.refreshAt=windowRefresh(p,slot,clock);
+  var budgetText=until?'<span data-window-left="'+p.budget+'">'+p.budget+'</span>':p.budget;
   var out='<div class="top"><div><div class="date">'+fmtLong(today)+'</div><h1 class="dh">Сегодня</h1></div>'+(isPC()?'':'<button class="iconbtn" data-a="settings" aria-label="Настройки">'+I('gear')+'</button>')+'</div>';
   out+=taskModeNav()+quickForm();
   var linked=goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
   var resume=linked?'<div class="habit-return"><button class="habit-link" data-a="habOpen" data-id="'+esc(linked.id)+'">'+esc(linked.name)+'</button>'+resumeHabit(linked,goal)+'</div>':'';
   var option=!linked&&optionalGoalStep(goal,p);
   var heading=option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
-  out+='<section class="day-plan"'+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
-  if(p.next&&!p.future&&p.budget!==undefined)out+=stepPicker(nowMin);
+  out+='<section class="day-plan"'+(until?' data-window-clock="'+clock+'"':'')+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
+  if(until||p.next&&!p.future&&p.budget!==undefined)out+=stepPicker(until?null:nowMin,until);
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
     var due=p.next.deadline_date,urgent=due&&due<=today,outside=p.next.due_date!==today;
@@ -2103,8 +2137,8 @@ function todayView(){
     }
     if(p.upcoming&&p.upcoming.id!==p.next.id&&p.upcoming!==p.laterDeadline)out+='<p class="gh day-stage">По плану в '+esc(p.upcoming.due_time.slice(0,5))+' · '+esc(p.upcoming.title)+'</p>';
     if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
-    if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+p.budget+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
-    if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+p.budget+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(p.budget??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
+    if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+budgetText+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
+    if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+budgetText+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(budgetText??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
     else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
@@ -3487,7 +3521,7 @@ function applyTime(k,v){var s=UI.sheet;if(!s)return;
 /* циферблат: сначала час, сразу потом минуты */
 var TP=null;
 function tpCurrent(k){var s=UI.sheet||{};if(k==='due_time')return s.due_time;if(k==='q_from')return SET.quiet.from;if(k==='q_to')return SET.quiet.to;if(k==='h_from')return SET.hours.from;if(k==='h_to')return SET.hours.to;if(k==='def_at')return SET.def.at;return null;}
-function tpTitle(k){return {taskShift:'Изменить напоминание',habitShift:'Изменить напоминание',moveTodayTime:'Сегодня · новое время',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
+function tpTitle(k){return {stepUntil:'Сегодня свободен до',taskShift:'Изменить напоминание',habitShift:'Изменить напоминание',moveTodayTime:'Сегодня · новое время',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
 function tpOpen(k,cur,shift){var v=cur||tpCurrent(k)||'09:00',p=v.split(':');TP={key:k,shift:shift,h:+p[0]||0,m:+p[1]||0,step:'h',fine:false};tpRender();}
 function tpRender(){
   var root=document.getElementById('tp');if(!root){root=document.createElement('div');root.id='tp';document.body.appendChild(root);}
@@ -3504,16 +3538,26 @@ function tpRender(){
   var hand=TP.step==='h'?((TP.h%12)/12*360):(TP.m/60*360),hr=TP.step==='h'&&(TP.h===0||TP.h>12)?R1:R0;
   root.innerHTML='<div class="tpov" data-a="tpClose"><div class="tpbox" role="dialog" aria-modal="true" aria-label="'+esc(tpTitle(TP.key))+'">'
     +'<div class="tphd">'+esc(tpTitle(TP.key))+'</div>'
+    +(TP.key==='stepUntil'?'<div class="tphint" role="status">'+esc(TP.error||'Только для выбора следующего дела. Потом вернётся обычный план.')+'</div>':'')
     +(TP.key==='moveTodayTime'&&TP.error?'<div class="tphint" role="status">'+esc(TP.error)+'</div>':'')
     +(TP.shift?'<div class="tphint" role="status">'+esc(TP.error||('Вместо '+TP.shift.old+' · тихие часы '+SET.quiet.from+'–'+SET.quiet.to))+'</div>':'')
     +'<div class="tpshow"><button class="'+(TP.step==='h'?'on':'')+'" data-a="tpStep" data-v="h">'+pad(TP.h)+'</button><span>:</span><button class="'+(TP.step==='m'?'on':'')+'" data-a="tpStep" data-v="m">'+pad(TP.m)+'</button></div>'
     +'<div class="tpdial"><div class="tphand" style="height:'+hr+'px;transform:rotate('+hand+'deg)"></div><div class="tpdot"></div>'+btn+'</div>'
-    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':TP.key==='moveTodayTime'?'Выбери минуты, затем проверь план':TP.key==='moveClock'?'Выбери минуты — время сразу сохранится':'Выбери минуты — время сразу встанет')+'</div>'
+    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':TP.key==='stepUntil'?'Выбери минуты для подбора дела':TP.key==='moveTodayTime'?'Выбери минуты, затем проверь план':TP.key==='moveClock'?'Выбери минуты — время сразу сохранится':'Выбери минуты — время сразу встанет')+'</div>'
     +(TP.step==='m'?'<div class="row2"><button class="btn2" data-a="tpFine" data-v="-1">−1 мин</button><button class="btn2" data-a="tpFine" data-v="1">+1 мин</button><button class="btn2" data-a="tpOk">Готово</button></div>':'')
     +'<div class="row2"><button class="btn2" data-a="tpClose2">Отмена</button></div></div></div>';
 }
 function tpDone(){
   var k=TP.key,move=TP.move,v=pad(TP.h)+':'+pad(TP.m);
+  if(k==='stepUntil'){
+    var clock=nowHM();
+    if(TP.epoch!==sessionEpoch||TP.day!==T()||UI.view!=='tasks'||UI.tasksMode!=='today'||UI.filter!=='all'||UI.sheet){
+      TP=null;tpRender();render();toast('План изменился. Выбери время заново.');return;
+    }
+    if(v<=clock){TP.error='Выбери время позже '+clock+' сегодня.';TP.step='h';tpRender();return;}
+    PlanBudget.slot={day:T(),start:clock,until:v};
+    TP=null;tpRender();render();document.querySelector('[data-a="stepUntil"]')?.focus({preventScroll:true});return;
+  }
   if(k==='moveTodayTime'){
     if(!validTodayMove(UI.sheet,move)){TP=null;tpRender();toast('План изменился. Открой перенос заново.');return;}
     if(v<=nowHM()){TP.error='Выбери время позже '+nowHM()+'.';TP.step='h';tpRender();return;}
@@ -4868,6 +4912,14 @@ var A={
     PlanBudget.slot={day:T(),minutes:5};
     A.go('tasks');
   },
+  stepUntil:function(){
+    if(TP||UI.sheet||UI.view!=='tasks'||UI.tasksMode!=='today'||UI.filter!=='all'||staleDayAction())return;
+    var now=nowHM(),slot=currentWindow(T(),now);
+    if(now==='23:59'){toast('Сегодня осталось меньше минуты.');return;}
+    tpOpen('stepUntil',slot?.until||minuteClock(Math.min(1439,clockMinutes(now)+30)));
+    TP.epoch=sessionEpoch;TP.day=T();
+  },
+  clearUntil:function(){if(PlanBudget.slot?.until){PlanBudget.slot=null;render();}},
   stepWindow:function(v){
     var n=Number(v),slot=PlanBudget.slot;
     if(![5,15,30].includes(n))return;

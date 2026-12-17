@@ -421,6 +421,8 @@ body.chat-open:not(.pc) .assistant-head .date{font-size:var(--text-small)}
 .tpshow{display:flex;justify-content:center;align-items:center;gap:4px;font-size:2.75rem;font-weight:var(--weight-strong);font-variant-numeric:tabular-nums}
 .tpshow button{padding:2px 10px;border-radius:12px;color:var(--muted)}
 .tpshow button.on{color:var(--ink);background:var(--soft)}
+.tpbox>*{flex-shrink:0}
+@media(max-width:350px){.tpov{padding-inline:6px}.tpbox{padding-inline:8px}}
 .tpdial{position:relative;width:260px;height:260px;margin:0 auto;border-radius:50%;background:var(--soft)}
 .tpn{position:absolute;width:40px;height:40px;border-radius:50%;font-size:var(--text-body);font-weight:var(--weight-strong);display:flex;align-items:center;justify-content:center;z-index:2;color:var(--ink)}
 .tpn.in{font-size:var(--text-small);font-weight:var(--weight-medium);color:var(--muted)}
@@ -640,6 +642,7 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .quick:not(:focus-within)+.quick-hint{display:none}
 .step-picker{display:flex;flex-wrap:wrap;gap:4px}
 .step-picker button{flex:1 0 auto;padding:6px 8px;min-height:44px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;font:inherit;font-size:13px;cursor:pointer}
+@media(max-width:410px){.step-picker button{flex:1 1 43%}}
 .step-picker button[aria-pressed=true]{color:var(--bg);background:var(--ink)}
 .day-goal{display:block;min-width:0;max-width:100%;padding:8px 10px;min-height:44px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;font-size:var(--text-label);text-align:left;overflow-wrap:anywhere;cursor:pointer}
 .day-warning:has(button){display:grid;gap:8px;min-width:0}
