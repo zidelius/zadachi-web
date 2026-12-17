@@ -29,12 +29,12 @@
   };
   function sync() {
     if(owner===X.ME)return;
-    owner=X.ME;R=null;busy=false;focusId='';noFocus=false;step=null;stepDrafts.clear();drafts.clear();
+    linkBrowse=null;owner=X.ME;R=null;busy=false;focusId='';noFocus=false;step=null;stepDrafts.clear();drafts.clear();
     if(owner)try{focusId=localStorage.getItem('zd-cycle-focus-'+owner)||'';noFocus=focusId==='-';}catch(e){}
   }
   function goals(){return window.GROWTH?GROWTH.data():{goals:[],sessions:[],checkins:[],ok:false,error:''};}
   function selectGoal(id){
-    sync();focusId=id||'-';noFocus=focusId==='-';
+    sync();linkBrowse=null;focusId=id||'-';noFocus=focusId==='-';
     try{localStorage.setItem('zd-cycle-focus-'+owner,focusId);}catch(e){}
   }
   function focus(){sync();var all=goals().goals.filter(function(g){return g.status==='active';});return noFocus?null:all.find(function(g){return g.id===focusId;})||(all.length===1?all[0]:null);}
@@ -282,6 +282,60 @@
     if(!h)return'';
     return '<details class="cycle-reset"><summary>Сегодня трудно? Упрости план</summary><p>Другая обстановка, нехватка сил или слишком большой шаг — разные ситуации. Выбери подходящий вариант или отдых, не отмечая то, чего не было.</p><div class="cycle-actions">'+btn('cycleLightEdit','Изменить объём или дни',h.id)+btn('cycleObstacle','Записать, что помешало')+ask('reset',h.id)+'</div><p class="muted">История отметок сохраняется. В календаре видно текущее расписание, а не план прошлых дней.</p></details>';
   }
+  var linkBrowse=null,linkSize=6;
+  function linkRows(rows){
+    var t=X.T(),habit=function(h){var s=stats(h,t),progress=s.marked?s.marked+' '+X.plural(s.marked,'день','дня','дней')+' с записью':s.days===0?'Нет завершённых дней':s.unknown?'Нет записей в загруженной части':'Без отметок за эти дни';if(s.unknown)progress+=' · часть не загружена';return '<li>'+btn('grOpenHabit',E(h.name),h.id,null,'link')+'<span>'+E((X.habitToday?X.habitToday(h,t).linked+' · ':'')+progress)+'</span></li>';};
+    var taskRow=function(task){return '<li>'+btn('grOpenTask',E(task.title),task.id,null,'link')+'<span>'+E(task.done?'Выполнена':task.status==='declined'?'Отклонена':task.assignee&&task.assignee!==X.ME?'Передана · '+taskTiming(task):taskTiming(task))+'</span></li>';};
+    return '<ul class="route-links">'+rows.map(function(r){return r.habit?habit(r.item):taskRow(r.item);}).join('')+'</ul>';
+  }
+  function linkResults(){
+    var b=linkBrowse,rows=b.rows.filter(function(r){
+      if(b.kind==='tasks'&&r.habit||b.kind==='habits'&&!r.habit)return false;
+      return !b.query||DAYPLAN.match(r.habit?{title:r.item.name}:r.item,b.query);
+    });
+    b.start=Math.min(b.start,Math.max(0,Math.floor((rows.length-1)/linkSize)*linkSize));
+    var end=Math.min(b.start+linkSize,rows.length);
+    return '<p role="status" class="muted">'+(rows.length?(rows.length<=linkSize?'Найдено: '+rows.length:(b.start+1)+'–'+end+' из '+rows.length):'Ничего не найдено')+'</p>'+
+      (rows.length?linkRows(rows.slice(b.start,end)):'')+
+      '<div class="cycle-actions">'+(b.start?btn('cyclePage','Назад','prev'):'')+
+      (end<rows.length?btn('cyclePage','Дальше','next'):'')+
+      (b.query||b.kind?btn('cyclePage','Сбросить','reset'):'')+'</div>';
+  }
+  function linkedActions(g,habits,tasks){
+    if(!g||linkBrowse?.goal!==g.id)linkBrowse=null;
+    var rows=habits.map(function(h){return {habit:true,item:h};}).concat(tasks.map(function(t){return {item:t};}));
+    if(rows.length<=linkSize){
+      linkBrowse=null;
+      return rows.length?linkRows(rows):'<p class="muted">Существующие задачи и привычки можно связать с целью без копирования.</p>';
+    }
+    var b=linkBrowse||(linkBrowse={goal:g.id,query:'',start:0,kind:''});
+    b.rows=rows;
+    if(!tasks.length||!habits.length)b.kind='';
+    return '<input id="cycle-link-search" class="fld" type="search" aria-label="Поиск действий" placeholder="Найти действие" autocomplete="off" value="'+E(b.query)+'">'+
+      (tasks.length&&habits.length?'<select class="fld" id="cycle-link-kind" aria-label="Тип действия"><option value="">Все действия</option><option value="tasks"'+(b.kind==='tasks'?' selected':'')+'>Задачи</option><option value="habits"'+(b.kind==='habits'?' selected':'')+'>Привычки</option></select>':'')+
+      '<div id="cycle-link-results">'+linkResults()+'</div>';
+  }
+  function filterLinks(e){
+    var b=linkBrowse,el=e.target,out=document.getElementById('cycle-link-results');
+    if(!b||!out)return;
+    if(el.id==='cycle-link-search'&&e.type==='input')b.query=el.value;
+    else if(el.id==='cycle-link-kind'&&e.type==='change')b.kind=el.value;
+    else return;
+    b.start=0;out.innerHTML=linkResults();
+  }
+  document.addEventListener('input',filterLinks);
+  document.addEventListener('change',filterLinks);
+  A.cyclePage=function(dir){
+    var b=linkBrowse,out=document.getElementById('cycle-link-results');
+    if(!b||!out)return;
+    if(dir==='reset'){
+      b.query=b.kind='';b.start=0;
+      document.getElementById('cycle-link-search').value='';
+      var kind=document.getElementById('cycle-link-kind');if(kind)kind.value='';
+    }else b.start=Math.max(0,b.start+(dir==='next'?linkSize:-linkSize));
+    out.innerHTML=linkResults();
+    (dir==='reset'?document.getElementById('cycle-link-search'):out.querySelector('li button'))?.focus();
+  };
   function dashboard(){
     sync();
     var data=goals(),g=focus(),active=data.goals.filter(function(r){return r.status==='active';}),tasks=refs(g,'task'),habits=refs(g,'habit'),t=X.T(),start=X.addDays(t,-7);
@@ -289,7 +343,7 @@
     var practices=g?data.sessions.filter(function(r){return r.owner===X.ME&&r.day>=start&&r.day<t&&r.goal_id===g.id;}):[];
     var next=nextAction(g,tasks,habits,t,data,selection);
     var choose=active.length?'<label class="route-pick" for="cycle-goal"><span>Цель в фокусе</span><select id="cycle-goal" class="fld"><option value="-">Без выбранной цели</option>'+active.map(function(a){return '<option value="'+E(a.id)+'"'+(g&&a.id===g.id?' selected':'')+'>'+E(a.title)+'</option>';}).join('')+'</select></label>':'<div class="route-pick"><b>Начни с одной цели</b><span>'+(!data.ok?(data.error?'Не удалось загрузить цели.':'Цели загружаются…'):'Сформулируй результат, который можно проверить.')+'</span></div>';
-    var linked=habits.length||tasks.length?'<ul class="route-links">'+habits.map(function(h){var s=stats(h,t),progress=s.marked?s.marked+' '+X.plural(s.marked,'день','дня','дней')+' с записью':s.days===0?'Нет завершённых дней':s.unknown?'Нет записей в загруженной части':'Без отметок за эти дни';if(s.unknown)progress+=' · часть не загружена';return '<li>'+btn('grOpenHabit',E(h.name),h.id,null,'link')+'<span>'+E((X.habitToday?X.habitToday(h,t).linked+' · ':'')+progress)+'</span></li>';}).join('')+tasks.map(function(task){return '<li>'+btn('grOpenTask',E(task.title),task.id,null,'link')+'<span>'+E(task.done?'Выполнена':task.status==='declined'?'Отклонена':task.assignee&&task.assignee!==X.ME?'Передана · '+taskTiming(task):taskTiming(task))+'</span></li>';}).join('')+'</ul>':'<p class="muted">Существующие задачи и привычки можно связать с целью без копирования.</p>';
+    var linked=linkedActions(g,habits,tasks);
     return '<section class="cycle-view"><div class="cycle-hero"><div class="cycle-kicker"><i></i> НЕДЕЛЬНЫЙ ЦИКЛ</div><h1>Мой цикл</h1><p>Выбери одну цель, найди маленькое действие и через неделю реши, что оставить. Пропуски — повод упростить план, а не начинать с нуля.</p><div class="cycle-actions">'+(!g&&data.ok&&window.CYCLESTART&&!CYCLESTART.isOpen()?CYCLESTART.launch(g)+ask('cycle'):ask('cycle',null,'primary'))+ask('reset')+'</div></div>'+
       '<div class="cycle-focus">'+choose+(g?btn('routeGoal','Открыть цель',g.id):btn('appGrowthTab','Открыть цели','goals'))+'</div>'+
       (data.ok&&g?window.GROWTH?.intention?.(g)||'':'')+
@@ -297,8 +351,8 @@
       '<div class="cycle-next"><div><h2 id="cycle-next-title" tabindex="-1">С чего начать сегодня</h2><p>'+E(next[0])+'</p></div><div class="cycle-actions">'+next[1]+'</div></div>'+stepView(g)+
       (g&&data.ok&&window.MIND?MIND.view(g):'')+weekStrip(primary,t)+hardDay(selection.next,t)+
       '<div class="cycle-grid">'+stage('01','План','Один результат и один посильный шаг. Проверь, есть ли для него время.',(g&&data.ok?btn('cycleStepOpen','Связать или добавить задачу',g.id):'')+btn('go','Задачи','tasks')+btn('go','Календарь','calendar'))+
-      stage('02','Повторение','Связанные действия. Для привычек показаны отметки за семь завершённых дней, а не оценка усилий.',btn('go','Привычки','habits')+ask('habits'),linked)+
-      stage('03','Что получилось',g?'За семь завершённых дней: '+practices.length+' '+X.plural(practices.length,'занятие','занятия','занятий')+' по цели. Состояние записывается отдельно — это контекст, не балл.':'Выбери цель, чтобы видеть только связанную практику. Без фокуса результаты разных целей не смешиваются.',(g?btn('grPracticeForGoal','Записать практику по цели',g.id):btn('appGrowthTab','Записать практику','skills'))+btn('appGrowthTab','Отметить состояние','checkin'))+
+      stage('02','Связанные действия',habits.length?'У привычек — отметки за семь завершённых дней.':tasks.length?'Задачи выбранной цели.':'Здесь появятся задачи и привычки цели.',btn('go','Привычки','habits')+ask('habits'),linked)+
+      stage('03','Что получилось',g?'За семь завершённых дней: '+practices.length+' '+X.plural(practices.length,'занятие','занятия','занятий')+' по цели'+(practices.length?' · '+practices.reduce(function(sum,s){return sum+Number(s.minutes);},0)+' мин':'')+'. Состояние записывается отдельно — это контекст, не балл.':'Выбери цель, чтобы видеть только связанную практику. Без фокуса результаты разных целей не смешиваются.',(g?btn('grPracticeForGoal','Записать практику по цели',g.id):btn('appGrowthTab','Записать практику','skills'))+btn('appGrowthTab','Отметить состояние','checkin'))+
       stage('04','Коррекция','Проверь факты. Реши, что оставить, упростить или заменить.',(g&&data.ok&&window.CYCLEWEEK?'<button id="cycle-review-open" class="btn2" type="button" data-a="cycleReviewOpen" data-v="'+E(g.id)+'">Подвести итог</button>':btn('appGrowthTab','Обзор недели','review'))+ask('review'),g&&g.due_day?'<p class="muted">Ориентир цели: '+E(X.fmtDM(g.due_day))+'</p>':'')+'</div>'+((g&&window.CYCLEWEEK)?CYCLEWEEK.view(g,data):'')+
       '<div class="cycle-tools"><h2>Контекст для плана</h2><div class="cycle-actions">'+['inbox','diary','notes','food','fit','well','support'].map(function(k){return btn('go',X.I(scenes[k][3])+E(scenes[k][0]),k);}).join('')+'</div></div></section>';
   }
