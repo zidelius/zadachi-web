@@ -2711,6 +2711,25 @@ function habitsView(){
 function listedHabits(){
   return D.habits.filter(function(x){return x.owner===ME&&!x.finished;});
 }
+function pendingHabitRow(h,day){
+  var state=habitToday(h,day),name=esc(h.name),id=esc(h.id);
+  var label=tgt(h)>1?'+1':'Готово';
+  return '<div class="task habrow habit-now" data-habit-row="'+id+'">'+
+    '<button type="button" class="tb" data-a="habOpen" data-id="'+id+'">'+
+    '<span class="tt">'+name+'</span><span class="meta">'+esc(state.linked)+'</span></button>'+
+    (state.known?'<button type="button" class="btn2" data-a="habitAddToday" data-id="'+id+'" data-v="'+day+'" data-count="'+state.count+'" data-target="'+tgt(h)+'" aria-label="'+
+      label+' · '+name+' · сегодня '+state.count+' из '+tgt(h)+'">'+label+'</button>':'')+'</div>';
+}
+function addPendingHabit(day,id,el,event){
+  if(UI.view!=='habits'||!UI.habitPending||!el?.isConnected||!el.closest('#habit-results')||
+     event?.detail>1||staleDayAction()||day!==T()||el.dataset.id!==id)return;
+  var h=findHabit(id);
+  if(!h||h.owner!==ME||!pendingHabit(h,day)||!habitMarkKnown(h,day)||
+     Number(el.dataset.count)!==observedHabitCount(h,day)||Number(el.dataset.target)!==tgt(h)){
+    render();toast('Данные изменились. Проверь счётчик.');return;
+  }
+  return adjustToday(id,1);
+}
 function habitResults(){
   var t=T(),ND=isPC()?14:7,mon=addDays(t,-(ND-1)),h='';
   var matches=listedHabits().filter(function(x){return !UI.habitQuery||DAYPLAN.match({title:x.name},UI.habitQuery);});
@@ -2723,14 +2742,18 @@ function habitResults(){
   if(spot>=10)rows.unshift(rows.splice(spot,1)[0]);
   var hs=rows.slice(0,UI.habitLimit);
   if(UI.habitQuery||UI.habitPending||rows.length>10)h+='<p class="hint" role="status">Показано '+hs.length+' из '+rows.length+'</p>';
-  h+='<button class="habit-help" data-a="habitLegend" aria-expanded="'+UI.habitLegend+'">'+(UI.habitLegend?'Скрыть пояснения':'Что значат отметки?')+'</button>';
-  if(UI.habitLegend)h+='<p class="hint">Сводка за 7 завершённых дней. ✓ — есть отметка, ◐ — часть сегодняшнего плана, · — без отметки, ? — неполные данные, — вне плана сегодня или до начала.</p>';
-  if(isPC()){h+='<div class="habhead"><div class="habdays">';for(var q2=0;q2<ND;q2++){var dq=addDays(mon,q2);h+='<span class="'+(dq===t?'now':'')+'">'+WD[dow(dq)]+'<b>'+fromKey(dq).getDate()+'</b></span>';}h+='</div></div>';}
-  hs.forEach(function(x){var evidence=habitEvidence(x),today=habitCell(x,t);
-    h+='<div class="task habrow" data-habit-row="'+esc(x.id)+'"><button class="tb" data-a="habOpen" data-id="'+x.id+'"><span class="tt" style="display:flex;align-items:center;gap:10px"><span style="color:'+esc(x.color)+'">'+I(x.icon)+'</span>'+esc(x.name)+'</span><span class="meta"><span>'+esc(x.paused?'На паузе':'План сейчас: '+daysText(x))+'</span><span>'+esc(habitEvidenceLabel(evidence))+'</span></span><span class="meta"><span>'+esc(x.paused&&today.label==='На паузе'?'Сегодня новых действий нет':today.label)+'</span></span></button><div class="habdays">';
-    for(var i=0;i<ND;i++){var d=addDays(mon,i),cell=habitCell(x,d);
-      h+='<button class="'+cell.cls+'" data-a="habDay" data-id="'+x.id+'" data-v="'+d+'"'+(habitCellEditable(x,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(d)+' · '+cell.label)+'" style="--hc:'+esc(x.color)+';--on-hc:'+onColor(x.color)+'">'+(isPC()?'':'<small aria-hidden="true">'+(d===t?'Сег.':fromKey(d).getDate())+'</small>')+'<span aria-hidden="true">'+cell.mark+'</span></button>';}
-    h+='</div></div>';});
+  if(UI.habitPending){
+    h+=hs.map(function(x){return pendingHabitRow(x,t);}).join('');
+  }else{
+    h+='<button class="habit-help" data-a="habitLegend" aria-expanded="'+UI.habitLegend+'">'+(UI.habitLegend?'Скрыть пояснения':'Что значат отметки?')+'</button>';
+    if(UI.habitLegend)h+='<p class="hint">Сводка за 7 завершённых дней. ✓ — есть отметка, ◐ — часть сегодняшнего плана, · — без отметки, ? — неполные данные, — вне плана сегодня или до начала.</p>';
+    if(isPC()){h+='<div class="habhead"><div class="habdays">';for(var q2=0;q2<ND;q2++){var dq=addDays(mon,q2);h+='<span class="'+(dq===t?'now':'')+'">'+WD[dow(dq)]+'<b>'+fromKey(dq).getDate()+'</b></span>';}h+='</div></div>';}
+    hs.forEach(function(x){var evidence=habitEvidence(x),today=habitCell(x,t);
+      h+='<div class="task habrow" data-habit-row="'+esc(x.id)+'"><button class="tb" data-a="habOpen" data-id="'+x.id+'"><span class="tt" style="display:flex;align-items:center;gap:10px"><span style="color:'+esc(x.color)+'">'+I(x.icon)+'</span>'+esc(x.name)+'</span><span class="meta"><span>'+esc(x.paused?'На паузе':'План сейчас: '+daysText(x))+'</span><span>'+esc(habitEvidenceLabel(evidence))+'</span></span><span class="meta"><span>'+esc(x.paused&&today.label==='На паузе'?'Сегодня новых действий нет':today.label)+'</span></span></button><div class="habdays">';
+      for(var i=0;i<ND;i++){var d=addDays(mon,i),cell=habitCell(x,d);
+        h+='<button class="'+cell.cls+'" data-a="habDay" data-id="'+x.id+'" data-v="'+d+'"'+(habitCellEditable(x,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(d)+' · '+cell.label)+'" style="--hc:'+esc(x.color)+';--on-hc:'+onColor(x.color)+'">'+(isPC()?'':'<small aria-hidden="true">'+(d===t?'Сег.':fromKey(d).getDate())+'</small>')+'<span aria-hidden="true">'+cell.mark+'</span></button>';}
+      h+='</div></div>';});
+  }
   if(hs.length<rows.length)h+='<button type="button" class="btn2" data-a="habitMore">Ещё '+Math.min(rows.length-hs.length,10)+'</button>';
   return h;
 }
@@ -4938,6 +4961,7 @@ var A={
   go:function(v){UI.view=v;if(v==='tasks'){UI.filter='all';UI.tasksMode='today';UI.taskQuery='';}UI.sel=null;render();try{window.scrollTo(0,0);}catch(e){}},
   habitHelp:function(){UI.habitHelp=!UI.habitHelp;render();},
   habitLegend:function(){UI.habitLegend=!UI.habitLegend;render();},
+  habitAddToday:addPendingHabit,
   habitMore:function(){if(UI.view==='habits'){UI.habitLimit+=10;render();}},
   habitPending:function(){if(UI.view==='habits'){UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
   inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
