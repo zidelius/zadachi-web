@@ -1965,7 +1965,7 @@ function currentWindow(day,clock){
 function windowRefresh(p,slot,clock){
   var until=clockMinutes(slot.until),at=until;
   if(p.next&&!p.future){
-    var need=DAYPLAN.minutes(p.next.estimate_min,1);
+    var need=DAYPLAN.actionMinutes?DAYPLAN.actionMinutes(p.next):DAYPLAN.minutes(p.next.estimate_min,1);
     if(need&&need<=p.budget)at=Math.min(at,until-need+1);
     if(p.budget<slot.minutes)at=Math.min(at,until-p.budget+1);
   }
@@ -2082,7 +2082,7 @@ function taskReview(items,today,list){
   }
   return head+'<div class="day-plan-head"><h2 tabindex="-1">'+(list?.query?'По поиску осталось: ':'Осталось разобрать: ')+pending.length+'</h2><button class="btn2" data-a="carryClose">Закрыть</button></div>'
     +'<div aria-live="polite"><p class="day-next"><b>'+esc(t.title)+'</b></p>'
-    +(step?'<p class="gh"><b>Следующий шаг:</b> '+esc(step.t)+'</p>':'')
+    +(step?'<p class="gh"><b>Следующий шаг:</b> '+esc(step.t)+(DAYPLAN.stepMinutes?.(step)?' · '+step.estimate_min+' мин':'')+'</p>':'')
     +(incoming&&t.details?'<p class="gh">'+esc(t.details.slice(0,180))+(t.details.length>180?'…':'')+'</p>':'')
     +'<p class="gh">'+(incoming?'Без плана':'Было в плане: '+deadlineDate(t.due_date)+(t.due_time?' · '+esc(t.due_time):''))
     +(t.deadline_date?(incoming&&t.deadline_date<today?' · Срок прошёл: ':' · Срок: ')+deadlineDate(t.deadline_date):' · Без срока')+(shared?' · Общая задача':'')
@@ -2399,6 +2399,7 @@ function todayView(){
   else if(fallback||light)out+='<div class="step-picker"><button type="button" data-a="stepWindow" data-v="5" aria-pressed="'+light+'">'+(light?'Сбросить режим «Мало сил»':'Мало сил · запасной шаг')+'</button></div>';
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
+    var stepMin=DAYPLAN.stepMinutes?.(sub);
     var due=p.next.deadline_date,urgent=due&&due<=today,outside=p.next.due_date!==today;
     var steps=p.next.subs||[],finished=steps.filter(function(item){return item.done;}).length;
     var allSteps=steps.length&&finished===steps.length;
@@ -2421,10 +2422,17 @@ function todayView(){
       out+='<p class="gh day-stage"><b>'+(pending.deadline_date===today?'Срок сегодня':'Срок прошёл: '+fmtDM(pending.deadline_date))+'</b> · по плану в '+esc(pending.due_time.slice(0,5))+' · '+esc(pending.title)+'</p>';
     }
     if(p.upcoming&&p.upcoming.id!==p.next.id&&p.upcoming!==p.laterDeadline)out+='<p class="gh day-stage">По плану в '+esc(p.upcoming.due_time.slice(0,5))+' · '+esc(p.upcoming.title)+'</p>';
-    if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
-    if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+budgetText+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
-    if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+budgetText+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(budgetText??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
-    else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
+    if(stepMin){
+      var fitHint=p.future||p.budget==null?'':stepMin<=p.budget?'По оценке шаг помещается.':'Шаг длиннее доступного времени. Можно разбить его или пересмотреть план.';
+      out+='<p class="gh day-step-time"><b>Шаг: '+stepMin+' мин</b> · '+(n?'вся задача: '+n+' мин':'вся задача не оценена')+'. '+
+        (!p.future&&p.budget!=null?'Доступно '+budgetText+' мин'+(p.timeBound?' до следующего дела':'')+'. ':'')+fitHint+
+        (n&&stepMin>n?' Оценка шага больше оценки задачи. Проверь время.':'')+'</p>';
+    }else{
+      if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
+      if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+budgetText+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
+      if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+budgetText+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(budgetText??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
+      else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
+    }
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
   }else if(minimum){
@@ -3919,10 +3927,11 @@ function substepRows(t,subs){
     var valid=typeof s.id==='string'&&s.id&&!duplicates.has(s.id);
     var attrs=' data-id="'+esc(t.id)+'" data-v="'+esc(s.id)+'" data-rev="'+esc(t.action_revision||'')+'"';
     var check='<button class="sbox'+(s.done?' on':'')+'" data-a="subChk"'+attrs+' aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'"'+(valid?'':' disabled')+'>'+(s.done?I('check'):'')+'</button>';
-    var text='<span>'+esc(s.t)+'</span>';
+    var estimate=DAYPLAN.stepMinutes?.(s),caption=esc(s.t)+(estimate?' · '+estimate+' мин':'');
+    var text='<span>'+caption+'</span>';
     if(valid&&t.owner===ME&&!t.done&&!t.archived_at){
-      text='<button type="button" class="step-edit" data-a="subEdit"'+attrs+' aria-label="Изменить шаг: '+esc(s.t)+'"><span>'+
-        (s===first&&subs.length>1?'<small>Следующий шаг</small>':'')+esc(s.t)+'</span>'+I('edit')+'</button>';
+      text='<button type="button" class="step-edit" data-a="subEdit"'+attrs+' aria-label="Изменить шаг: '+caption+'"><span>'+
+        (s===first&&subs.length>1?'<small>Следующий шаг</small>':'')+caption+'</span>'+I('edit')+'</button>';
     }else if(valid)text+='<button class="x" data-a="subDel"'+attrs+' aria-label="Удалить пункт">'+I('x')+'</button>';
     return '<div class="si'+(s.done?' done':'')+'">'+check+text+'</div>';
   }).join('');
@@ -4955,6 +4964,11 @@ function bindSheet(){
       if(!subInput.isConnected||s.busy)return;
       s.text=subInput.value;updateSubButtons(s);
     });
+    var duration=root.querySelector('#sub-minutes');
+    duration.addEventListener('input',function(){
+      if(!duration.isConnected||s.busy)return;
+      s.minutes=duration.value;updateSubButtons(s);
+    });
     subInput.form.addEventListener('submit',function(e){e.preventDefault();if(s===UI.sheet)saveSubstep(s,'text');});
     updateSubButtons(s);
   }
@@ -5396,21 +5410,31 @@ function substepContext(s){
 }
 function substepForm(s){
   var ctx=substepContext(s);
-  if(!ctx)return '<p role="status">Задача изменилась. Открой шаг заново. Твой текст:</p><p class="gh">'+esc(s.text)+'</p><button class="btn2" data-a="close">К задаче</button>';
+  if(!ctx)return '<p role="status">Задача изменилась. Открой шаг заново. Твой текст:</p><p class="gh">'+esc(s.text)+(s.minutes?' · '+esc(s.minutes)+' мин':'')+'</p><button class="btn2" data-a="close">К задаче</button>';
   var hint=ctx.step.done?'Выполненный шаг останется отмеченным.':ctx.next?'Можно поставить этот шаг первым среди незавершённых.':'Это следующий шаг задачи.';
   if(isShared(listOf(ctx.task))||ctx.task.assignee&&ctx.task.assignee!==ME)hint+=' Изменения будут видны и другим участникам.';
   return '<form id="sub-editor"><label><span class="gl">Текст шага</span>'+FORMUI.line('class="fld" id="sub-text"'+(s.busy?' disabled':''),s.text)+'</label>'+
-    '<p class="gh">'+hint+'</p><div class="step-options">'+
+    '<label><span class="gl">Время шага, минут · необязательно</span><input id="sub-minutes" class="fld" inputmode="numeric" autocomplete="off" aria-describedby="sub-time-hint" value="'+esc(s.minutes)+'"'+(s.busy?' disabled':'')+'></label>'+
+    '<p id="sub-time-hint" class="gh" role="status"></p><p class="gh">'+hint+'</p><div class="step-options">'+
     (ctx.next?'<button type="button" class="btn" data-a="subNext">Сделать следующим</button>':'')+
-    '<button type="submit" class="'+(ctx.next?'btn2':'btn')+'">Сохранить текст</button>'+
+    '<button type="submit" class="'+(ctx.next?'btn2':'btn')+'">Сохранить шаг</button>'+
     '<button class="link warn" type="button" data-a="subRemove">Удалить пункт</button></div></form>';
+}
+function stepDuration(s){
+  var value=s.minutes.trim();
+  if(!value)return null;
+  return /^[0-9]+$/.test(value)?DAYPLAN.minutes(value,1)||false:false;
 }
 function updateSubButtons(s){
   var form=document.getElementById('sub-editor');if(!form)return;
-  var text=s.text.trim(),dirty=text!==s.base;
+  var text=s.text.trim(),duration=stepDuration(s),dirty=text!==s.base||duration!==s.originalMinutes;
+  var total=DAYPLAN.minutes(findTask(s.id)?.estimate_min,1);
+  form.querySelector('#sub-minutes').setAttribute('aria-invalid',String(duration===false));
+  form.querySelector('#sub-time-hint').textContent=duration===false?'Введи целое число от 1 до 1440 или оставь поле пустым.':
+    (total?'Вся задача: '+total+' мин. ':'Время всей задачи не задано. ')+(total&&duration>total?'Шаг длиннее задачи. Проверь оценки.':'Время шага не прибавляется к плану дня.');
   var next=form.querySelector('[data-a="subNext"]');
-  if(next){next.textContent=dirty?'Сохранить и сделать следующим':'Сделать следующим';next.disabled=s.busy||!text;}
-  form.querySelector('[type="submit"]').disabled=s.busy||!text||!dirty;
+  if(next){next.textContent=dirty?'Сохранить и сделать следующим':'Сделать следующим';next.disabled=s.busy||!text||duration===false;}
+  form.querySelector('[type="submit"]').disabled=s.busy||!text||!dirty||duration===false;
   form.querySelector('[data-a="subRemove"]').disabled=s.busy;
 }
 function returnFromSubstep(s){
@@ -5426,8 +5450,16 @@ async function saveSubstep(s,mode){
   if(!s||s.type!=='sub-edit'||s!==UI.sheet||s.busy)return;
   var ctx=substepContext(s);if(!ctx){renderSheet();return;}
   var t=ctx.task,step=ctx.step,text=s.text.trim(),next=mode==='next';
-  if(mode!=='delete'&&(!text||next&&!ctx.next||!next&&text===s.base))return;
-  var changed=t.subs.map(function(item){return item===step?Object.assign({},item,{t:text}):item;});
+  var duration=stepDuration(s);
+  if(mode!=='delete'&&(!text||duration===false||next&&!ctx.next||!next&&text===s.base&&duration===s.originalMinutes))return;
+  var changed=t.subs.map(function(item){
+    if(item!==step)return item;
+    var updated=Object.assign({},item,{t:text});
+    if(duration!==s.originalMinutes){
+      if(duration===null)delete updated.estimate_min;else updated.estimate_min=duration;
+    }
+    return updated;
+  });
   if(next){
     // Leave completed items in their original positions.
     var pending=changed.filter(function(item){return !item.done;}),index=pending.findIndex(function(item){return item.id===s.key;});
@@ -5436,7 +5468,7 @@ async function saveSubstep(s,mode){
   }else if(mode==='delete')changed=t.subs.filter(function(item){return item!==step;});
   s.busy=true;renderSheet();
   try{
-    if(await writeSubsteps(t,changed,next?'Следующий шаг выбран':mode==='delete'?'Пункт убран':'Текст шага сохранён'))returnFromSubstep(s);
+    if(await writeSubsteps(t,changed,next?'Следующий шаг выбран':mode==='delete'?'Пункт убран':duration!==s.originalMinutes?'Шаг сохранён':'Текст шага сохранён'))returnFromSubstep(s);
   }finally{s.busy=false;if(UI.sheet===s)renderSheet();}
 }
 async function markSubstep(t,step){
@@ -5838,7 +5870,8 @@ var A={
     var t=findTask(id),step=currentSubstep(t,v);
     if(!step||!el?.isConnected||t.owner!==ME||t.done||t.archived_at||el.dataset.rev!==(t.action_revision||''))return;
     if(UI.sheet&&(UI.sheet.type!=='task'||UI.sheet.id!==id))return;
-    UI.sheet={type:'sub-edit',id:id,key:v,text:String(step.t||''),base:String(step.t||''),user:ME,epoch:sessionEpoch,
+    var duration=DAYPLAN.stepMinutes?.(step)??null;
+    UI.sheet={type:'sub-edit',id:id,key:v,minutes:String(duration??''),originalMinutes:duration,text:String(step.t||''),base:String(step.t||''),user:ME,epoch:sessionEpoch,
       revision:t.action_revision||null,original:t.subs.map(function(x){return Object.assign({},x);}),
       scroll:el.closest('.sb')?.scrollTop||0,back:UI.sheet,busy:false};
     renderSheet(true);
