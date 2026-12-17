@@ -522,6 +522,7 @@
         if(X.UI.view==='growth'&&stepGoal(g.id)&&(!step||step===s)){
           var card=document.getElementById('goal-card-'+g.id);
           if(card)(card.querySelector('#cycle-step-title')||card).focus();
+          else if(!s.error)document.querySelector('[data-a="grWithoutStep"][aria-pressed="true"]')?.focus();
         }else if(X.UI.view==='cycle'&&stepGoal(g.id)){
           var target=document.getElementById(s.error?'cycle-step-title':'cycle-next-title');if(target)target.focus();
         }
