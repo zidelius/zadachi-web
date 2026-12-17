@@ -104,5 +104,15 @@
     if(!active()||restoring||pending||e.target!==main())return;
     var s=entries[index];if(s&&s.view===app().UI.view)s.scroll=e.target.scrollTop;
   },true);
-  window.SITENAV={start:start,stop:stop,sync:sync,back:back,returning:function(){if(active()){returning=true;sync();}}};
+  // A local return point only. Never put form contents or ids in history.state.
+  function captureReturn(){
+    var saved=take(),owner=app().ME,session=token;
+    return function(){
+      if(!owner||app().ME!==owner||session!==token||restoring||pending)return false;
+      restore(saved);
+      if(active()){returning=true;sync();}
+      return true;
+    };
+  }
+  window.SITENAV={captureReturn:captureReturn,start:start,stop:stop,sync:sync,back:back,returning:function(){if(active()){returning=true;sync();}}};
 })();
