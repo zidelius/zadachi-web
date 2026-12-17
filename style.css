@@ -747,6 +747,10 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .habrow>.tb{flex:1 1 210px;min-width:0}
 .habrow .tt{align-items:center}
 .habrow.habit-now>.tb{flex:1 1 8rem;min-height:var(--target)}
+.habit-receipt{margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surf);overflow-wrap:anywhere;scroll-margin-block:80px}
+.habit-receipt .gh{margin:0;color:var(--ink)}
+.habit-receipt summary{min-height:var(--target);padding:12px 0;cursor:pointer;font-size:var(--text-label)}
+.habit-receipt .btn2{margin-top:8px;min-height:var(--target)}
 .habit-now>.btn2{flex:none;min-width:5rem;min-height:var(--target)}
 #habit-matches:empty{display:none}
 #habit-draft-versions:not(:empty),#habit-matches:not(:empty){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
