@@ -28,7 +28,9 @@
     // Freeze the captured payload before an asynchronous database open. Callers pass a JSON task row.
     var record = typeof platform.structuredClone === 'function'
       ? platform.structuredClone(row) : JSON.parse(JSON.stringify(row));
-    return { source: entry.source, text: entry.text, record: record, createdAt: entry.createdAt };
+    var saved = { source: entry.source, text: entry.text, record: record, createdAt: entry.createdAt };
+    if(entry.batchId)saved.batchId=uuid(entry.batchId);
+    return saved;
   }
 
   function database(api) {
@@ -268,6 +270,41 @@
       observe(store.get([owner,'draft-task']),function(row){if(row)drafts.draft=safeTaskDraft(row.value);});
     });
   }
+  // Consume the exact draft once. No request goes out until all receipts are durable.
+  async function queueQuick(owner,source,entries){
+    owner=uuid(owner);
+    var rows=entries.map(entrySnapshot),api=apiOrNull(),key=draftKey(owner,'quick');
+    if(!source.trim()||!rows.length||new Set(rows.map(function(r){return r.record.id;})).size!==rows.length||
+      rows.some(function(r){return r.source!=='quick'||r.record.owner!==owner;}))throw new Error('Invalid quick list');
+    return localSerial(key,async function(){
+      var storage;
+      if(api!==null){
+        var saved=await transaction(api,'readwrite',function(store,observe,result){
+          observe(store.get([owner,'draft-quick']),function(row){
+            if((row?row.value:legacyDrafts(owner).quick)!==source){result(false);return;}
+            rows.forEach(function(r){store.add({owner:owner,id:r.record.id,entry:r});});
+            store.put({owner:owner,id:'draft-quick',value:''});result(true);
+          });
+        });
+        if(saved)try{storage=platform.localStorage;if(storage.getItem(key)===source)storage.removeItem(key);}catch(ignore){}
+        return saved;
+      }
+      storage=platform.localStorage;
+      if(storage.getItem(key)!==source)return false;
+      var added=[];
+      try{
+        rows.forEach(function(r){
+          var k=localKey(owner,r.record.id);
+          if(storage.getItem(k)!==null)throw new Error('Existing receipt');
+          storage.setItem(k,JSON.stringify(r));added.push(k);
+        });
+        if(storage.getItem(key)!==source)throw new Error('Draft changed');
+        storage.removeItem(key);return true;
+      }catch(error){
+        added.forEach(function(k){storage.removeItem(k);});throw error;
+      }
+    });
+  }
   function matchesDraft(kind,previous,guard){
     if(!guard)return true;
     if(kind==='quick')return String(previous||'').trim()===guard.source;
@@ -297,5 +334,5 @@
     }catch(error){if(api===null)throw error;}
   }
 
-  return Object.freeze({list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getCalendarPlans:getCalendarPlans,updateCalendarPlan:updateCalendarPlan,getDrafts:getDrafts,setDraft:setDraft});
+  return Object.freeze({queueQuick:queueQuick,list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getCalendarPlans:getCalendarPlans,updateCalendarPlan:updateCalendarPlan,getDrafts:getDrafts,setDraft:setDraft});
 });
