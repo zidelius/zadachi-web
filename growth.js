@@ -119,6 +119,8 @@
     return true;
   }
   function finishEdit(kind){
+    // Do not restore a focused field from the editor into the returned draft.
+    if(document.activeElement?.closest('[data-gr-form]')?.dataset.grForm===kind)document.activeElement.blur();
     if(held[kind]){UI[kind]=held[kind];delete held[kind];return;}
     if(kind==='practice'){UI.practice=emptyPractice();return;}
     UI.goal=emptyGoal();if(areaFilter)changeArea(UI.goal,areaFilter);
@@ -127,7 +129,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){pauseWatch(running);watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -729,7 +731,7 @@
       '<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Проверяю…':'Проверить и при необходимости повторить')+'</button></div></form>';
   }
   // Timers belong to drafts, never to rows sent to the server.
-  var watches=new WeakMap(),running=null,watchTick=null;
+  var watches=new WeakMap(),running=null,watchTick=null,lastWatch=null;
   function elapsed(w){
     var delta=w===running?Date.now()-w.start:0;
     return delta<0?NaN:w.ms+delta;
@@ -749,7 +751,7 @@
       if(!el||!running)return;
       var ms=elapsed(running);
       if(!Number.isFinite(ms)||ms>=241*60000||running.day!==T()){
-        pauseWatch(running);refreshWatches();return;
+        pauseWatch(running);refreshWatches();refreshTodayPractice();return;
       }
       el.textContent=watchTime(ms);tickWatch();
     },1000);
@@ -793,7 +795,7 @@
       if(action==='start'&&w!==running){
         if(running){pauseWatch(running);X.toast('Предыдущий секундомер на паузе.');}
         if(!w){w={ms:0,day:d.day};watches.set(d,w);}
-        w.start=Date.now();running=w;
+        w.start=Date.now();running=lastWatch=w;
       }else if(action==='use'&&w&&w!==running){
         var n=Math.floor(w.ms/60000);
         if(!(n>=1&&n<=240))return;
@@ -801,6 +803,60 @@
       }
     }
     refreshWatches();
+  }
+  function currentPractice(){
+    var w=lastWatch;
+    if(!w||!sameGrowthUser(X.ME)||!G.ok||w.day!==T())return null;
+    if(UI.practice&&watches.get(UI.practice)===w)return {draft:UI.practice};
+    if(held.practice&&watches.get(held.practice)===w)return {draft:held.practice,editing:true};
+    for(var pair of entries){
+      if(watches.get(pair[1])!==w)continue;
+      var g=entryGoal(pair[0]);
+      if(g&&g.started_on<=T())return {draft:pair[1],goal:g,editing:UI.goal?.id===g.id};
+    }
+    return null;
+  }
+  function todayPractice(){
+    var p=currentPractice();
+    if(!p||p.draft.minutes||p.draft.day!==T())return '';
+    var ms=elapsed(lastWatch),ok=Number.isFinite(ms)&&ms<241*60000;
+    if(!ok)pauseWatch(lastWatch);
+    var live=running===lastWatch;
+    if(live)tickWatch();
+    var name=p.draft.skill_name.trim()||p.goal?.title||'Практика';
+    return '<section class="today-practice" aria-label="Текущее занятие"><div><b>'+E(name)+'</b>'+
+      '<div>'+(ok?(live?'Идёт занятие':'На паузе')+' · <strong role="timer"'+(live?' data-running-watch':'')+'>'+watchTime(ms)+'</strong>':'Проверь время занятия')+'</div></div>'+
+      '<div class="growth-actions">'+(ok?button('grTodayWatch',live?'Пауза':'Продолжить',live?'pause':'resume'):'')+
+      button('grTodayWatch',visiblePracticePending()?'К отправке':p.editing?'К редактору':'К занятию','open')+'</div></section>';
+  }
+  function refreshTodayPractice(){
+    var card=document.querySelector('.today-practice');
+    if(card)card.outerHTML=todayPractice();
+  }
+  function todayWatchAction(action,unused,el){
+    var p=currentPractice(),w=lastWatch;
+    if(!el?.isConnected||!el.closest('.today-practice')||!p||G.saving||p.draft.minutes||p.draft.day!==T())return;
+    if(action==='pause'||action==='resume'){
+      if(action==='pause')pauseWatch(w);
+      else if(!running&&Number.isFinite(w.ms)&&w.ms<241*60000){w.start=Date.now();running=w;}
+      refreshTodayPractice();
+      document.querySelector('.today-practice button')?.focus({preventScroll:true});return;
+    }
+    if(action!=='open')return;
+    leaveJournalStep();periodGoal=null;
+    var pending=visiblePracticePending(),goal=!pending&&p.goal;
+    if(goal&&!p.editing){
+      p.draft.closed=false;
+      periodGoal={id:goal.id,source:{kind:'practice',restore:function(){A.go('tasks');return true;}}};
+    }
+    UI.tab=goal?'goals':'skills';A.go('growth');
+    if(pending){X.toast('Сначала проверь предыдущую отправку.');return;}
+    if(p.editing){
+      focusEntry(goal?'goal':'practice');X.toast('Заверши или отмени правку, чтобы вернуться к занятию.');return;
+    }
+    var box=goal?document.getElementById('goal-card-'+goal.id):document.querySelector('[data-gr-form="practice"]');
+    var target=box?.querySelector('[data-practice-watch] button');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'center'});
   }
   function practiceDuration(d,kind){
     var input=field(kind||'practice','minutes','Сколько минут занимался',d.minutes,{attrs:'type="number" inputmode="numeric" min="1" max="240" step="1" required'});
@@ -1052,7 +1108,7 @@
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
     var source=periodGoal.source;
-    var back=source?button('grSourceBack',source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    var back=source?button('grSourceBack',source.kind==='practice'?'К плану на сегодня':source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
     return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
@@ -1991,7 +2047,7 @@
       var el=document.getElementById('gr-practice-minutes');
       el?.scrollIntoView?.({block:'center'});el?.focus({preventScroll:true});
     },
-    grWatch:watchAction,
+    grWatch:watchAction,grTodayWatch:todayWatchAction,
     grPracticeMinutes:function(value,unused,el){
       var form=el?.closest('[data-entry-goal]');
       if(form){
@@ -2135,7 +2191,7 @@
       readGoalPending(user,epoch).then(function(p){if(sameGrowthUser(user,epoch)&&old!==p?.id)X.render();}).catch(function(){});
     }
   });
-  window.GROWTH={refreshCheckinActions:refreshCheckinActions,leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
+  window.GROWTH={todayPractice:todayPractice,refreshCheckinActions:refreshCheckinActions,leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
     data:function(){return G.user===X.ME?{goals:G.goals.slice(),sessions:G.sessions.slice(),checkins:G.checkins.slice(),ok:G.ok,error:G.error}:{goals:[],sessions:[],checkins:[],ok:false,error:''};},
     helpers:{realDay:realDay,validateGoal:validateGoal,reviewData:reviewData,nextStep:nextStep}};
   if(X.ME&&X.D.profiles.length)load().then(X.render);
