@@ -2139,11 +2139,26 @@ function todayView(){
 function clearSearchButton(id,value){
   return '<button type="button" class="iconbtn" id="clear-'+id+'" aria-label="Очистить поиск"'+(value?'':' style="display:none"')+'>'+I('x')+'</button>';
 }
+// Page only the rendered rows. Keep ordering, totals and search on the full set.
+var taskPageSize=12;
+function taskPages(){
+  var day=T(),all=PlanBudget.taskPages;
+  if(!all||all.day!==day)all=PlanBudget.taskPages={day:day,lists:new Map()};
+  if(!all.lists.has(UI.filter))all.lists.set(UI.filter,{});
+  var pages=all.lists.get(UI.filter),query=UI.taskQuery.trim();
+  if(pages.query!==query){pages.query=query;pages.search=taskPageSize;}
+  return pages;
+}
+function taskPage(items,g,label){
+  var limit=taskPages()[g]||taskPageSize,left=items.length-limit;
+  var rows=items.slice(0,limit).map(function(t){return taskRow(t,g);}).join('');
+  return '<div id="task-page-'+g+'">'+rows+(left>0?
+    '<button class="btn2" type="button" data-a="taskMore" data-v="'+g+'" aria-label="'+label+': показать ещё '+Math.min(taskPageSize,left)+' из оставшихся '+left+'">Ещё '+Math.min(taskPageSize,left)+' · показано '+limit+' из '+items.length+'</button>':'')+'</div>';
+}
 function taskMatches(ts){
   var query=UI.taskQuery.trim();
-  if(!query)return '';
   var ms=ts.filter(function(t){return DAYPLAN.match(t,query);}).sort(sorter);
-  return sec('Результаты',String(ms.length))+ (ms.length?ms.map(function(t){return taskRow(t,'search');}).join(''):'<p class="empty">Ничего не найдено.</p>');
+  return sec('Результаты',String(ms.length))+(ms.length?taskPage(ms,'search','Результаты'):'<p class="empty">Ничего не найдено.</p>');
 }
 function tasksView(){
   var fl=UI.filter!=='all'?findList(UI.filter):null;if(UI.filter!=='all'&&!fl)UI.filter='all';
@@ -2166,15 +2181,24 @@ function taskResults(fl){
   if(UI.taskQuery.trim())return taskMatches(ts);
   var groups={};ts.forEach(function(t){var g=groupOf(t);if(g)(groups[g]=groups[g]||[]).push(t);});
   var todays=groups.today||[],openN=todays.filter(function(t){return !t.done;}).length;
-  var names={overdue:'Раньше в плане',tomorrow:'Завтра',week:'На неделе',later:'Потом',nodate:fl&&fl.hidden?'В списке':'Без плана'};
-  var parts={};
-  if(!fl||todays.length){var p='';p+=sec('Сегодня',todays.length?(todays.length-openN)+' из '+todays.length:'');
-    if(!openN&&!fl)p+='<div class="alldone">'+I('award')+'<div>Все задачи на сегодня выполнены.<br>Можно отдыхать.</div></div>';
-    todays.sort(sorter).forEach(function(t){p+=taskRow(t,'today');});parts.today=p;}
-  ['overdue','tomorrow','week','later','nodate'].forEach(function(g){var it=groups[g];if(!it)return;var p=sec(names[g],'',g==='overdue');it.sort(sorter).forEach(function(t){p+=taskRow(t,g);});parts[g]=p;});
+  var names={today:'Сегодня',overdue:'Раньше в плане',tomorrow:'Завтра',week:'На неделе',later:'Потом',nodate:fl&&fl.hidden?'В списке':'Без плана'};
+  var parts={},keys=Object.keys(names).filter(function(g){return groups[g]?.length;});
+  var jumps=keys.length>1&&keys.reduce(function(n,g){return n+groups[g].length;},0)>taskPageSize;
+  if(jumps)out+='<div class="chipsrow" id="task-jumps" role="group" aria-label="Перейти к разделу">'+keys.map(function(g){
+    return '<button class="fchip" data-a="taskJump" data-v="'+g+'">'+names[g]+' · '+groups[g].length+'</button>';
+  }).join('')+'</div>';
+  if(!fl&&!todays.length)groups.today=todays;
+  Object.keys(names).forEach(function(g){
+    var items=groups[g];if(!items)return;
+    var n=g==='today'?(items.length?(items.length-openN)+' из '+items.length:''):String(items.length);
+    var p=sec(names[g],n,g==='overdue');
+    if(g==='today'&&!openN&&!fl)p+='<div class="alldone">'+I('award')+'<div>Все задачи на сегодня выполнены.<br>Можно отдыхать.</div></div>';
+    parts[g]='<section id="task-group-'+g+'">'+p+taskPage(items.sort(sorter),g,names[g])+
+      (jumps&&items.length?'<button type="button" class="link" data-a="taskReturn" data-v="'+g+'">К разделам</button>':'')+'</section>';
+  });
   if(isPC()){
     var c1=(parts.today||'')+(parts.overdue||''),c2=(parts.tomorrow||'')+(parts.week||'')+(parts.later||'')+(parts.nodate||'');
-    out+='<div class="pgrid'+(c2?'':' one')+'"><div>'+c1+'</div>'+(c2?'<div>'+c2+'</div>':'')+'</div>';
+    out+='<div class="pgrid'+(c1&&c2?'':' one')+'">'+(c1?'<div>'+c1+'</div>':'')+(c2?'<div>'+c2+'</div>':'')+'</div>';
   }else out+=(parts.today||'')+(parts.overdue||'')+(parts.tomorrow||'')+(parts.week||'')+(parts.later||'')+(parts.nodate||'');  if(fl&&!ts.length)out+='<div class="empty">В списке пока пусто.</div>';
   if(fl){out+='<div class="hint"><button class="link" data-a="listEdit" data-id="'+fl.id+'">Настроить список</button>'+(fl.hidden?' · скрытый список: его задачи не видны во «Все»':'')+'</div>';}
   return out;
@@ -3156,7 +3180,13 @@ async function captureChange(entry,action,owner,epoch,source){
     if(action==='edit'||action==='check')toast(r.archived_at?'Задача уже сохранена и находится в архиве.':'Задача уже сохранена.');
     else{
       var at=r.due_date&&r.due_time?String(r.due_time).slice(0,5):'',quiet=taskQuietHint(at);
-      toast('Добавлено: '+r.title+(r.due_date?' · план: '+dayWord(r.due_date).toLowerCase()+(at?' в '+at:''):!r.list_id?' · во входящих':'')+(quiet?' · '+quiet:''));
+      var reveal=stillHere&&!UI.sheet&&action==='initial'&&entry.source==='quick'&&document.getElementById('task-results')&&
+        (UI.taskQuery.trim()||document.querySelector('#task-results [data-a="taskMore"],#task-jumps'));
+      toast('Добавлено: '+r.title+(r.due_date?' · план: '+dayWord(r.due_date).toLowerCase()+(at?' в '+at:''):!r.list_id?' · во входящих':'')+(quiet?' · '+quiet:''),reveal?function(){
+        if(!currentSession(owner,epoch)||UI.sheet||UI.view!==view)return;
+        var task=findTask(id);
+        if(task&&mineVisible(task)&&(!hiddenTask(task)||UI.filter===task.list_id))openTask(id);
+      }:null,'Открыть');
     }
     if(!removed)toast('Задача сохранена, но квитанцию не удалось закрыть на этом устройстве.');
     return r;
@@ -3196,6 +3226,7 @@ function bindSearch(id,key,container,results,state){
   function update(){
     if(!input.isConnected)return;
     if(id==='carry-q'&&state.query!==input.value)state.review=null;
+    if(id==='task-q')taskPages().search=taskPageSize;
     (state||UI)[key]=input.value;
     if(state)state.limit=state.initial||12;
     if(key==='inboxQuery')UI.inboxLimit=20;
@@ -4572,6 +4603,25 @@ var A={
   habitPending:function(){if(UI.view==='habits'){UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
   inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
   taskMode:function(v){UI.view='tasks';UI.filter='all';UI.tasksMode=v==='all'?'all':'today';UI.taskQuery='';UI.sel=null;var sc=document.querySelector('.main');if(sc)sc.scrollTop=0;render();},
+  taskJump:function(g){
+    var heading=document.getElementById('task-group-'+g)?.querySelector('h2');if(!heading)return;
+    heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView?.({block:'start'});
+  },
+  taskReturn:function(g){
+    var target=Array.from(document.querySelectorAll('#task-jumps button')).find(function(b){return b.dataset.v===g;});
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'center',inline:'nearest'});
+  },
+  taskMore:function(g,id,el){
+    if(!el?.isConnected||staleDayAction())return;
+    var box=document.getElementById('task-results'),page=document.getElementById('task-page-'+g);
+    if(!box||!page?.contains(el))return;
+    var start=page.querySelectorAll('.task').length,left=document.getElementById('task-jumps')?.scrollLeft;
+    taskPages()[g]=start+taskPageSize;
+    box.innerHTML=taskResults(UI.filter==='all'?null:findList(UI.filter));
+    var jumps=document.getElementById('task-jumps');if(jumps&&left)jumps.scrollLeft=left;
+    var first=document.getElementById('task-page-'+g)?.querySelectorAll('.task [data-a="open"]')[start];
+    first?.focus({preventScroll:true});first?.scrollIntoView?.({block:'nearest'});
+  },
   filter:function(v){UI.view='tasks';UI.tasksMode='all';UI.filter=v;UI.sel=null;render();},
   foldMore:function(key){
     if((key!=='carry'&&key!=='done'&&key!=='upcoming')||staleDayAction())return;
