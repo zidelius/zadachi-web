@@ -3028,6 +3028,12 @@ async function askAssistant(mode,label,noteId,opts){
   var requestUser=ME,moveBaseline=new Map(D.tasks.filter(function(t){return t.owner===ME&&!t.done;}).map(function(t){return [t.id,asTaskDate(t)];}));
   var photos=(opts&&opts.photos)||[],route=opts&&opts.route||null,deep=!!(opts&&opts.deep);
   var sources=Array.from(draftSources(route)),text=scopedQuestion(label,route,sources);
+  // Only a local comparison baseline; never sent to the assistant.
+  var habitVersions=new Map();
+  if(sources.includes('habits'))D.habits.forEach(function(h){
+    if(h.owner===ME&&!h.finished)habitVersions.set(h.id,{revision:h.updated_at,marks:Object.assign({},D.marks[h.id]),
+      cutoff:D.history.marks,start:habitHistoryStart(T()),today:T()});
+  });
   if(!sources.includes('goals')&&route)route=Object.assign({},route,{goalId:null,goalTitle:''});
   sourceDraft=null;
   if(opts&&opts.retryLast&&AS.msgs.length>=2&&AS.msgs[AS.msgs.length-1].error){var prev=AS.msgs[AS.msgs.length-2];if(prev.role==='user'&&prev.content===label&&JSON.stringify(prev.photos||[])===JSON.stringify(photos))AS.msgs.splice(-2,2);}
@@ -3046,7 +3052,7 @@ async function askAssistant(mode,label,noteId,opts){
     var r=await sb.functions.invoke(FN_NAME,{body:{context_version:1,sources:sources,day_budget:limits?{available:+limits.available,rest:+limits.rest}:null,mode:mode,current_text:text,deep:deep,messages:history.slice(-12),history_omitted_turns:Math.max(0,history.length-12),today:T(),now:fmtLong(T())+', '+nowHM(),note_id:sources.includes('notes')?(noteId||route?.noteId||null):null,images:images}});
     if(ME!==requestUser)throw new Error('Аккаунт изменился');
     if(r.error){var msg=r.error.message;try{var j=await r.error.context.json();if(ME!==requestUser)return;if(j&&j.error)msg=j.error;if(j&&['rate_limit','token_rate_limit','daily_limit'].indexOf(j.error_code)>=0)aiSetWait('assistant',j.retry_after_seconds);if(j&&['billing','daily_limit','budget_unavailable','budget_paused','request_too_large','permission','authentication','unavailable'].indexOf(j.error_code)>=0)retryAllowed=false;}catch(x){}throw new Error(msg);}
-    var a=r.data||{},es=window.HEALTH?HEALTH.asEntries(a,photos):[],hasItems=(a.tasks||[]).length||es.length;
+    var a=r.data||{},es=window.HEALTH?HEALTH.asEntries(a,photos,habitVersions):[],hasItems=(a.tasks||[]).length||es.length;
     AS.msgs.push({role:'assistant',content:a.reply||'Готово.',route:route?{title:route.title,goalId:route.goalId,goalTitle:route.goalTitle}:null,plan_title:hasItems?(a.plan_title||((route||mode==='support'||mode==='habits')?'Предложенный план':'')):'',tasks:a.tasks||[],moves:asMoves(a.moves,moveBaseline),questions:a.questions||[],entries:es});
   }catch(e){if(ME===requestUser)AS.msgs.push({role:'assistant',error:true,quickDay:mode==='chat'&&!route&&!noteId&&!photos.length&&label&&label.length<=160&&!/[\r\n]/.test(label)?T():null,retry:retryAllowed?{mode:mode,label:label,noteId:noteId||null,photos:photos,route:route,deep:deep}:null,content:/Failed to send|fetch|NetworkError/i.test(e.message||'')?'Нет ответа от помощника. Проверь соединение. Задачи доступны без ИИ.':'Не получилось: '+(e.message||'ошибка связи')});}
   AS.busy=false;if(ME!==requestUser)return;asSave();render();
@@ -6342,7 +6348,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
     var tasks=myTasks().filter(function(t){return (day===today||t.due_date===day||t.deadline_date===day)&&!hiddenTask(t);});
     return DAYPLAN.build(tasks,day,dayLimits(day));
   },
-  habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,habitMarkKnown:habitMarkKnown,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
+  rememberHabit:function(h){rememberDuringLoad('habits',h.id,h);},reminderTimes:reminderTimes,habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,habitMarkKnown:habitMarkKnown,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});
