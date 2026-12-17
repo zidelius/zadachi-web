@@ -3750,7 +3750,7 @@ function taskForm(d){
   var rem=taskReminderSummary(d);
   h+='<div class="sum"><b>План: '+(d.due_date?dayWord(d.due_date)+(d.due_time?' в '+d.due_time:''):'день не выбран')+'</b><span id="deadline-summary"'+(asDay(d.deadline_date)?'':' hidden')+'>'+(asDay(d.deadline_date)?'Крайний срок: '+deadlineDate(d.deadline_date):'')+'</span>'+(rem&&rem!=='Нет'?'<span>'+esc(rem)+'</span>':'')+taskForecastView(d,'edit')+(d.recur!=='none'&&d.due_date?'<span>Повтор: '+esc(recurText(d))+'</span>':'')+'</div>';
   if(!d.id&&SET.showTpl!==false)h+='<div id="task-template-chips">'+templateChips(d)+'</div>';
-  h+=chips('Список',[['','Без списка']].concat(D.lists.map(function(l){return[l.id,'<i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)];})),d.list_id||'','list_id','','<button class="chip" data-a="listNew">'+I('plus')+'Новый</button>');
+  h+=taskListPicker(d);
   h+=chips('Приоритет',[[0,'Обычный'],[1,'Важно'],[2,'Очень важно'],[3,'Срочно']],d.prio,'prio');
   var dk=!d.due_date?'none':d.due_date===t?'today':d.due_date===addDays(t,1)?'tomorrow':'pick';
   h+=chips('День выполнения',[['today','Сегодня'],['tomorrow','Завтра']],dk,'datekey','','<label class="chip'+(dk==='pick'?' on':'')+'">'+(dk==='pick'?cap(fmtShort(d.due_date)):'Другая дата')+'<input type="date" data-in="due_date" value="'+(d.due_date||t)+'" aria-label="Другая дата"></label><button class="chip'+(dk==='none'?' on':'')+'" data-a="set" data-k="datekey" data-v="none">Без плана</button>');
@@ -3898,6 +3898,18 @@ function habitDetail(hb,s){
   h+='<div class="fields"><div class="fr">'+I('bell')+'<span>Напоминание</span><b style="font-weight:500">'+(times.length?esc(times.join(', '))+(hb.remind_every?' · повтор от '+esc(times[0])+' каждые '+esc(hb.remind_every)+' мин':''):'нет')+'</b></div><div class="fr">'+I('cal')+'<span>Дни</span><b style="font-weight:500">'+daysText(hb)+'</b></div><div class="fr">'+I('star')+'<span>В день</span><b style="font-weight:500">'+tgt(hb)+' '+plural(tgt(hb),'раз','раза','раз')+'</b></div></div>';
   return h+(hb.finished?'':habitQuietHint(hb.id,times)+habitScheduleHint(hb,false));
 }
+async function createListOnce(s,fields,owner,epoch){
+  var id=s.projectId||(s.projectId=crypto.randomUUID()),row;
+  try{row=await q(sb.from('lists').insert(Object.assign({id:id,owner:owner},fields)).select().single());}
+  catch(error){
+    if(!currentSession(owner,epoch))return;
+    row=await q(sb.from('lists').select('*').eq('id',id).eq('owner',owner).maybeSingle());
+  }
+  if(!row||row.owner!==owner||row.id!==id)throw Error('Не удалось подтвердить создание списка. Повтори попытку.');
+  if(row.name!==fields.name||!!row.hidden!==fields.hidden||row.color!==fields.color)
+    throw Error('Список уже создан с другими настройками. Открой его в разделе «Списки».');
+  return row;
+}
 function listForm(d){
   var h=FORMUI.line('class="fld" id="d-lname" placeholder="Название списка" aria-label="Название списка"',d.name);
   h+='<div><div class="gl">Цвет</div>'+colorChips(d.color,'color',LCOLORS)+'</div>';
@@ -3992,9 +4004,62 @@ function settingsForm(){
   h+='<div class="gh">Установить на телефон: в Safari «Поделиться» → «На экран „Домой“», в Chrome меню ⋮ → «Добавить на главный экран».</div>';
   return h;
 }
+// Search belongs to this open sheet, not to the stored task or its template.
+var listPickers=new WeakMap();
+function listPickerState(s){
+  if(!listPickers.has(s))listPickers.set(s,{query:'',limit:6,initial:6,open:false});
+  return listPickers.get(s);
+}
+function listLabel(l){
+  return esc(l.name)+(isShared(l)?' · Общий':'')+(l.hidden?' · Скрытый':'');
+}
+function listAccess(l){
+  return l?JSON.stringify([l.id,l.owner,!!l.hidden,listMembers(l.id).sort()]):'';
+}
+function listSearch(state){
+  return '<div class="search">'+I('search')+FORMUI.line('id="list-q" role="searchbox" placeholder="Найти список" aria-label="Поиск по спискам"',state.query)+clearSearchButton('list-q',state.query)+'</div>';
+}
+function listOption(l,current){
+  var id=l?l.id:'',selected=id===(current||'');
+  var label=l?'<i class="dot" style="--c:'+esc(l.color)+'"></i><span>'+listLabel(l)+'</span>':'Без списка';
+  return '<button type="button" class="chip'+(selected?' on':'')+'" aria-pressed="'+selected+'" data-a="set" data-k="list_id" data-v="'+esc(id)+'">'+label+'</button>';
+}
+function listResults(s){
+  var state=listPickerState(s),edit=s.type==='task-edit',q=state.query.trim();
+  var all=q?D.lists.filter(function(l){return DAYPLAN.match({title:l.name},q);}):D.lists;
+  var left=all.length-state.limit,counts=new Map();
+  if(!edit)myTasks().forEach(function(t){if(!t.done&&t.list_id)counts.set(t.list_id,(counts.get(t.list_id)||0)+1);});
+  var h=all.length?'':'<p class="gh" role="status">Такого списка нет.</p>';
+  if(edit&&q&&!all.length)h+='<button type="button" class="link" data-a="listNew" data-v="fromSearch">Создать список с этим названием</button>';
+  if(q||left>0)h+=all.length?'<p class="gh" role="status">Показано: '+Math.min(all.length,state.limit)+' из '+all.length+'</p>':'';
+  h+='<div class="'+(edit?'chips':'fields')+'">'+all.slice(0,state.limit).map(function(l){
+    if(edit)return listOption(l,s.list_id);
+    return '<button class="lrow" data-a="listEdit" data-id="'+esc(l.id)+'"><i class="dot" style="--c:'+esc(l.color)+'"></i><b>'+listLabel(l)+'</b><span class="muted">'+(counts.get(l.id)||0)+'</span>'+I('right')+'</button>';
+  }).join('')+'</div>';
+  if(left>0)h+='<button type="button" class="link" data-a="listMore">Ещё '+Math.min(left,state.initial)+'</button>';
+  return h;
+}
+function taskListPicker(s){
+  var state=listPickerState(s),l=listOf(s),long=D.lists.length>6;
+  if(state.selected!==s.list_id){state.selected=s.list_id;state.access=listAccess(l);}
+  var h='<div id="task-list-picker"><div class="gl">Список</div><div class="chips">'+listOption(null,s.list_id);
+  if(!long)h+=D.lists.map(function(item){return listOption(item,s.list_id);}).join('');
+  else{
+    if(l)h+=listOption(l,s.list_id);
+    h+='<button type="button" class="chip" data-a="listChoose" aria-expanded="'+state.open+'">'+(state.open?'Свернуть':l?'Сменить список':'Выбрать список')+'</button>';
+  }
+  h+='<button type="button" class="chip" data-a="listNew">'+I('plus')+'Новый</button></div>';
+  if(s.list_id&&!l)h+='<p role="status">Список недоступен. Выбери другой или «Без списка».</p>';
+  if(l&&state.access!==listAccess(l))h+='<p role="status">Доступ или видимость изменились. Выбери список заново.</p>';
+  if(isShared(l))h+='<p class="gh">Задачу увидят участники общего списка.</p>';
+  if(l?.hidden)h+='<p class="gh">Задача не появится в «Сегодня» и «Все задачи». Открой сам список.</p>';
+  if(long&&state.open)h+=listSearch(state)+'<div id="list-results">'+listResults(s)+'</div>';
+  return h+'</div>';
+}
 function listsSheet(){
   if(!D.lists.length)return '<div class="empty">Списков пока нет.</div>';
-  return '<div class="fields">'+D.lists.map(function(l){var n=myTasks().filter(function(t){return t.list_id===l.id&&!t.done;}).length;return '<button class="lrow" data-a="listEdit" data-id="'+l.id+'"><i class="dot" style="--c:'+esc(l.color)+'"></i><b>'+esc(l.name)+'</b>'+(l.hidden?I('eyeoff'):'')+(isShared(l)?I('users'):'')+'<span class="muted" style="font-size:13px">'+n+'</span>'+I('right')+'</button>';}).join('')+'</div>';
+  var state=listPickerState(UI.sheet);
+  return (D.lists.length>6||state.query?listSearch(state):'')+'<div id="list-results">'+listResults(UI.sheet)+'</div>';
 }
 function personalClock(t){
   return t&&!t.done&&t.owner===ME&&(!t.assignee||t.assignee===ME)&&!isShared(listOf(t))&&
@@ -4267,6 +4332,7 @@ function renderSheet(first){
 function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача';}
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
+  if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
   var weekDate=root.querySelector('#habit-week-date');
   if(weekDate)weekDate.addEventListener('change',function(){
     if(!weekDate.isConnected)return;
@@ -4935,6 +5001,10 @@ var A={
   },
   saveTask:async function(){
     var s=UI.sheet,owner=ME,epoch=sessionEpoch;if(!owner||!s||s.type!=='task-edit'||taskSaving.has(s))return;
+    if(s.list_id&&(!listOf(s)||listPickerState(s).access!==listAccess(listOf(s)))){
+      renderSheet();document.getElementById('task-list-picker')?.scrollIntoView?.({block:'center'});
+      toast('Список или доступ изменился. Выбери список заново.');return;
+    }
     if(droppingPlan.has(s)){showPlanChoice();return;}
     if(!s.title||!s.title.trim()){toast('Напиши, что нужно сделать');return;}
     var estimate=DAYPLAN.minutes(s.estimate_min,1);
@@ -4991,13 +5061,20 @@ var A={
     else if(k==='datekey'){s.tpl=null;var picked=v==='today'?t:v==='tomorrow'?addDays(t,1):null;if(picked!==s.due_date)s._anchorChanged=true;s.due_date=picked;}
     else if(k==='move'){if(el.isConnected&&s.type==='move'&&!staleDayAction())moveTask(s.id,v==='none'?null:addDays(t,+v));return;}
     else if(k==='hidden')s.hidden=v==='1';
-    else if(k==='list_id')s.list_id=v||null;
+    else if(k==='list_id'){
+      if(v&&!findList(v)){renderSheet();toast('Список больше недоступен.');return;}
+      s.list_id=v||null;listPickers.delete(s);
+    }
     else if(['remind_every','remind_times','recur_n','prio','target'].indexOf(k)>=0){s[k]=+v;s.tpl=null;}
     else if(k==='due_time'){s.due_time=v||null;s.tpl=null;}
     else if(k==='remind'){s.remind=v||null;}
     else if(k==='wkday'){s.due_date=nextWd([+v]);s.tpl=null;}
     else{if(k==='recur'&&v!=='none'&&!s.due_date){s.due_date=T();s.due_time=null;}if(k==='recur'&&s.recur!==v)s._anchorChanged=true;s[k]=v;if(k==='recur'){s.tpl=null;if(v==='custom'&&!(s.rule&&s.rule.unit))s.rule=defRule(s);}}
     renderSheet();
+    if(k==='list_id'){
+      var chosen=document.querySelector('#task-list-picker [aria-pressed="true"]');
+      chosen?.focus({preventScroll:true});chosen?.scrollIntoView?.({block:'nearest'});
+    }
   },
   custom:function(v,id,el){
     var k=el.getAttribute('data-k'),s=UI.sheet;
@@ -5137,27 +5214,33 @@ var A={
   habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:reminderTimes([h.remind].concat(h.remind_at||[])),remind_every:h.remind_every||0};renderSheet(true);},
   saveHabit:saveHabit,
   /* списки */
+  listChoose:function(){
+    var s=UI.sheet;if(s?.type!=='task-edit')return;
+    var state=listPickerState(s);state.open=!state.open;renderSheet();
+    var target=document.querySelector(state.open?'#sheet #list-q':'#sheet [data-a="listChoose"]');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  },
+  listMore:function(){
+    var s=UI.sheet,box=document.getElementById('list-results');if(!s||!box)return;
+    var state=listPickerState(s),start=state.limit;state.limit+=state.initial;
+    box.innerHTML=listResults(s);
+    var first=box.querySelectorAll('[data-k="list_id"],[data-a="listEdit"]')[start];
+    first?.focus({preventScroll:true});first?.scrollIntoView?.({block:'nearest'});
+  },
   lists:function(){UI.sheet={type:'lists'};renderSheet(true);},
   listNew:function(v){var back=UI.sheet&&UI.sheet.type==='task-edit'?UI.sheet:null;UI.sheet={type:'list-edit',name:'',color:LCOLORS[D.lists.length%LCOLORS.length],hidden:false,members:[],owner:ME,back:back};
+    if(v==='fromSearch'&&back)UI.sheet.name=listPickerState(back).query.trim();
     if(typeof v==='function'){UI.sheet.onProjectCreated=v;UI.sheet.projectId=crypto.randomUUID();}
     renderSheet(true);},
   listEdit:function(v,id){var l=findList(id);UI.sheet={type:'list-edit',id:id,name:l.name,color:l.color,hidden:l.hidden,owner:l.owner,members:listMembers(id)};renderSheet(true);},
   member:function(v){var a=UI.sheet.members,i=a.indexOf(v);if(i>=0)a.splice(i,1);else a.push(v);renderSheet();},
-  saveList:async function(){var s=UI.sheet;if(!s.name||!s.name.trim()){toast('Напиши название списка');return;}
-    var f={name:s.name.trim(),color:s.color,hidden:!!s.hidden};
+  saveList:async function(){var s=UI.sheet;if(s?.type!=='list-edit'||s.busy||!ME)return;if(!s.name||!s.name.trim()){toast('Напиши название списка');return;}
+    var f={name:s.name.trim(),color:s.color,hidden:!!s.hidden},owner=ME,epoch=sessionEpoch;
+    s.busy=true;
     if(s.onProjectCreated){
-      if(s.busy)return;
-      s.busy=true;
-      var owner=ME,epoch=sessionEpoch;
       try{
-        var project;
-        try{project=await q(sb.from('lists').insert(Object.assign({id:s.projectId,owner:owner},f)).select().single());}
-        catch(error){
-          if(!currentSession(owner,epoch))return;
-          project=await q(sb.from('lists').select('*').eq('id',s.projectId).eq('owner',owner).maybeSingle());
-        }
+        var project=await createListOnce(s,f,owner,epoch);
         if(!currentSession(owner,epoch))return;
-        if(!project||project.owner!==owner||project.id!==s.projectId)throw Error('Не удалось подтвердить создание списка. Повтори попытку.');
         if(!findList(project.id))D.lists.push(project);
         if(UI.sheet===s){
           closeSheet();toast('Список создан. Сохрани цель для связи.');s.onProjectCreated(project.id);render();
@@ -5166,15 +5249,25 @@ var A={
       finally{s.busy=false;}
       return;
     }
+    var members=s.members.slice();
     try{var id=s.id;
-      if(id){await q(sb.from('lists').update(f).eq('id',id));}else{var r=await q(sb.from('lists').insert(f).select().single());id=r.id;D.lists.push(r);}
-      if(s.owner===ME){var cur=listMembers(id);var add=s.members.filter(function(x){return cur.indexOf(x)<0;}),rem=cur.filter(function(x){return s.members.indexOf(x)<0;});
+      if(id)await q(sb.from('lists').update(f).eq('id',id));
+      else{
+        var r=await createListOnce(s,f,owner,epoch);
+        if(!currentSession(owner,epoch))return;
+        id=r.id;if(!findList(id))D.lists.push(r);
+      }
+      if(!currentSession(owner,epoch))return;
+      if(s.owner===ME){var cur=listMembers(id);var add=members.filter(function(x){return cur.indexOf(x)<0;}),rem=cur.filter(function(x){return members.indexOf(x)<0;});
         if(add.length)await q(sb.from('list_members').insert(add.map(function(u){return{list_id:id,user_id:u};})));
-        for(var i=0;i<rem.length;i++)await q(sb.from('list_members').delete().eq('list_id',id).eq('user_id',rem[i]));}
+        for(var i=0;i<rem.length&&currentSession(owner,epoch);i++)await q(sb.from('list_members').delete().eq('list_id',id).eq('user_id',rem[i]));}
+      if(!currentSession(owner,epoch))return;
       await loadAll();
-      if(s.back){s.back.list_id=id;UI.sheet=s.back;renderSheet(true);}else{UI.sheet={type:'lists'};renderSheet();}
+      if(!currentSession(owner,epoch)||UI.sheet!==s)return;
+      if(s.back){s.back.list_id=id;listPickers.delete(s.back);UI.sheet=s.back;renderSheet(true);}else{UI.sheet={type:'lists'};renderSheet();}
       render();toast(s.id?'Список сохранён':'Список создан');
-    }catch(e){err(e);}},
+    }catch(e){if(currentSession(owner,epoch))err(e);}
+    finally{s.busy=false;}},
   delList:async function(){var s=UI.sheet;if(!confirm('Удалить список «'+s.name+'»? Задачи останутся, но без списка.'))return;
     try{await q(sb.from('lists').delete().eq('id',s.id));if(UI.filter===s.id)UI.filter='all';await loadAll();UI.sheet={type:'lists'};renderSheet();render();toast('Список удалён');}catch(e){err(e);}},
   leaveList:async function(){var s=UI.sheet;if(!confirm('Выйти из общего списка «'+s.name+'»?'))return;
