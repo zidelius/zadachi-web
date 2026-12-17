@@ -2353,6 +2353,28 @@ function otherCommitments(p,today){
   if(p.alsoNow)h+='<p class="gh"><b>По плану в '+esc(p.alsoNow.due_time.slice(0,5))+'</b> · '+esc(p.alsoNow.title)+'</p>';
   return h;
 }
+function dayMinimum(goal){
+  if(!goal||goal.owner!==ME||goal.status!=='active'||PlanBudget.error||PlanBudget.calendarError)return '';
+  for(var id of goal.link_habit_ids||[]){
+    var h=findHabit(id);
+    if(!h)continue;
+    var card=pendingMinimum(h,[goal],true);
+    if(card)return card;
+  }
+  return '';
+}
+function recordDayMinimum(v,id,el,event){
+  if(UI.view!=='tasks'||UI.tasksMode!=='today'||UI.filter!=='all'||UI.sheet||!el?.isConnected||
+     !el.closest('.day-plan .habit-minimum')||event?.detail>1||staleDayAction())return;
+  var slot=currentWindow(T(),nowHM()),limits=dayLimits(),goal=window.CYCLE?.dayFocus?.();
+  if(slot?.minutes!==5||slot.until||!goal||goal.id!==el.dataset.goal||!goal.link_habit_ids?.includes(id)||
+     limits&&+limits.available<=+limits.rest||PlanBudget.error||PlanBudget.calendarError){
+    render();toast('План изменился. Проверь его перед отметкой.');return;
+  }
+  return applyHabitMinimum(v,findHabit(id),goal,function(){
+    return document.querySelector('.day-plan [data-a="dayMinimum"]');
+  });
+}
 function todayView(){
   var goal=window.CYCLE?.dayFocus?.(),focusIds=goal?.link_task_ids||[];
   var today=T(),clock=nowHM(),slot=currentWindow(today,clock),nowMin=slot?.minutes||null;
@@ -2364,13 +2386,17 @@ function todayView(){
   var budgetText=until?'<span data-window-left="'+p.budget+'">'+p.budget+'</span>':p.budget;
   var out='<div class="top"><div><div class="date">'+fmtLong(today)+'</div><h1 class="dh">Сегодня</h1></div>'+(isPC()?'':'<button class="iconbtn" data-a="settings" aria-label="Настройки">'+I('gear')+'</button>')+'</div>';
   out+=taskModeNav()+quickForm()+(window.GROWTH?.todayPractice?.()||'');
-  var linked=goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
+  var light=!until&&nowMin===5,canPick=until||p.next&&!p.future&&p.budget!==undefined;
+  var fallback=p.capacity!==0&&(light||!canPick)?dayMinimum(goal):'';
+  var minimum=light&&fallback;
+  var linked=!minimum&&goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
   var resume=linked?'<div class="habit-return"><button class="habit-link" data-a="habOpen" data-id="'+esc(linked.id)+'">'+esc(linked.name)+'</button>'+resumeHabit(linked,goal)+'</div>':'';
-  var option=!linked&&optionalGoalStep(goal,p);
-  var heading=option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
+  var option=!minimum&&!linked&&optionalGoalStep(goal,p);
+  var heading=minimum&&!p.next?'Запасной шаг':option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
   out+='<section class="day-plan"'+(until?' data-window-clock="'+clock+'"':'')+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
   out+=nextChoiceNote(p,selected,today);
-  if(until||p.next&&!p.future&&p.budget!==undefined)out+=stepPicker(until?null:nowMin,until);
+  if(canPick)out+=stepPicker(until?null:nowMin,until);
+  else if(fallback||light)out+='<div class="step-picker"><button type="button" data-a="stepWindow" data-v="5" aria-pressed="'+light+'">'+(light?'Сбросить режим «Мало сил»':'Мало сил · запасной шаг')+'</button></div>';
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
     var due=p.next.deadline_date,urgent=due&&due<=today,outside=p.next.due_date!==today;
@@ -2401,6 +2427,8 @@ function todayView(){
     else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
+  }else if(minimum){
+    out+=minimum;
   }else if(linked){
     out+=resume;
   }else if(option){
@@ -2415,6 +2443,7 @@ function todayView(){
   }else{
     out+='<p class="day-next">Сегодня нет открытых задач в плане.</p><div class="day-actions"><button class="btn2" data-a="go" data-v="inbox">Разобрать входящие</button></div>';
   }
+  if(p.next&&minimum)out+=minimum;
   if(p.capacity!==null)out+='<p class="gh">На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.</p>';
   if(PlanBudget.error||PlanBudget.calendarError)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
   out+=dayOverlap(p.overlap)+dayLoad(p,focusIds)+'</section>'+dayLinks(p,today);
@@ -2843,17 +2872,18 @@ function minimumGoals(){
   var data=window.GROWTH?.data();
   return data?.ok?data.goals.filter(function(g){return g.owner===ME&&g.status==='active'&&g.link_habit_ids?.length;}):[];
 }
-function pendingMinimum(h,goals){
+function pendingMinimum(h,goals,today){
   return goals.map(function(g){
     if(!g.link_habit_ids.includes(h.id))return '';
     var step=habitReturnState(h,g)?.step;
     if(!step?.minimum||step.mark&&step.mark!=='small')return '';
     var small=step.mark==='small',label=small?'Отменить минимум':'Сделал минимум';
     return '<div class="habit-minimum" role="group" aria-label="Запасной шаг · '+esc(g.title)+'">'+
+      (today?'<button type="button" class="day-goal" data-a="habOpen" data-id="'+esc(h.id)+'">'+esc(h.name)+'</button>':'')+
       '<div class="growth-note">Недельная проверка · '+esc(g.title)+'</div>'+
       '<div>'+(small?'Минимум отмечен: ':'Если мало сил: ')+'<b>'+esc(step.minimum)+'</b></div>'+
-      '<div class="growth-note">Только на этом устройстве. Счётчик привычки не изменится.</div>'+
-      '<button type="button" class="btn2" data-a="pendingMinimum" data-id="'+esc(h.id)+'" data-goal="'+esc(g.id)+
+      '<div class="growth-note">'+(today&&!small?'Время шага не оценено. ':'')+'Только на этом устройстве. Счётчик привычки не изменится.</div>'+
+      '<button type="button" class="btn2" data-a="'+(today?'dayMinimum':'pendingMinimum')+'" data-id="'+esc(h.id)+'" data-goal="'+esc(g.id)+
       '" data-v="'+esc(JSON.stringify(step))+'" aria-label="'+label+': '+esc(step.minimum)+'">'+label+'</button></div>';
   }).join('');
 }
@@ -5448,6 +5478,7 @@ var A={
   go:function(v){UI.view=v;if(v==='tasks'){UI.filter='all';UI.tasksMode='today';UI.taskQuery='';}UI.sel=null;render();try{window.scrollTo(0,0);}catch(e){}},
   habitHelp:function(){UI.habitHelp=!UI.habitHelp;render();},
   habitLegend:function(){UI.habitLegend=!UI.habitLegend;render();},
+  dayMinimum:recordDayMinimum,
   pendingMinimum:recordPendingMinimum,
   habitAddToday:addPendingHabit,
   habitMore:function(){if(UI.view==='habits'){UI.habitLimit+=10;render();}},
