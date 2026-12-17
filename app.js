@@ -1897,8 +1897,39 @@ function ownCarry(t,day){
     (!t.list_id||listOf(t)&&!isShared(listOf(t))&&!hiddenTask(t))&&(!t.recur||t.recur==='none')&&
     t.due_date&&t.due_date<day&&(!t.deadline_date||t.deadline_date>day);
 }
+// Compile once per search, not per task. A yearless date also finds past plans.
+var searchDatePattern=new RegExp(String.raw`(^|\s)(?:(план|срок)\s*:?\s+(?:на\s+)?(вчера|сегодня|завтра|послезавтра|прош[её]л)|без\s+(плана|срока)|(?:(план|срок)\s*:?\s+(?:на\s+)?)?(\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2}|${quickNamedDate})|([01]?\d|2[0-3]):([0-5]\d))(?=\s|$)`,'giu');
+function taskSearch(query,dates){
+  var today=T(),checks=[];
+  var words=query.toLowerCase().replace(/\s+/g,' ').replace(searchDatePattern,function(all,sep,key,relative,missing,field,date,hour,minute){
+    var column=(key||field||missing||'').startsWith('план')?'due_date':'deadline_date';
+    if(missing)checks.push(function(t){return !t[column];});
+    else if(relative){
+      if(/^прош/.test(relative)){
+        if(key!=='срок')return all;
+        checks.push(function(t){return !t.done&&t.deadline_date&&t.deadline_date<today;});
+      }else{
+        var target=addDays(today,['вчера','сегодня','завтра','послезавтра'].indexOf(relative)-1);
+        checks.push(function(t){return t[column]===target;});
+      }
+    }else if(hour){
+      var time=pad(+hour)+':'+minute;
+      checks.push(function(t){return (t.due_time||'').slice(0,5)===time||DAYPLAN.match(t,all);});
+    }else{
+      var parts=date.replace(/ года$/,'').split(/[.\s]+/);
+      var month=quickMonths.indexOf(parts[1])+1||+parts[1];
+      var suffix=parts.length===1?date:(parts[2]||'')+'-'+pad(month)+'-'+pad(+parts[0]);
+      checks.push(function(t){
+        if(field)return (t[column]||'').endsWith(suffix);
+        return (t.due_date||'').endsWith(suffix)||(t.deadline_date||'').endsWith(suffix)||DAYPLAN.match(t,date);
+      });
+    }
+    return ' ';
+  }).trim();
+  return function(t){return checks.every(function(check){return check(t);})&&(!words||(dates?deadlineMatches(t,words,dates):DAYPLAN.match(t,words)));};
+}
 function foldMatches(list){
-  return list.items.filter(function(t){return DAYPLAN.match(t,list.query);});
+  return list.items.filter(taskSearch(list.query));
 }
 function carryScope(el){
   return el?.closest('#carry-results')?dayFoldState().carryList:PlanBudget;
@@ -2010,7 +2041,7 @@ function dayFold(key,label,items,group){
   if(!list||list.day!==T())list=state[prop]={day:T(),limit:12,query:''};
   list.items=items;list.group=group;
   var search=items.length>8||list.query?'<div class="search">'+I('search')+
-    FORMUI.line('id="'+id+'" role="searchbox" placeholder="Найти в разделе" aria-label="Поиск: '+label+'"',list.query)+clearSearchButton(id,list.query)+'</div>':'';
+    FORMUI.line('id="'+id+'" role="searchbox" placeholder="Текст или план 15.12" aria-description="Можно указать дату плана, срок или время вместе со словами." aria-label="Поиск: '+label+'"',list.query)+clearSearchButton(id,list.query)+'</div>':'';
   return '<details class="day-fold" data-day-fold="'+key+'"'+(state[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
     (key==='upcoming'?'<p class="gh">Срок в ближайшие 7 дней, а день не выбран или стоит после срока.</p>':'')+search+'<div id="'+key+'-results">'+foldResults(key,list)+'</div></details>';
 }
@@ -2036,10 +2067,7 @@ function deadlineRows(list){
   }
   var filters=list.scope!=='all'||now.length&&past.length||urgent.length&&urgent.length<all.length?
     '<div class="day-actions" role="group" aria-label="Сроки вне плана">'+chip('all','Все')+chip('today','Сегодня')+chip('past','Просрочено')+chip('urgent','Срочно')+'</div>':'';
-  var rows=groups[list.scope].filter(function(t){
-    if(!query)return true;
-    return deadlineMatches(t,query,list.dates);
-  });
+  var rows=query?groups[list.scope].filter(taskSearch(query,list.dates)):groups[list.scope];
   // Keep the suggested action and both sides of today's date in the first screenful.
   var first=new Set([rows.find(function(t){return t.id===list.next;}),
     rows.find(function(t){return t.deadline_date===day;}),rows.find(function(t){return t.deadline_date<day;})]);
@@ -2066,13 +2094,13 @@ function deadlineSection(p,today,calendar){
   if(items.length<=8&&!list.query&&list.scope==='all'&&list.limit===list.initial){
     return title+items.map(function(t){return taskRow(t,'deadline');}).join('');
   }
-  return title+'<div class="search">'+I('search')+FORMUI.line('id="deadlines-q" role="searchbox" placeholder="Найти среди сроков" aria-label="Поиск по срокам вне плана"',list.query)+
+  return title+'<div class="search">'+I('search')+FORMUI.line('id="deadlines-q" role="searchbox" placeholder="Текст, дата или без плана" aria-label="Поиск по срокам вне плана"',list.query)+
     clearSearchButton('deadlines-q',list.query)+'</div><div id="deadlines-results">'+deadlineRows(list)+'</div>';
 }
 function plannedRows(list){
-  var query=list.query.trim(),matches=[],timed=[];
+  var query=list.query.trim(),matches=[],timed=[],matchesQuery=taskSearch(query);
   list.items.forEach(function(t){
-    if(!query||DAYPLAN.match(t,query))matches.push(t);
+    if(!query||matchesQuery(t))matches.push(t);
     else if(t.due_time||t.deadline_date&&t.deadline_date<=list.day)timed.push(t);
   });
   // Сохраняем исходный порядок. Важные строки не прячем за кнопкой раскрытия.
@@ -2099,7 +2127,7 @@ function planSection(p,today){
   if(!list||list.day!==today)list=state.plannedList={day:today,limit:12,query:''};
   list.items=p.planned;list.next=p.next?.id;
   var search=p.planned.length>8||list.query?'<div class="search">'+I('search')+
-    FORMUI.line('id="planned-q" role="searchbox" placeholder="Найти в плане" aria-label="Поиск в плане на сегодня"',list.query)+clearSearchButton('planned-q',list.query)+'</div>':'';
+    FORMUI.line('id="planned-q" role="searchbox" placeholder="Текст, время, срок завтра" aria-label="Поиск в плане на сегодня"',list.query)+clearSearchButton('planned-q',list.query)+'</div>':'';
   return sec('План на сегодня',String(p.planned.length))+search+'<div id="planned-results">'+plannedRows(list)+'</div>';
 }
 function shortPlanAvailable(){
@@ -2218,7 +2246,7 @@ function taskPage(items,g,label){
 }
 function taskMatches(ts){
   var query=UI.taskQuery.trim();
-  var ms=ts.filter(function(t){return DAYPLAN.match(t,query);}).sort(sorter);
+  var ms=ts.filter(taskSearch(query)).sort(sorter);
   return sec('Результаты',String(ms.length))+(ms.length?taskPage(ms,'search','Результаты'):'<p class="empty">Ничего не найдено.</p>');
 }
 function tasksView(){
@@ -2233,7 +2261,7 @@ function tasksView(){
     });
   }
   out+=taskModeNav()+quickForm()+filterChips();
-  out+='<div class="search">'+I('search')+FORMUI.line('id="task-q" role="searchbox" placeholder="Найти задачу" aria-label="Поиск по задачам"',UI.taskQuery)+clearSearchButton('task-q',UI.taskQuery)+'</div>';
+  out+='<div class="search">'+I('search')+FORMUI.line('id="task-q" role="searchbox" placeholder="Текст или срок завтра" aria-description="Поиск по тексту, времени, дню плана или сроку. Например: без плана, срок прошёл, демо 9:30." aria-label="Поиск по задачам"',UI.taskQuery)+clearSearchButton('task-q',UI.taskQuery)+'</div>';
   return out+'<div id="task-results">'+taskResults(fl)+'</div>';
 }
 function taskResults(fl){
@@ -2266,7 +2294,7 @@ function taskResults(fl){
 }
 function inboxResults(personal){
   var today=T(),query=UI.inboxQuery.trim(),h='';
-  var rows=query?personal.filter(function(t){return DAYPLAN.match(t,query);}):personal;
+  var rows=query?personal.filter(taskSearch(query)):personal;
   if(!rows.length)return '<div class="empty" role="status">'+(query?'Ничего не найдено. Измени запрос или очисти поиск.':'Новых записей нет. Добавь название, а день и список выбери позже.')+'</div>';
   rows.sort(function(a,b){
     var x=a.deadline_date||'9',y=b.deadline_date||'9';
@@ -2283,7 +2311,7 @@ function inboxView(){
   var inc=inbox(),out=sent(),personal=personalInbox();
   var h='<div class="top"><div><div class="date">'+fmtLong(T())+'</div><h1 class="dh">Входящие</h1></div></div>';
   h+=quickForm()+sec('Личные · без списка и плана',String(personal.length));
-  if(personal.length>8||UI.inboxQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="inbox-q" role="searchbox" placeholder="Найти во входящих" aria-label="Поиск по личным входящим"',UI.inboxQuery)+clearSearchButton('inbox-q',UI.inboxQuery)+'</div>';
+  if(personal.length>8||UI.inboxQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="inbox-q" role="searchbox" placeholder="Текст, срок или без срока" aria-label="Поиск по личным входящим"',UI.inboxQuery)+clearSearchButton('inbox-q',UI.inboxQuery)+'</div>';
   h+='<div id="inbox-results">'+inboxResults(personal)+'</div>';
   if(inc.length)h+=sec('Прислали тебе',String(inc.length));
   inc.forEach(function(t){h+='<div class="task"><div class="tb" style="padding-left:0"><span class="tt">'+esc(t.title)+'</span><span class="meta"><span>'+I('users')+'от '+esc(pname(t.owner))+'</span>'+(t.due_date?'<span class="tm">'+dayWord(t.due_date)+(t.due_time?' в '+t.due_time:'')+'</span>':'')+'</span><span class="row2" style="margin-top:8px;max-width:360px"><button class="btn" style="height:40px" data-a="accept" data-id="'+t.id+'">Принять</button><button class="btn2" data-a="decline" data-id="'+t.id+'">Отклонить</button><button class="btn2" data-a="open" data-id="'+t.id+'">Открыть</button></span></div></div>';});
@@ -4915,7 +4943,7 @@ var A={
     var t=findTask(id),day=T(),scope=carryScope(el),state=scope?.review;
     if(!state||state.day!==day||state.skipped.has(id)||!ownCarry(t,day)||event?.detail>1||
        !el?.isConnected||el!==document.querySelector(scope===PlanBudget?'.day-review:not([data-found]) [data-a="carryDone"]':'#carry-results .day-review [data-a="carryDone"]')||
-       state.ids&&(!state.ids.has(id)||!DAYPLAN.match(t,scope.query))||
+       state.ids&&(!state.ids.has(id)||!taskSearch(scope.query)(t))||
        el.dataset.id!==id||el.dataset.rev!==(t.action_revision||''))return;
     if(v)return A.daySubDone(v,id,el,event);
     if(!(t.subs||[]).every(function(x){return x.done;}))return;
