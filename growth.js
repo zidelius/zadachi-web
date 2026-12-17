@@ -678,7 +678,7 @@
   function goalCard(g){
     var value=+g.current_value||0,target=+g.target_value||1,percent=Math.max(0,Math.min(100,value/target*100));
     return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(value)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
-      measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
+      measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal&&!periodGoal.source?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal&&!periodGoal.source?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
   var goalSearch='',goalLimit=6,goalTarget='';
   function revealGoal(id){
@@ -931,10 +931,11 @@
   // This token stays in site-nav memory; no goal identifier is written to browser history.
   function growthNavState(){
     if(UI.tab==='review'&&journalStep)return {tab:'review',day:journalStep.day,today:journalStep.today,period:period};
+    if(UI.tab==='goals'&&periodGoal?.source)return {tab:'linked',id:periodGoal.id,source:periodGoal.source};
     return UI.tab==='goals'&&periodGoal?{tab:'goals',id:periodGoal.id,period:period}:UI.tab;
   }
   function restoreGrowthNav(s){
-    var from=periodGoal?.id,origin=journalStep?.day;
+    var from=periodGoal?.source?null:periodGoal?.id,origin=journalStep?.day;
     periodGoal=null;
     if(s?.tab==='review'&&['day','week','month'].includes(s.period)&&realDay(s.day)&&s.today===T()){
       if(period!==s.period){resetDays();resetPeriodGoals();period=s.period;}
@@ -949,6 +950,9 @@
     if(s==='review'&&origin)queueMicrotask(function(){
       if(X.UI.view==='growth'&&UI.tab==='review'&&!journalStep)focusJournalStep(origin);
     });
+    if(s?.tab==='linked'&&typeof s.source?.restore==='function'){
+      UI.tab='goals';periodGoal={id:s.id,source:s.source};return;
+    }
     if(s?.tab==='goals'&&['day','week','month'].includes(s.period)&&G.goals.some(function(g){return g.id===s.id&&g.owner===X.ME;})){
       if(period!==s.period)resetPeriodGoals();
       period=s.period;UI.tab='goals';periodGoal={id:s.id,limit:4};return;
@@ -963,13 +967,22 @@
     var el=target||document.querySelector('.period-goals h2');
     if(el){if(!target)el.tabIndex=-1;el.focus({preventScroll:true});el.scrollIntoView?.({block:'center'});}
   }
+  function openSourceGoal(id,source){
+    if(G.saving||!G.ok||!sameGrowthUser(X.ME)||!G.goals.some(function(g){return g.id===id&&g.owner===X.ME&&g.status!=='archived';}))return;
+    leaveJournalStep();periodGoal={id:id,source:source};UI.tab='goals';
+    X.UI.sheet=null;A.go('growth');
+    var back=document.querySelector('[data-a="grSourceBack"]');
+    back?.focus({preventScroll:true});back?.scrollIntoView?.({block:'start'});
+  }
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
-    return '<div class="growth-actions">'+button('grPeriodBack','К итогам за '+periodName())+'</div>'+
+    var source=periodGoal.source;
+    var back=source?button('grSourceBack',source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
   function periodHistory(g){
-    if(!periodGoal||periodGoal.id!==g.id||UI.tab!=='goals')return '';
+    if(!periodGoal||periodGoal.source||periodGoal.id!==g.id||UI.tab!=='goals')return '';
     if(periodDay!==T()){periodDay=T();periodGoal.limit=4;periodChanged=false;periodLimit=6;}
     var data=reviewJournal(periodStart(T()),T());
     var rows=(data.rows||[]).filter(function(m){return m.goal_id===g.id;});
@@ -987,7 +1000,7 @@
     });
   }
   function periodPractice(g){
-    if(!periodGoal||periodGoal.id!==g.id||UI.tab!=='goals')return '';
+    if(!periodGoal||periodGoal.source||periodGoal.id!==g.id||UI.tab!=='goals')return '';
     var day=T(),rows=periodSessions(periodStart(day),day,g.id);
     if(!rows.length)return '';
     var limit=periodGoal.sessions||3,left=rows.length-limit;
@@ -1662,6 +1675,20 @@
       var back=document.querySelector('[data-a="grPeriodBack"]');
       back?.focus({preventScroll:true});back?.scrollIntoView?.({block:'start'});
     },
+    grSourceBack:function(){
+      var source=periodGoal?.source;
+      if(!source||G.saving||UI.tab!=='goals'||!sameGrowthUser(X.ME))return;
+      var id=periodGoal.id;
+      if(!source.restore())return;
+      if(X.UI.view!=='growth')periodGoal=null;
+      var target=Array.from(document.querySelectorAll('[data-a="sourceGoal"]')).find(function(el){
+        return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id;
+      });
+      if(target){
+        var fold=target.closest('details');if(fold)fold.open=true;
+        target.focus({preventScroll:true});target.scrollIntoView?.({block:'nearest'});
+      }
+    },
     grPeriodBack:function(){
       if(!periodGoal||G.saving)return;
       var id=periodGoal.id;periodGoal=null;UI.tab='review';window.SITENAV?.returning();X.render();
@@ -2031,7 +2058,7 @@
       readGoalPending(user,epoch).then(function(p){if(sameGrowthUser(user,epoch)&&old!==p?.id)X.render();}).catch(function(){});
     }
   });
-  window.GROWTH={intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
+  window.GROWTH={leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
     data:function(){return G.user===X.ME?{goals:G.goals.slice(),sessions:G.sessions.slice(),checkins:G.checkins.slice(),ok:G.ok,error:G.error}:{goals:[],sessions:[],checkins:[],ok:false,error:''};},
     helpers:{realDay:realDay,validateGoal:validateGoal,reviewData:reviewData,nextStep:nextStep}};
   if(X.ME&&X.D.profiles.length)load().then(X.render);
