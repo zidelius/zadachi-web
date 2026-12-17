@@ -4487,7 +4487,7 @@ function refreshHabitMatches(s){
 function habitForm(d){
   var h=d._draft&&!d.id?'<div class="sum"><span>Черновик привычки восстановлен</span><button class="link" data-a="habitDraftClear">Начать заново</button></div>':'';
   h+=FORMUI.line('class="fld" id="d-name" placeholder="Название привычки" aria-label="Название"',d.name);
-  if(!d.id)h+='<div id="habit-matches"></div>';
+  if(!d.id)h+='<div id="habit-draft-warning" hidden><p class="gh" role="alert"></p><button type="button" class="link" data-a="habitDraftLeave">Закрыть без сохранения изменений</button></div><div id="habit-matches"></div>';
   h+='<div><div class="gl">Значок</div><div class="icons">'+HICONS.map(function(n){return '<button class="'+(n===d.icon?'on':'')+'" data-a="set" data-k="icon" data-v="'+n+'" aria-label="Значок '+n+'">'+I(n)+'</button>';}).join('')+'</div></div>';
   h+='<div><div class="gl">Цвет</div>'+colorChips(d.color,'color',COLORS)+'</div>';
   h+=chips('Сколько раз в день',[1,2,3,4,5,8,10].map(function(x){return[x,x+' '+plural(x,'раз','раза','раз')];}),d.target,'target','',customChip('target',d.target,[1,2,3,4,5,8,10],'раз'));
@@ -5056,8 +5056,8 @@ function bindSheet(){
   });
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
-  if(s.type==='habit-edit'&&!s.id)refreshHabitMatches(s);
-  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-name'&&s.type==='habit-edit'&&!s.id)refreshHabitMatches(s);if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&(p[0]==='d-estimate'||p[0]==='d-steps'))refreshStepEstimate(s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  if(s.type==='habit-edit'&&!s.id){refreshHabitMatches(s);storeHabitDraft(s,'auto');}
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-name'&&s.type==='habit-edit'&&!s.id){refreshHabitMatches(s);storeHabitDraft(s,'auto');}if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&(p[0]==='d-estimate'||p[0]==='d-steps'))refreshStepEstimate(s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var count=root.querySelector('#past-count');
   if(count)count.addEventListener('input',function(){
     if(s.busy)return;
@@ -5228,9 +5228,44 @@ function bindDetailForms(scope){
 function refreshKeep(sel){if(UI.sheet){renderSheet();}var n=document.querySelector((UI.sheet?'#sheet ':'#app ')+sel);if(n)n.focus();}
 function closeSheet(){UI.sheet=null;renderSheet();}
 function draftKey(type){return (type==='habit-edit'?'zadachi-habit-draft-':'zadachi-draft-')+ME;}
-function clearDraft(type){
-  if(type!=='habit-edit')return saveLocalDraft('task',null);
-  try{localStorage.removeItem(draftKey(type));}catch(e){}
+function clearDraft(){return saveLocalDraft('task',null);}
+var habitDraftBases=new WeakMap();
+function habitDraftText(s){
+  var c=Object.assign({},s);delete c._draft;
+  return JSON.stringify(c);
+}
+function habitDraftWarning(s,message){
+  var box=UI.sheet===s&&document.getElementById('habit-draft-warning');
+  if(box){
+    box.hidden=!message;
+    box.querySelector('p').textContent=message||'';
+  }
+  return !message;
+}
+function storeHabitDraft(s,mode){
+  var base=habitDraftBases.get(s);
+  if(!base||base.owner!==ME||s.id||taskSaving.has(s))return false;
+  try{
+    var key=draftKey('habit-edit'),text=habitDraftText(s),raw=localStorage.getItem(key);
+    if(base.unreadable){
+      habitDraftWarning(s,'Не удалось прочитать черновик. Новые изменения не сохраняются на устройстве.');
+      return mode==='submit';
+    }
+    if(raw!==base.raw){
+      return habitDraftWarning(s,'Черновик изменился или недоступен. Эта версия не записана. Чтобы увидеть сохранённую, закрой форму и открой её снова.');
+    }
+    var empty=text===base.empty&&!s._newId;
+    if(mode==='clear'||empty){
+      if(raw!==null)localStorage.removeItem(key);
+      base.raw=null;
+    }else if(mode!=='auto'||text!==raw){
+      localStorage.setItem(key,text);base.raw=text;
+    }
+    return habitDraftWarning(s,'');
+  }catch(e){
+    habitDraftWarning(s,'Черновик не сохранён на устройстве. Проверь доступное место и повтори попытку.');
+    return mode==='submit';
+  }
 }
 function taskDraft(){var d=DraftLocal.task;return d&&d.type==='task-edit'&&!d.id?JSON.parse(JSON.stringify(d)):null;}
 function saveDraft(quiet){
@@ -5248,15 +5283,12 @@ function saveDraft(quiet){
     if(!quiet)stored.then(function(ok){if(ok&&currentSession(owner,epoch))toast('Черновик сохранён, откроется при следующей новой задаче');});
     return stored;
   }
-  if(s.type!=='habit-edit'||!(s.name||'').trim())return;
-  try{
-    var c=JSON.parse(JSON.stringify(s));delete c._draft;
-    localStorage.setItem(draftKey(s.type),JSON.stringify(c));
-    if(!quiet)toast('Черновик привычки сохранён');
-    return true;
-  }catch(e){return false;}
+  if(s.type!=='habit-edit')return;
+  var ok=storeHabitDraft(s,'save');
+  if(ok&&!quiet&&habitDraftBases.get(s).raw)toast('Черновик привычки сохранён');
+  return ok;
 }
-function userClose(){var s=UI.sheet;if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
+function userClose(){var s=UI.sheet;if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}if(saveDraft()===false){document.getElementById('habit-draft-warning')?.scrollIntoView?.({block:'center'});return;}closeSheet();}
 function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='none';
   d.due_date=df.date==='today'?t:df.date==='tomorrow'?addDays(t,1):null;
   if(d.due_date&&df.time==='fixed')d.due_time=df.at||'09:00';else if(d.due_date&&df.time==='next'){var hh=new Date().getHours()+1;d.due_time=hh<=23?pad(hh)+':00':null;}else d.due_time=null;
@@ -5358,10 +5390,13 @@ async function moveTask(id,date,retime){
 }
 var taskSaving=new WeakSet(),habitChanging=new Set();
 function startHabit(){
-  var draft=null;
-  try{draft=JSON.parse(localStorage.getItem(draftKey('habit-edit'))||'null');}catch(e){}
+  var draft=null,raw=null,unreadable=false;
+  try{raw=localStorage.getItem(draftKey('habit-edit'));draft=JSON.parse(raw);}
+  catch(e){unreadable=true;}
+  var empty={type:'habit-edit',name:'',icon:'book',color:COLORS[D.habits.length%COLORS.length],target:1,dmode:'all',days:[],remind:null,times:[],remind_every:0};
   if(draft&&draft.type==='habit-edit'&&!draft.id){draft._draft=true;UI.sheet=draft;}
-  else UI.sheet={type:'habit-edit',name:'',icon:'book',color:COLORS[D.habits.length%COLORS.length],target:1,dmode:'all',days:[],remind:null,times:[],remind_every:0};
+  else{UI.sheet=empty;if(raw!==null)unreadable=true;}
+  habitDraftBases.set(UI.sheet,{owner:ME,raw:raw,empty:habitDraftText(empty),unreadable:unreadable});
   renderSheet(true);
 }
 async function saveHabit(confirmation){
@@ -5380,7 +5415,10 @@ async function saveHabit(confirmation){
   var tms=reminderTimes(s.times||[]),editing=!!s.id;
   var f={name:s.name.trim(),icon:s.icon,color:s.color,target:+s.target||1,days:days,remind:tms[0]||null,remind_at:tms.slice(1),remind_every:tms.length?(+s.remind_every||0):0};
   var id=s.id||s._newId||(s._newId=crypto.randomUUID());
-  if(!editing)saveDraft(true);
+  if(!editing&&!storeHabitDraft(s,'submit')){
+    document.getElementById('habit-draft-warning')?.scrollIntoView?.({block:'center'});
+    toast('Проверь черновик. Привычка не отправлена.');return false;
+  }
   taskSaving.add(s);renderSheet();
   try{
     var row;
@@ -5397,9 +5435,12 @@ async function saveHabit(confirmation){
     rememberDuringLoad('habits',id,row);
     var current=findHabit(id);if(current)Object.assign(current,row);else D.habits.push(row);
     if(!editing){
-      var draft;
-      try{draft=JSON.parse(localStorage.getItem(draftKey('habit-edit'))||'null');}catch(e){}
-      if(draft&&draft._newId===id)clearDraft('habit-edit');
+      var base=habitDraftBases.get(s),key=draftKey('habit-edit');
+      try{
+        if(base&&!base.unreadable&&base.owner===owner&&base.raw===localStorage.getItem(key)){
+          localStorage.removeItem(key);habitDraftBases.delete(s);
+        }
+      }catch(e){}
       if(!Object.keys(f).every(function(k){return sameValue(row[k],f[k]);})){
         s.id=row.id;s.updated_at=row.updated_at;s.finished=row.finished;
         if(UI.sheet!==s){toast('Предыдущая версия привычки сохранилась. Открой её для редактирования.');render();return false;}
@@ -6156,7 +6197,14 @@ var A={
   },
   /* привычки */
   habNew:startHabit,
-  habitDraftClear:function(){clearDraft('habit-edit');startHabit();},
+  habitDraftClear:function(){
+    var s=UI.sheet;
+    if(s?.type==='habit-edit'&&!s.id&&storeHabitDraft(s,'clear'))startHabit();
+  },
+  habitDraftLeave:function(){
+    var s=UI.sheet,warning=document.getElementById('habit-draft-warning');
+    if(s?.type==='habit-edit'&&!s.id&&!taskSaving.has(s)&&warning&&!warning.hidden)closeSheet();
+  },
   habitMinimum:recordHabitMinimum,
   habOpen:function(v,id){UI.sheet={type:'habit',id:id,off:0};renderSheet(true);},
   habTap:async function(v,id){var h=findHabit(id),t=T();if(!h)return;if(h.paused||h.finished||h.started_on&&t<h.started_on||!sched(h,t)||!habitMarkKnown(h,t)){A.habOpen(v,id);return;}
