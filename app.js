@@ -2098,34 +2098,79 @@ function deadlineSection(p,today,calendar){
     clearSearchButton('deadlines-q',list.query)+'</div><div id="deadlines-results">'+deadlineRows(list)+'</div>';
 }
 function plannedRows(list){
-  var query=list.query.trim(),matches=[],timed=[],matchesQuery=taskSearch(query);
+  var query=list.query.trim(),matches=[],timed=[],matchesQuery=taskSearch(query),clock=nowHM();
+  function due(t){return t.deadline_date&&t.deadline_date<=list.day;}
   list.items.forEach(function(t){
     if(!query||matchesQuery(t))matches.push(t);
-    else if(t.due_time||t.deadline_date&&t.deadline_date<=list.day)timed.push(t);
+    else if(t.due_time||due(t))timed.push(t);
   });
-  // Сохраняем исходный порядок. Важные строки не прячем за кнопкой раскрытия.
-  var pinned=new Set(matches.filter(function(t){
-    return t.id===list.next||DAYPLAN.priority(t)>=2||t.due_time||t.deadline_date&&t.deadline_date<=list.day;
-  }));
-  var room=Math.max(0,list.limit-pinned.size);
-  var visible=matches.filter(function(t){
-    if(pinned.has(t))return true;
-    if(!room)return false;
-    room--;return true;
-  });
-  list.shown=visible.length;
-  var left=matches.length-visible.length;
+  // Keep the plan ranking. When almost every row has a time, reserve space for
+  // the current step, the nearest start, conflicts and urgent commitments.
+  var initial=12;
+  function page(items,limit,extra){
+    var pinned=[],before,after,deadline,urgent;
+    items.forEach(function(t){
+      if(t.due_time){
+        var time=t.due_time.slice(0,5);
+        if(time<=clock&&(!before||time>before.due_time.slice(0,5)))before=t;
+        if(time>clock&&(!after||time<after.due_time.slice(0,5)))after=t;
+      }
+      if(!deadline&&due(t))deadline=t;
+      if(!urgent&&DAYPLAN.priority(t)===3)urgent=t;
+      if(list.key.has(t.id)||DAYPLAN.priority(t)>=2||t.due_time||due(t))pinned.push(t);
+    });
+    if(extra)initial=Math.max(12,Math.min(extra,pinned.length));
+    var cap=Math.max(limit,Math.min(extra,pinned.length));
+    if(items.length<=cap)return items;
+    var chosen=new Set(items.filter(function(t){return list.key.has(t.id);}));
+    [deadline,urgent,before,after].forEach(function(t){if(t)chosen.add(t);});
+    function fill(rows){
+      for(var i=0;i<rows.length&&chosen.size<cap;i++)chosen.add(rows[i]);
+    }
+    fill(pinned);fill(items);
+    return items.filter(function(t){return chosen.has(t);});
+  }
   function rows(items){return items.map(function(t){return taskRow(t,'today');}).join('');}
+  function counts(items,showNext){
+    var fixed=0,deadlines=0,important=0,next='';
+    items.forEach(function(t){
+      if(t.due_time){
+        fixed++;
+        var time=t.due_time.slice(0,5);
+        if(time>clock&&(!next||time<next))next=time;
+      }
+      if(due(t))deadlines++;
+      if(DAYPLAN.priority(t)>=2)important++;
+    });
+    return [deadlines?'Срок сегодня или прошёл: '+deadlines:'',fixed?'Со временем: '+fixed:'',
+      showNext&&next?'Ближайшее в '+esc(next):'',important?'Высокий приоритет: '+important:''].filter(Boolean).join(' · ');
+  }
+  var visible=page(matches,list.limit,query?0:18),left=matches.length-visible.length;
+  var expanded=visible.length>initial;
+  list.shown=visible.length;
   var status=left?'Показано: '+visible.length+' из '+matches.length:matches.length?'Найдено: '+matches.length:'Совпадений нет';
-  return (query||left?'<p class="meta" role="status">'+status+'</p>':'')+
+  var info='';
+  if(left){
+    var seen=new Set(visible),summary=counts(matches.filter(function(t){return !seen.has(t);}));
+    if(summary)info='<p class="gh">Пока не показаны · '+summary+'</p>';
+  }
+  var out=(query||left?'<p class="meta" role="status">'+status+'</p>':'')+info+
     rows(visible)+(left?'<button type="button" class="btn2" data-a="morePlanned">Ещё '+Math.min(left,12)+'</button>':'')+
-    (timed.length?sec('Также по времени или сроку',String(timed.length))+rows(timed):'');
+    (expanded?'<button type="button" class="btn2" data-a="collapsePlanned">'+(query?'Свернуть результаты':'Свернуть план')+'</button>':'');
+  if(!timed.length)return out;
+  if(timed.length<=2&&matches.length)return out+sec('Также по времени или сроку',String(timed.length))+rows(timed);
+  var limit=list.outside||0,rest=timed.length-limit;
+  return out+'<section class="plan-outside"><p class="gh">Вне поиска · '+counts(timed,true)+'</p>'+
+    '<button type="button" class="btn2" data-a="plannedOutside" aria-expanded="'+!!limit+'">'+
+    (limit?'Свернуть':'Показать')+' вне поиска · '+timed.length+'</button>'+
+    (limit?rows(page(timed,limit,0))+(rest>0?'<button type="button" class="btn2" data-a="plannedOutside" data-v="more">Ещё '+Math.min(rest,12)+'</button>':''):'')+'</section>';
 }
 function planSection(p,today){
   var state=dayFoldState(),list=state.plannedList;
   if(!p.planned.length){state.plannedList=null;return '';}
   if(!list||list.day!==today)list=state.plannedList={day:today,limit:12,query:''};
-  list.items=p.planned;list.next=p.next?.id;
+  list.items=p.planned;
+  list.key=new Set([p.next,p.upcoming,p.laterDeadline,p.overlap?.first,p.overlap?.second].filter(Boolean).map(function(t){return t.id;}));
   var search=p.planned.length>8||list.query?'<div class="search">'+I('search')+
     FORMUI.line('id="planned-q" role="searchbox" placeholder="Текст, время, срок завтра" aria-label="Поиск в плане на сегодня"',list.query)+clearSearchButton('planned-q',list.query)+'</div>':'';
   return sec('План на сегодня',String(p.planned.length))+search+'<div id="planned-results">'+plannedRows(list)+'</div>';
@@ -3317,8 +3362,12 @@ function bindSearch(id,key,container,results,state){
     if(!input.isConnected)return;
     if(id==='carry-q'&&state.query!==input.value)state.review=null;
     if(id==='task-q')taskPages().search=taskPageSize;
+    if(id==='planned-q'){
+      if(!state.query.trim())state.unfiltered=state.limit;
+      state.limit=input.value.trim()?12:state.unfiltered||12;
+      state.outside=0;
+    }else if(state)state.limit=state.initial||12;
     (state||UI)[key]=input.value;
-    if(state)state.limit=state.initial||12;
     if(key==='inboxQuery')UI.inboxLimit=20;
     if(key==='archiveQuery')UI.archiveLimits={};
     if(key==='q')UI.notesLimit=15;
@@ -4897,12 +4946,32 @@ var A={
     var target=direction==='more'?box.querySelectorAll('.task [data-a="open"]')[start]:box.querySelector('[role="status"]');
     target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
   },
-  morePlanned:function(){
+  collapsePlanned:function(v,id,el){
+    if(!el?.isConnected||staleDayAction())return;
+    var list=dayFoldState().plannedList,box=document.getElementById('planned-results');
+    if(!box||!list||list.day!==T())return;
+    list.limit=12;box.innerHTML=plannedRows(list);
+    var target=box.querySelector('[data-a="morePlanned"]')||document.getElementById('planned-q');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  },
+  plannedOutside:function(v,id,el){
+    if(!el?.isConnected||staleDayAction())return;
+    var list=dayFoldState().plannedList;
+    if(!list||!list.query.trim()||list.day!==T())return;
+    list.outside=v==='more'?(list.outside||0)+12:list.outside?0:12;
+    A.morePlanned('outside');
+  },
+  morePlanned:function(v){
     if(staleDayAction())return;
     var list=dayFoldState().plannedList,box=document.getElementById('planned-results');
     if(!box||!list||list.day!==T())return;
     var shown=new Set(Array.from(box.querySelectorAll('[data-swipe]'),function(el){return el.dataset.swipe;}));
-    list.limit=list.shown+12;box.innerHTML=plannedRows(list);
+    if(v!=='outside')list.limit=list.shown+12;
+    box.innerHTML=plannedRows(list);
+    if(v==='outside'&&!list.outside){
+      var toggle=box.querySelector('[data-a="plannedOutside"]');
+      toggle?.focus({preventScroll:true});toggle?.scrollIntoView?.({block:'nearest'});return;
+    }
     var first=Array.from(box.querySelectorAll('[data-swipe]')).find(function(el){return !shown.has(el.dataset.swipe);});
     first?.querySelector('[data-a="open"]')?.focus({preventScroll:true});
     first?.scrollIntoView?.({block:'nearest'});
