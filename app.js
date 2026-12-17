@@ -955,6 +955,13 @@ function taskForecastView(t,mode){
   return text?'<span class="gh" data-task-forecast="'+mode+'" data-id="'+esc(t.id||'')+'">'+esc(text)+'</span>':'';
 }
 function refreshTaskForecast(){
+  document.querySelectorAll('[data-skip-forecast]').forEach(function(el){
+    var t=findTask(el.dataset.skipForecast),input=recurrenceInput(t),state=nextOccurrence;
+    if(!input||!state?.review||!state.plan||state.key!==recurrenceKey(t,input)||!skipAllowed(t,state)){
+      el.textContent='Расписание изменилось. Нужен новый расчёт.';return;
+    }
+    el.textContent=projectedReminder(t,state.plan);
+  });
   document.querySelectorAll('[data-as-signals]').forEach(function(el){
     var p=el.dataset.asSignals.split(':'),t=AS.msgs[+p[0]]?.tasks?.[+p[1]];
     if(t)el.querySelector('span').textContent=asSignalText(t);
@@ -4401,14 +4408,26 @@ function skipAllowed(t,state){
   if(t.recur==='hourly'&&(state.plan.day===T()&&state.plan.time<=nowHM()||SettingsState.pending.size))return false;
   return state.plan.day>t.due_date||t.recur==='hourly'&&state.plan.day===t.due_date;
 }
+function canLookAhead(t,state){
+  return skipAllowed(t,state)&&t.recur!=='hourly'&&t.due_date<T()&&state.plan.day===T()&&!state.review&&!state.saving;
+}
+function projectedReminder(t,row){
+  var text=taskForecast(Object.assign({},t,{due_date:row.day,due_time:t.recur==='hourly'?row.time:t.due_time}));
+  return text?'После переноса: '+text:'';
+}
+function skipForecast(t,row){
+  var text=projectedReminder(t,row);
+  return text?'<span data-skip-forecast="'+esc(t.id)+'">'+esc(text)+'</span>':'';
+}
 function skipControl(t,state){
   if(!skipAllowed(t,state))return '';
   var attrs=' data-id="'+esc(t.id)+'" data-v="'+state.serial+'"';
   if(state.saving)return '<span role="status">Обновляю план…</span>';
-  if(!state.review)return '<button type="button" class="btn2" data-a="skipReview"'+attrs+'>Пропустить без выполнения</button>';
+  if(!state.review)return '<button type="button" class="btn2" data-a="skipReview"'+attrs+'>'+(state.later?'Пропустить и сегодня':canLookAhead(t,state)?'Вернуться сегодня':'Пропустить без выполнения')+'</button>'+
+    (canLookAhead(t,state)?'<button type="button" class="btn2" data-a="laterOccurrence"'+attrs+'>Пропустить и сегодня…</button>':'');
   var row=state.plan;
   return '<div class="sum"><span>Пропустить план на '+esc(deadlineDate(t.due_date))+(t.due_time?' в '+esc(t.due_time.slice(0,5)):'')+
-    '? В истории не появится выполненное дело. Правило повтора сохранится.</span>'+
+    (state.later?' и сегодняшний повтор':'')+'? В истории не появится выполненное дело. Правило повтора сохранится.</span>'+skipForecast(t,row)+
     '<button type="button" class="btn" data-a="skipApply"'+attrs+'>Перейти на '+esc(deadlineDate(row.day))+(row.time?' в '+esc(row.time):'')+'</button>'+
     '<button type="button" class="btn2" data-a="skipCancel"'+attrs+'>Оставить как есть</button></div>';
 }
@@ -4418,7 +4437,10 @@ async function skipOccurrence(id,serial,action){
   if(!input||state.key!==recurrenceKey(t,input)||!skipAllowed(t,state)){
     paintOccurrence(id);toast('Расписание изменилось. Проверь следующий повтор заново.');return;
   }
-  if(action!=='apply'){state.review=action==='review';state.serial=++occurrenceSerial;paintOccurrence(id);return;}
+  if(action!=='apply'){
+    if(action==='cancel'&&state.later){state.plan=state.original;state.later=false;}
+    state.review=action==='review';state.serial=++occurrenceSerial;paintOccurrence(id);return;
+  }
   if(!state.review)return;
   var epoch=sessionEpoch,row=state.plan,s=UI.sheet;
   var change={due_date:row.day},undo={due_date:t.due_date};
@@ -4447,11 +4469,12 @@ function nextOccurrenceView(t,inner){
   else if(state?.failed){label='Повторить расчёт';body='Не удалось рассчитать повтор. Задача не изменена.';}
   else if(row){
     var time=row.time,quiet=taskQuietHint(time);
-    body='<b>Следующий план: '+esc(deadlineDate(row.day))+(time?' в '+esc(time):'')+'</b>'+
-      (state.review&&skipAllowed(t,state)?'':'<span>Если отметить выполнение '+esc(deadlineDate(state.day))+' в '+esc(state.at)+'.</span>')+
-      (row.day===state.day&&time&&time<state.at?'<span>Время следующего шага уже прошло.</span>':'')+
+    body='<b>'+(state.later?'Если пропустить и сегодня: ':'Следующий план: ')+esc(deadlineDate(row.day))+(time?' в '+esc(time):'')+'</b>'+
+      (state.later||state.review&&skipAllowed(t,state)?'':'<span>Если отметить выполнение '+esc(deadlineDate(state.day))+' в '+esc(state.at)+'.</span>')+
+      (row.day===state.day&&time&&time<nowHM()?'<span>Время следующего шага уже прошло.</span>':'')+
       (quiet?'<span>'+esc(quiet)+'</span>':'')+
       (t.subs?.some(function(s){return s.done;})?'<span>Для повтора отметки подзадач сбросятся.</span>':'');
+    if(state.laterFailed)body+='<span>Не удалось проверить дату с завтрашнего дня. План не изменён.</span>';
     label='Пересчитать';
   }
   var skip=skipControl(t,state);
@@ -4470,23 +4493,33 @@ function paintOccurrence(id){
     if(focused)(el.querySelector('[data-a="skipCancel"]')||el.querySelector('button:not(:disabled)')||el.querySelector('[role="status"]'))?.focus({preventScroll:true});
   });
 }
-async function previewOccurrence(id){
+async function previewOccurrence(id,laterSerial,source){
   var t=findTask(id),input=recurrenceInput(t);
   if(!input||staleDayAction())return;
   var key=recurrenceKey(t,input);
   if(nextOccurrence?.key===key&&nextOccurrence.busy)return;
-  var state=nextOccurrence={key:key,serial:++occurrenceSerial,day:T(),at:nowHM(),busy:true};
+  var previous=nextOccurrence,later=laterSerial!==undefined;
+  if(later&&(!previous||previous.key!==key||String(previous.serial)!==laterSerial||!canLookAhead(t,previous)))return;
+  var state=nextOccurrence={key:key,serial:++occurrenceSerial,day:T(),at:nowHM(),busy:true,later:later};
+  // Keep the original recurrence anchor. Only advance the calendar lower bound.
+  var floor=later?addDays(state.day,1):state.day;
+  if(later)state.original=previous.plan;
   paintOccurrence(id);
   try{
-    var plan=await q(sb.rpc('next_task_plan',Object.assign(input,{p_today:state.day,p_now:state.at})));
+    var plan=await q(sb.rpc('next_task_plan',Object.assign(input,{p_today:floor,p_now:state.at})));
     var day=plan?.due_date,time=plan?.due_time;
-    if(!asDay(day)||day<state.day||((input.p_task.due_time||input.p_task.recur==='hourly')&&!time)||time!=null&&!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(time))throw Error();
+    if(!asDay(day)||day<floor||((input.p_task.due_time||input.p_task.recur==='hourly')&&!time)||time!=null&&!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(time))throw Error();
     time=time?.slice(0,5)||'';
     if(input.p_task.recur==='hourly'&&day===state.day&&time<=state.at)throw Error();
     var task=input.p_task,fromDone=task.recur==='custom'&&task.rule?.unit==='day'&&task.rule.from==='done';
     if(fromDone?day<=state.day:day<task.due_date||day===task.due_date&&time<=(task.due_time||'').slice(0,5))throw Error();
+    if(later&&time!==(task.due_time||'').slice(0,5))throw Error();
     state.plan={day:day,time:time};
-  }catch(e){state.failed=true;}
+    if(later&&source?.isConnected&&nextOccurrence===state&&skipAllowed(t,state))state.review=true;
+  }catch(e){
+    if(later){state.plan=state.original;state.later=false;state.laterFailed=true;}
+    else state.failed=true;
+  }
   finally{state.busy=false;if(nextOccurrence===state)paintOccurrence(id);}
 }
 var expandedSteps=new Set();
@@ -6655,6 +6688,7 @@ var A={
   skipCancel:function(v,id){return skipOccurrence(id,v,'cancel');},
   skipApply:function(v,id){return skipOccurrence(id,v,'apply');},
   nextOccurrence:function(v,id){return previewOccurrence(id);},
+  laterOccurrence:function(v,id,el){if(el?.isConnected)return previewOccurrence(id,v,el.closest('[data-next-occurrence]'));},
   closeDetail:function(){UI.sel=null;render();},
   edit:function(v,id){var t=findTask(id),s=UI.sheet=Object.assign({type:'task-edit',tpl:null},JSON.parse(JSON.stringify(t)));s.recur_days=s.recur_days||[];s.remind_at=s.remind_at||[];s.rule=s.rule||{};
     if(s.recur==='days'){s.recur='custom';s.rule={unit:'week',every:1,days:s.recur_days.slice(),mode:'date',nth:1,wd:0,from:'date'};}
