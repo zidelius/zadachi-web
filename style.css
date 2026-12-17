@@ -644,6 +644,8 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .step-picker button{flex:1 0 auto;padding:6px 8px;min-height:44px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;font:inherit;font-size:13px;cursor:pointer}
 @media(max-width:410px){.step-picker button{flex:1 1 43%}}
 .step-picker button[aria-pressed=true]{color:var(--bg);background:var(--ink)}
+.day-choice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 10px;font-size:var(--text-label)}
+.day-choice .link{min-height:44px}
 .goal-origins{display:grid;min-width:0;gap:4px}
 .goal-origins summary{padding:12px 0;cursor:pointer;font-size:var(--text-label)}
 .goal-origins details .day-goal{width:100%;margin-bottom:4px}

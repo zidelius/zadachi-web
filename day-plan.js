@@ -69,7 +69,7 @@
     });
     return {plan:workload(planned,limits),outside:workload(outside,null),outsideRows:outside};
   }
-  function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
+  function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock,chosenId){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
     var rank=function(a,b){return compare(a,b,day,focus,stage);};
     var open=tasks.filter(function(t){return !t.done;});
@@ -90,8 +90,11 @@
     var ready=planned.filter(function(t){return !future(t);});
     var remaining=function(t){return toMinutes(t.due_time)+(minutes(t.estimate_min,1)||1)-toMinutes(clock);};
     var appointed=clock&&ready.find(function(t){return t.due_time&&remaining(t)>0;});
-    var next=deadline||appointed||ready[0]||later[0]||null;
-    var nextReason=deadline?'deadline':next?'planned':'empty';
+    var chosen=chosenId&&ready.find(function(t){return t.id===chosenId;});
+    var next=chosen||deadline||appointed||ready[0]||later[0]||null;
+    var alsoDue=chosen&&due.find(function(t){return t!==chosen&&!future(t);});
+    var alsoNow=chosen&&appointed!==chosen&&appointed!==alsoDue?appointed:null;
+    var nextReason=chosen?'chosen':deadline?'deadline':next?'planned':'empty';
     var windowMin=minutes(nowMinutes,1);
     var budget=windowMin===null?capacity:capacity===null?windowMin:Math.min(capacity,windowMin);
     var gap=later.length?toMinutes(later[0].due_time)-toMinutes(clock):null;
@@ -103,7 +106,7 @@
     else if(next&&!future(next)&&budget!==null&&(minutes(next.estimate_min,1)>budget||constrained&&minutes(next.estimate_min,1)===null)){
       // Do not suggest a smaller optional task in place of a hard deadline.
       // If nothing has a known fit, an unestimated step is possible, not a promise.
-      var smaller=deadline||appointed?null:(ready.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
+      var smaller=chosen||deadline||appointed?null:(ready.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
         ||ready.find(function(t){return minutes(t.estimate_min,1)===null;}));
       if(smaller) {
         next=smaller;
@@ -119,12 +122,12 @@
       if(nextReason==='review'||windowMin!==null)refreshIn=Math.max(1,gap-budget+1);
       else if(estimate!==null)refreshIn=Math.min(gap,Math.max(1,gap-estimate+1));
     }
-    if(appointed&&!deadline)refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
+    if(appointed&&(!deadline||chosen))refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
     var overlap=clock?firstOverlap(planned,toMinutes(clock)):null;
     if(overlap)refreshIn=Math.min(refreshIn??MAX_DAY,overlap.until-toMinutes(clock));
     var at=refreshIn===null?null:toMinutes(clock)+refreshIn;
     var refreshAt=at===null||at>=MAX_DAY?null:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
-    return {overlap:overlap,pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
+    return {alsoDue:next&&alsoDue||null,alsoNow:next&&alsoNow||null,overlap:overlap,pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
@@ -184,5 +187,5 @@
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
+  return {manualChoice:true,minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
 });
