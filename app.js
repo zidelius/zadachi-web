@@ -2982,7 +2982,7 @@ window.addEventListener('storage',function(e){if(e.key&&e.key.startsWith('zadach
 /* =================== Карточка задачи =================== */
 function detailHead(t){return '<div class="hd"><h3>'+(t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача')+'</h3><button class="iconbtn" data-a="closeDetail" aria-label="Закрыть">'+I('x')+'</button></div>';}
 // Same pure calendar function as completion. Never send titles, comments or ids.
-var nextOccurrence=null;
+var nextOccurrence=null,occurrenceSerial=0;
 function recurrenceInput(t){
   if(!t||!t.recur||t.recur==='none'||t.done||t.archived_at||!asDay(t.due_date)||
      !mineVisible(t)||hiddenTask(t)||['pending','declined','archived','done'].includes(t.status))return null;
@@ -3001,6 +3001,51 @@ function recurrenceInput(t){
 function recurrenceKey(t,input){
   return JSON.stringify([sessionEpoch,t.id,t.action_revision,T(),input]);
 }
+function skipAllowed(t,state){
+  if(!state?.plan||t.owner!==ME||t.assignee||t.deadline_date||t.list_id&&(!listOf(t)||isShared(listOf(t))))return false;
+  if((t.subs||[]).some(function(s){return s.done;}))return false;
+  if(t.recur==='custom'&&t.rule?.from==='done'&&(t.rule.unit||'day')==='day')return false;
+  if(t.recur==='hourly'&&(state.plan.day===T()&&state.plan.time<=nowHM()||SettingsState.pending.size))return false;
+  return state.plan.day>t.due_date||t.recur==='hourly'&&state.plan.day===t.due_date;
+}
+function skipControl(t,state){
+  if(!skipAllowed(t,state))return '';
+  var attrs=' data-id="'+esc(t.id)+'" data-v="'+state.serial+'"';
+  if(state.saving)return '<span role="status">Обновляю план…</span>';
+  if(!state.review)return '<button type="button" class="btn2" data-a="skipReview"'+attrs+'>Пропустить без выполнения</button>';
+  var row=state.plan;
+  return '<div class="sum"><span>Пропустить план на '+esc(deadlineDate(t.due_date))+(t.due_time?' в '+esc(t.due_time.slice(0,5)):'')+
+    '? В истории не появится выполненное дело. Правило повтора сохранится.</span>'+
+    '<button type="button" class="btn" data-a="skipApply"'+attrs+'>Перейти на '+esc(deadlineDate(row.day))+(row.time?' в '+esc(row.time):'')+'</button>'+
+    '<button type="button" class="btn2" data-a="skipCancel"'+attrs+'>Оставить как есть</button></div>';
+}
+async function skipOccurrence(id,serial,action){
+  var t=findTask(id),state=nextOccurrence,input=recurrenceInput(t);
+  if(!state||String(state.serial)!==serial||state.saving||TASK_WRITING.has(id)||TASK_MUTATING.has(id))return;
+  if(!input||state.key!==recurrenceKey(t,input)||!skipAllowed(t,state)){
+    paintOccurrence(id);toast('Расписание изменилось. Проверь следующий повтор заново.');return;
+  }
+  if(action!=='apply'){state.review=action==='review';state.serial=++occurrenceSerial;paintOccurrence(id);return;}
+  if(!state.review)return;
+  var epoch=sessionEpoch,row=state.plan,s=UI.sheet;
+  var change={due_date:row.day},undo={due_date:t.due_date};
+  if(t.recur==='hourly'){change.due_time=row.time;undo.due_time=t.due_time||null;}
+  // Keep the original day of month across February and leap years.
+  var anchor=Object.assign({},t.rule||{},anchoredRule(t,false));
+  if(!sameValue(anchor,t.rule||{})){change.rule=anchor;undo.rule=t.rule||{};}
+  state.saving=true;paintOccurrence(id);
+  var saved=await patchTask(id,change,{action_revision:t.action_revision||null,due_date:t.due_date,done:false});
+  state.saving=false;
+  if(epoch!==sessionEpoch)return;
+  if(!saved){state.review=false;paintOccurrence(id);return;}
+  var current=findTask(id);
+  if(!current||current.due_date!==row.day||!current.action_revision)return;
+  var rev=current.action_revision;
+  if(s===UI.sheet&&s?.type==='move'&&s.id===id)closeSheet();
+  toast('Без выполнения · план: '+deadlineDate(row.day)+(row.time?' в '+row.time:''),function(){
+    if(epoch===sessionEpoch)return patchTask(id,undo,{action_revision:rev,due_date:row.day,done:false});
+  });
+}
 function nextOccurrenceView(t,inner){
   var input=recurrenceInput(t);if(!input)return '';
   var state=nextOccurrence?.key===recurrenceKey(t,input)?nextOccurrence:null;
@@ -3010,14 +3055,15 @@ function nextOccurrenceView(t,inner){
   else if(row){
     var time=row.time,quiet=taskQuietHint(time);
     body='<b>Следующий план: '+esc(deadlineDate(row.day))+(time?' в '+esc(time):'')+'</b>'+
-      '<span>Если отметить выполнение '+esc(deadlineDate(state.day))+' в '+esc(state.at)+'.</span>'+
+      (state.review&&skipAllowed(t,state)?'':'<span>Если отметить выполнение '+esc(deadlineDate(state.day))+' в '+esc(state.at)+'.</span>')+
       (row.day===state.day&&time&&time<state.at?'<span>Время следующего шага уже прошло.</span>':'')+
       (quiet?'<span>'+esc(quiet)+'</span>':'')+
       (t.subs?.some(function(s){return s.done;})?'<span>Для повтора отметки подзадач сбросятся.</span>':'');
     label='Пересчитать';
   }
-  var content='<div role="status" tabindex="-1"'+(body?' class="sum"':'')+'>'+body+'</div>'+
-    '<button type="button" class="btn2" data-a="nextOccurrence" data-id="'+esc(t.id)+'"'+(state?.busy?' disabled':'')+'>'+label+'</button>';
+  var skip=skipControl(t,state);
+  var content='<div role="status" tabindex="-1"'+(body?' class="sum"':'')+'>'+body+'</div><div class="day-actions">'+
+    (skip&&(state.review||state.saving)?'':'<button type="button" class="btn2" data-a="nextOccurrence" data-id="'+esc(t.id)+'"'+(state?.busy?' disabled':'')+'>'+label+'</button>')+skip+'</div>';
   return inner?content:'<div data-next-occurrence="'+esc(t.id)+'">'+content+'</div>';
 }
 function paintOccurrence(id){
@@ -3028,7 +3074,7 @@ function paintOccurrence(id){
     var html=nextOccurrenceView(t,true);
     if(!html){el.remove();return;}
     el.innerHTML=html;
-    if(focused)el.querySelector('button:not(:disabled),[role="status"]')?.focus({preventScroll:true});
+    if(focused)(el.querySelector('[data-a="skipCancel"]')||el.querySelector('button:not(:disabled)')||el.querySelector('[role="status"]'))?.focus({preventScroll:true});
   });
 }
 async function previewOccurrence(id){
@@ -3036,7 +3082,7 @@ async function previewOccurrence(id){
   if(!input||staleDayAction())return;
   var key=recurrenceKey(t,input);
   if(nextOccurrence?.key===key&&nextOccurrence.busy)return;
-  var state=nextOccurrence={key:key,day:T(),at:nowHM(),busy:true};
+  var state=nextOccurrence={key:key,serial:++occurrenceSerial,day:T(),at:nowHM(),busy:true};
   paintOccurrence(id);
   try{
     var plan=await q(sb.rpc('next_task_plan',Object.assign(input,{p_today:state.day,p_now:state.at})));
@@ -3952,7 +3998,7 @@ function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='n
   d.due_date=df.date==='today'?t:df.date==='tomorrow'?addDays(t,1):null;
   if(d.due_date&&df.time==='fixed')d.due_time=df.at||'09:00';else if(d.due_date&&df.time==='next'){var hh=new Date().getHours()+1;d.due_time=hh<=23?pad(hh)+':00':null;}else d.due_time=null;
   d.remind_every=+df.every||0;d.remind_times=+df.times||0;}
-function openTask(id){if(wide()){UI.sel=id;UI.sheet=null;renderSheet();render();}else{UI.sheet={type:'task',id:id};renderSheet(true);}}
+function openTask(id){if(nextOccurrence)nextOccurrence.review=false;if(wide()){UI.sel=id;UI.sheet=null;renderSheet();render();}else{UI.sheet={type:'task',id:id};renderSheet(true);}}
 function focusedSubstep(root){
   var el=document.activeElement;
   return el&&el.matches('button[data-a="subChk"]')&&root.contains(el)?{task:el.dataset.id,sub:el.dataset.v}:null;
@@ -4278,6 +4324,9 @@ var A={
     openTask(id);
     focusCardStep(document.querySelector(wide()?'#app .detail':'#sheet'),id,sub&&sub.id,true);
   },
+  skipReview:function(v,id){return skipOccurrence(id,v,'review');},
+  skipCancel:function(v,id){return skipOccurrence(id,v,'cancel');},
+  skipApply:function(v,id){return skipOccurrence(id,v,'apply');},
   nextOccurrence:function(v,id){return previewOccurrence(id);},
   closeDetail:function(){UI.sel=null;render();},
   edit:function(v,id){var t=findTask(id),s=UI.sheet=Object.assign({type:'task-edit',tpl:null},JSON.parse(JSON.stringify(t)));s.recur_days=s.recur_days||[];s.remind_at=s.remind_at||[];s.rule=s.rule||{};
@@ -4351,6 +4400,7 @@ var A={
     document.querySelector('#sheet [data-a="moveCompare"]')?.focus({preventScroll:true});
   },
   moveOpen:function(v,id,el){
+    if(nextOccurrence)nextOccurrence.review=false;
     var sheet={type:'move',id:id};
     if(v==='relief'||v==='calendarRelief'){
       var day=el?.dataset.day,calendar=v==='calendarRelief';
