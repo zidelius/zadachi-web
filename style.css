@@ -673,6 +673,9 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .day-review .day-next{margin:0}
 .day-review .day-actions button{flex:1 0 auto;min-height:44px}
 .day-current{display:flex;align-items:center;gap:10px;min-width:0}
+.day-facts{line-height:1.45;overflow-wrap:anywhere}
+.day-facts b{color:var(--ink)}
+.day-facts [role="status"]{display:inline-block;max-width:100%}
 .day-current .chk{margin:-6px -4px -6px -10px}
 .day-plan .day-goal{border:0;background:transparent;color:var(--ok);font-weight:600;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
 .quick:not(:focus-within)+.quick-hint{display:none}
