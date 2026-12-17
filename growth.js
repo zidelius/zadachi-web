@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){goalChoices.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){goalChoices.clear();actionPickers.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -265,11 +265,13 @@
         String(a.deadline_date||'9').localeCompare(String(b.deadline_date||'9'));
     })[0];
   }
-  var goalChoices=new Map();
+  var goalChoices=new Map(),actionPickers=new Map();
   function goalActions(g,current){
     if(g.status!=='active')return [];
     if(current)return current.open;
-    return Array.from(new Set(g.link_task_ids||[])).map(function(id){return X.findTask(id);}).filter(function(t){
+    var ids=new Set(g.link_task_ids||[]),byId=new Map();
+    if(ids.size>8)X.D.tasks.forEach(function(t){if(ids.has(t.id))byId.set(t.id,t);});
+    return Array.from(ids).map(function(id){return ids.size>8?byId.get(id):X.findTask(id);}).filter(function(t){
       return t&&t.owner===X.ME&&!t.done&&!t.archived_at&&!X.hiddenTask(t)&&
         !['archived','declined','pending'].includes(t.status)&&(!t.assignee||t.assignee===X.ME);
     });
@@ -286,9 +288,57 @@
     var plan=t.due_date?'План: '+X.dayWord(t.due_date)+(t.due_time?' в '+t.due_time.slice(0,5):''):'Без даты плана';
     return plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+(minutes?' · '+minutes+' мин':'');
   }
+  function choiceContext(id){
+    if(!sameGrowthUser(X.ME)||G.saving||UI.tab!=='goals')return;
+    var g=G.goals.find(function(item){return item.id===id&&item.owner===X.ME&&item.status==='active';});
+    if(!g)return;
+    var stage=projectStages(g).find(function(s){return s.open.length;});
+    return {goal:g,stage:stage,options:goalActions(g,stage)};
+  }
+  function chooseAction(id,value){
+    var ctx=choiceContext(id);if(!ctx)return;
+    if(value==='auto')goalChoices.delete(id);
+    else if(ctx.options.some(function(t){return t.id===value;}))goalChoices.set(id,{day:T(),stage:ctx.stage?.id,id:value});
+    actionPickers.delete(id);updateGoalList();
+    var target=document.getElementById('goal-card-'+id)?.querySelector('.goal-stages [data-a="grOpenTask"]');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  }
+  function actionRows(id,state,options){
+    var hits=options.filter(function(t){return t.id!==state.selected&&(!state.query||DAYPLAN.match(t,state.query));});
+    var shown=hits.slice(0,state.limit);
+    var html='<span class="growth-note" role="status">'+(hits.length?'Показано '+shown.length+' из '+hits.length:'Совпадений нет. Измени запрос.')+'</span>';
+    shown.forEach(function(t){
+      var step=DAYPLAN.firstIncomplete(t);
+      html+='<button type="button" class="btn2" data-a="grChooseAction" data-id="'+E(id)+'" data-v="'+E(t.id)+'"><b>'+E(t.title)+'</b>'+
+        (step?'<span>Шаг: '+E(step.t)+'</span>':'')+'<span>'+E(actionTiming(t))+'</span></button>';
+    });
+    if(hits.length>shown.length)html+=button('grActionMore','Ещё '+Math.min(6,hits.length-shown.length),id);
+    return html;
+  }
+  function actionPicker(g,options){
+    var id=g.id,state=actionPickers.get(id);
+    var toggle='<button type="button" class="btn2" data-a="grActionPicker" data-v="'+E(id)+'" aria-expanded="'+!!state+'">'+
+      (state?'Скрыть варианты':'Другие задачи · '+(options.length-1))+'</button>';
+    return toggle+(state?'<div class="action-picker">'+
+      '<input class="fld" type="search" id="gr-action-'+E(id)+'" data-action-search="'+E(id)+'" value="'+E(state.query)+'" autocomplete="off" placeholder="Задача, заметка или шаг" aria-label="Поиск действий: '+E(g.title)+'">'+
+      (goalChoices.has(id)?'<button type="button" class="link" data-a="grChooseAction" data-id="'+E(id)+'" data-v="auto">Вернуть подсказку</button>':'')+
+      '<div class="action-rows">'+actionRows(id,state,options)+'</div></div>':'');
+  }
+  function updateActionRows(id,more,query){
+    var state=actionPickers.get(id),input=document.getElementById('gr-action-'+id),ctx=choiceContext(id);
+    if(!state||!input||!ctx)return;
+    if(state.stage!==ctx.stage?.id||state.day!==T()){actionPickers.delete(id);updateGoalList();return;}
+    var start=state.limit;
+    if(more)state.limit+=6;else{state.query=query;state.limit=6;}
+    var list=input.closest('.action-picker').querySelector('.action-rows');
+    list.innerHTML=actionRows(id,state,ctx.options);
+    if(more)list.querySelectorAll('[data-a="grChooseAction"]')[start]?.focus();
+  }
   function stageActionButton(t,g,current,options){
+    var state=actionPickers.get(g.id);
+    if(state&&(options.length<=8||state.day!==T()||state.stage!==current?.id||state.selected!==t?.id))actionPickers.delete(g.id);
     if(!t)return '';
-    var other=options.length>1?'<select class="fld goal-alternative" data-goal-choice="'+E(g.id)+'" aria-label="Выбрать другое действие: '+E(g.title)+'">'+
+    var other=options.length>8?actionPicker(g,options):options.length>1?'<select class="fld goal-alternative" data-goal-choice="'+E(g.id)+'" aria-label="Выбрать другое действие: '+E(g.title)+'">'+
       '<option value="" selected disabled>Другие задачи · '+(options.length-1)+'</option>'+
       options.filter(function(x){return x.id!==t.id;}).map(function(x){
         return '<option value="'+E(x.id)+'">'+E(x.title)+(x.deadline_date?' · срок '+E(X.dayWord(x.deadline_date)):'')+'</option>';
@@ -403,7 +453,8 @@
     var rows=projectStages(g),current=rows.find(function(s){return s.open.length;});
     var options=goalActions(g,current),action=selectedAction(g,current,options);
     var stages=projectSummary(rows,current,stageActionButton(action,g,current,options)),h='';
-    (g.link_task_ids||[]).forEach(function(id){if(options.some(function(t){return t.id===id;}))return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME&&!X.hiddenTask(t))h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
+    var shownIds=new Set(options.map(function(t){return t.id;}));
+    (g.link_task_ids||[]).forEach(function(id){if(shownIds.has(id))return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME&&!X.hiddenTask(t))h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
     (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+E(X.habitToday?.(habit,T()).linked||'Открыть привычку'),id,'chip');});
     var links=stages+(h?'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':'');
     if(g.status==='active'&&g.owner===X.ME&&window.CYCLE?.goalStepView){
@@ -1279,6 +1330,19 @@
     grPeriod:function(v){if(['day','week','month'].includes(v)){if(period!==v)resetDays();period=v;X.render();}},
     grOpen:function(){A.go('growth');},grTab:function(v){if(['goals','skills','checkin','review'].indexOf(v)>=0){UI.tab=v;if(v==='checkin'&&!UI.checkin)checkinFor(T());X.render();}},
     grReload:function(){G.error='';load().then(X.render);},grArchive:function(){UI.showArchived=!UI.showArchived;X.render();},grAsk:ask,
+    grActionPicker:function(id){
+      var ctx=choiceContext(id);if(!ctx||ctx.options.length<=8)return;
+      if(actionPickers.has(id))actionPickers.delete(id);
+      else{
+        var selected=selectedAction(ctx.goal,ctx.stage,ctx.options);
+        actionPickers.set(id,{day:T(),stage:ctx.stage?.id,selected:selected.id,query:'',limit:6});
+      }
+      updateGoalList();
+      var card=document.getElementById('goal-card-'+id);
+      card?.querySelector(actionPickers.has(id)?'[data-action-search]':'[data-a="grActionPicker"]')?.focus();
+    },
+    grActionMore:function(id){updateActionRows(id,true);},
+    grChooseAction:function(value,id){chooseAction(id,value);},
     grPlanAction:function(goalId,id){
       if(G.saving||!sameGrowthUser(X.ME))return;
       var g=G.goals.find(function(row){return row.id===goalId&&row.owner===X.ME;});
@@ -1408,6 +1472,7 @@
     if(e.key==='Enter'&&e.target.matches?.('[data-gr-search]')&&!e.isComposing)e.preventDefault();
   });
   document.addEventListener('input',function(e){
+    if(e.target.dataset?.actionSearch){updateActionRows(e.target.dataset.actionSearch,false,e.target.value);return;}
     var search=e.target.getAttribute?.('data-gr-search');
     if(search&&UI.goal){
       var state=pickerState(UI.goal,search);state.query=e.target.value;state.limit=8;updateLinks(search);return;
@@ -1436,16 +1501,7 @@
       return;
     }
     if(e.target.id==='gr-day-obstacles'){daysObstacles=e.target.checked;daysLimit=6;updateDays();return;}
-    if(e.target.hasAttribute?.('data-goal-choice')){
-      var id=e.target.dataset.goalChoice,value=e.target.value;
-      var goal=G.goals.find(function(g){return g.id===id&&g.owner===X.ME;});
-      if(!goal||!sameGrowthUser(X.ME))return;
-      var stage=projectStages(goal).find(function(s){return s.open.length;});
-      if(value==='auto')goalChoices.delete(id);
-      else if(goalActions(goal,stage).some(function(t){return t.id===value;}))goalChoices.set(id,{day:T(),stage:stage?.id,id:value});
-      updateGoalList();
-      document.getElementById('goal-card-'+id)?.querySelector('.goal-stages [data-a="grOpenTask"]')?.focus({preventScroll:true});return;
-    }
+    if(e.target.hasAttribute?.('data-goal-choice')){chooseAction(e.target.dataset.goalChoice,e.target.value);return;}
     if(e.target.id==='gr-compare-habit'){
       compareHabit=e.target.value;X.render();document.getElementById('gr-compare-habit')?.focus({preventScroll:true});return;
     }
