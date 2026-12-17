@@ -89,7 +89,7 @@
         if(sh.type==='note-share'&&!u.noteId)u.sheet=null;
       }
       X.renderNote();X.render();X.renderSheet();
-      X.restoreClock(u.sheet?s.clock:null);
+      X.restoreClock(u.sheet||s.clock?.key==='stepUntil'&&s.view==='tasks'?s.clock:null);
       if(window.NOTEFILES)NOTEFILES.restoreNav(u.noteId?s.file:null);
       var m=main();if(m)m.scrollTop=s.scroll||0;
     }finally{restoring=false;}
