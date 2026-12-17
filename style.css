@@ -974,6 +974,8 @@ button[aria-busy="true"]{cursor:progress}
 .growth-form .gl{margin-bottom:0}
 .growth-form .fld{min-width:0}
 .growth-wide{grid-column:1/-1}
+.goal-target-review,.goal-target-review label{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.goal-target-review .fld{min-width:0;width:100%;box-sizing:border-box}
 #gr-goal-conflict{display:grid;gap:8px;border:1px solid var(--acc);border-radius:14px;padding:12px}
 #gr-goal-conflict h3{margin:0;font-size:1rem}
 #gr-goal-conflict p:not(.growth-note){white-space:pre-wrap;max-height:24vh;overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
