@@ -713,6 +713,8 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .day-fold{margin-top:12px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)}
 .day-fold>summary{min-height:var(--target);align-content:center;cursor:pointer;font-weight:var(--weight-strong);font-size:var(--text-label)}
 .day-fold[open]{padding-bottom:8px}
+#carry-results .fchip,#upcoming-results .fchip{max-width:100%;white-space:normal;overflow-wrap:anywhere;padding-block:6px;line-height:1.3}
+.day-fold [data-a="foldResume"]{display:block;min-height:var(--target);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
 .inbox-task{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
 .inbox-task>.btn2{margin-inline-start:48px}
 .archive-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;min-width:0}
@@ -739,6 +741,10 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 #habit-draft-versions:not(:empty),#habit-matches:not(:empty){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
 #habit-draft-warning{overflow-wrap:anywhere}
 #habit-draft-warning button,#habit-matches button{min-height:var(--target);max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.habit-now[data-slot]{display:grid;grid-template-columns:4.7rem minmax(0,1fr) auto;column-gap:8px}
+.habit-now[data-slot]>.habit-minimum{grid-column:1/-1}
+.habit-now[data-slot]>.btn2{min-width:var(--target);padding-inline:10px}
+.habit-time{min-height:var(--target);padding:4px 2px;background:var(--surf);color:var(--acc);border:1px solid var(--control-line);border-radius:12px;font-size:var(--text-small);font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 .habit-now .habit-minimum{flex:1 0 100%}
 .habit-minimum{min-width:0;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:3px solid var(--acc);padding:4px 10px;overflow-wrap:anywhere;line-height:1.4}
 .habit-minimum .btn2{justify-self:start;max-width:100%;white-space:normal;min-height:var(--target)}
