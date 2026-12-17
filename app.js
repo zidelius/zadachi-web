@@ -3865,24 +3865,90 @@ function captureConflict(value,details){
 }
 function openQuickList(){
   if(!appReady()||UI.sheet||Capture.working||staleDayAction())return;
-  var source=UI.quick,lines=quickLines(source),seen=new Set(),now=Date.now();
-  if(lines.length<2)return;
-  var planned=new Map();
-  var rows=lines.map(function(line,index){
+  if(quickLines(UI.quick).length<2)return;
+  UI.sheet={type:'quick-list',source:UI.quick,skipped:new Set(),epoch:sessionEpoch};
+  rebuildQuickList(UI.sheet);renderSheet(true);
+}
+function rebuildQuickList(s){
+  var seen=new Set(),planned=new Map(),pending=new Set(Capture.rows.map(function(r){return r.record.title;}));
+  s.day=T();s.minute=Math.floor(Date.now()/60000);
+  s.rows=quickLines(s.source).map(function(line,index){
+    if(s.skipped.has(index))return {line:line,skip:true};
     var value=line.replace(/^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[ \]\s+)?/,'').trim();
     var info={},p=parseQuick(value,info);
     resolveQuickPlan(p,info,'inbox','all');
     var error=/^\[[xх]\]\s/i.test(value)?'Убери отметку выполнения или исключи эту строку.':info.calendar||info.unclear?'Уточни дату или время.':!p.title?'Добавь название.':
-      p.deadline_date&&p.recur!=='none'?'Оставь срок или повтор.':seen.has(value)?'Такая строка уже есть. Проверь повтор.':'';
+      p.deadline_date&&p.recur!=='none'?'Оставь срок или повтор.':pending.has(p.title)?'Такое дело уже есть в журнале отправки. Пропусти строку или проверь отправку.':seen.has(value)?'Такая строка уже есть. Проверь повтор.':'';
     seen.add(value);
     var earlier=planned.get(p.due_date)||[];
     var preview=error?'<b>'+esc(line)+'</b><strong>'+error+'</strong>':
       parsedPreview(p,info,earlier)||'<b>'+esc(p.title)+'</b><span>Во входящие</span>';
     if(p.due_date&&!error){earlier.push(Object.assign({id:'preview-'+index},p));planned.set(p.due_date,earlier);}
-    return {value:value,p:p,delay:info.delay,invalid:!!error,preview:preview};
+    return {line:line,value:value,p:p,delay:info.delay,invalid:!!error,preview:preview};
   });
-  UI.sheet={type:'quick-list',source:source,rows:rows,day:T(),minute:Math.floor(now/60000),epoch:sessionEpoch};
-  renderSheet(true);
+  s.selected=s.rows.filter(function(r){return !r.skip;});
+}
+function quickListBody(s){
+  if(s.edit)return '<label><span class="gl">Строка '+(s.edit.index+1)+'</span><textarea rows="3" class="fld" id="list-line"'+(s.busy?' disabled':'')+'>'+esc(s.edit.text)+'</textarea></label>'+
+    '<p class="gh">Одна задача на строку. После правки ещё раз проверим даты и время.</p>';
+  var first=s.rows.findIndex(function(r){return r.invalid;});
+  var note=first<0?'':'<button type="button" class="btn2" data-a="quickRowEdit" data-v="'+first+'">Проверить строку '+(first+1)+'</button>';
+  return '<p class="gh">Личные задачи без настроек списка. Если нет даты — во входящие. Пропущенные строки останутся в поле ввода.</p>'+note+
+    s.rows.map(function(r,i){
+      var attrs=' type="button" class="link" data-v="'+i+'"'+(s.busy?' disabled':'');
+      return '<div class="quick-preview" data-list-row="'+i+'"><span>Строка '+(i+1)+(r.skip?' · Останется в черновике':'')+'</span>'+
+        (r.skip?'<b>'+esc(r.line)+'</b>':r.preview)+'<div class="growth-actions">'+
+        (!r.skip?'<button'+attrs+' data-a="quickRowEdit" aria-label="Изменить строку '+(i+1)+'">Изменить</button>':'')+
+        '<button'+attrs+' data-a="quickRowSkip" aria-label="'+(r.skip?'Вернуть строку ':'Пропустить строку ')+(i+1)+'">'+(r.skip?'Вернуть':'Пропустить')+'</button></div></div>';
+    }).join('');
+}
+function listRowAction(v,id,el){
+  var s=UI.sheet,i=Number(v);
+  if(s?.type!=='quick-list'||s.edit||s.busy||s.epoch!==sessionEpoch||!s.rows[i]||!el?.isConnected||!el.closest('#sheet'))return;
+  if(el.dataset.a==='quickRowSkip'){
+    if(s.skipped.has(i))s.skipped.delete(i);else s.skipped.add(i);
+    rebuildQuickList(s);renderSheet();
+    document.querySelector('#sheet [data-list-row="'+i+'"] [data-a="quickRowSkip"]')?.focus({preventScroll:true});
+  }else{
+    s.edit={index:i,text:s.rows[i].line,scroll:document.querySelector('#sheet .sb')?.scrollTop||0};
+    renderSheet(true);document.getElementById('list-line')?.focus();
+  }
+}
+function leaveListLine(){
+  var s=UI.sheet;if(s?.type!=='quick-list'||!s.edit||s.busy)return;
+  var e=s.edit;s.edit=null;renderSheet(true);
+  var box=document.querySelector('#sheet .sb');if(box)box.scrollTop=e.scroll;
+  var row=box?.querySelector('[data-list-row="'+e.index+'"]');
+  row?.querySelector('[data-a="quickRowEdit"]')?.focus({preventScroll:true});
+  row?.scrollIntoView?.({block:'nearest'});
+}
+async function applyListLine(){
+  var s=UI.sheet,owner=ME,epoch=sessionEpoch;
+  if(s?.type!=='quick-list'||!s.edit||s.busy||s.epoch!==epoch||Capture.working)return;
+  var value=s.edit.text.trim();
+  if(!value||/[\r\n]/.test(value)){toast('Оставь одну непустую строку.');return;}
+  if(value===s.rows[s.edit.index].line)return leaveListLine();
+  if(!TASKCAPTURE.replaceQuick){toast('Обнови страницу перед правкой списка.');return;}
+  var index=0,source=s.source.replace(/[^\r\n]+/g,function(line){
+    return line.trim()&&index++===s.edit.index?value:line;
+  });
+  s.busy=true;renderSheet();
+  try{
+    if(DraftLocal.slots.quick)await DraftLocal.slots.quick.promise;
+    if(!currentSession(owner,epoch)||UI.sheet!==s)return;
+    if(UI.quick!==s.source){toast('Текст изменился. Открой список заново.');return;}
+    var ok=await TASKCAPTURE.replaceQuick(owner,s.source,source);
+    if(!currentSession(owner,epoch))return;
+    if(!ok){toast('В другой вкладке изменили черновик. Правка не записана.');return;}
+    if(UI.quick===s.source){
+      UI.quick=source;delete DraftLocal.slots.quick;
+      var input=document.getElementById('qin');if(input){input.value=source;FORMUI.fit(input);}
+    }
+    s.source=source;rebuildQuickList(s);s.busy=false;
+    if(UI.sheet===s)leaveListLine();
+  }catch(e){if(currentSession(owner,epoch))toast('Не удалось сохранить правку. Текст остался в форме.');}
+  finally{if(s.busy&&currentSession(owner,epoch)){s.busy=false;if(UI.sheet===s)renderSheet();}}
+
 }
 async function sendQuickEntries(entries,action,owner,epoch){
   var count=0;
@@ -3916,10 +3982,10 @@ async function retryQuickList(batchId,id,el){
 }
 async function saveQuickList(){
   var s=UI.sheet,owner=ME,epoch=sessionEpoch;
-  if(s?.type!=='quick-list'||s.busy||Capture.working||s.epoch!==epoch||s.rows.some(function(r){return r.invalid;}))return;
-  if(!TASKCAPTURE.queueQuick){toast('Обнови страницу перед добавлением списка.');return;}
-  if(s.day!==T()||s.minute!==Math.floor(Date.now()/60000)&&s.rows.some(function(r){return r.delay;})){
-    closeSheet();openQuickList();toast('Время изменилось. Проверь даты и напоминания.');return;
+  if(s?.type!=='quick-list'||s.busy||Capture.working||s.epoch!==epoch||s.edit||!s.selected.length||s.selected.some(function(r){return r.invalid;}))return;
+  if(!TASKCAPTURE.queueSelected){toast('Обнови страницу перед добавлением списка.');return;}
+  if(s.day!==T()||s.minute!==Math.floor(Date.now()/60000)&&s.selected.some(function(r){return r.delay;})){
+    rebuildQuickList(s);renderSheet();toast('Время изменилось. Проверь даты и напоминания.');return;
   }
   s.busy=Capture.working=true;renderSheet();
   try{
@@ -3927,16 +3993,17 @@ async function saveQuickList(){
     var pending=await loadCaptures(owner,epoch,true);
     if(!pending||!currentSession(owner,epoch)||UI.sheet!==s||UI.quick!==s.source)return;
     var titles=new Set(pending.map(function(r){return r.record.title;}));
-    if(s.rows.some(function(r){return titles.has(r.p.title);})){
-      toast('Есть неподтверждённое дело с таким названием. Сначала проверь отправку.');return;
+    if(s.selected.some(function(r){return titles.has(r.p.title);})){
+      rebuildQuickList(s);toast('Есть неподтверждённое дело с таким названием. Сначала проверь отправку.');return;
     }
-    var now=Date.now(),batchId=crypto.randomUUID(),entries=s.rows.map(function(r,i){
+    var now=Date.now(),batchId=crypto.randomUUID(),entries=s.selected.map(function(r,i){
       return {text:r.value,source:'quick',batchId:batchId,createdAt:now+i,record:buildTaskRecord(Object.assign({},r.p,{id:crypto.randomUUID()}))};
     });
-    var queued=await TASKCAPTURE.queueQuick(owner,s.source,entries);
+    var rest=s.rows.filter(function(r){return r.skip;}).map(function(r){return r.line;}).join('\n');
+    var queued=await TASKCAPTURE.queueSelected(owner,s.source,entries,rest);
     if(!currentSession(owner,epoch))return;
     if(!queued){toast('Черновик изменился в другой вкладке. Список не отправлен.');return;}
-    if(UI.quick===s.source){UI.quick='';delete DraftLocal.slots.quick;}
+    if(UI.quick===s.source){UI.quick=rest;delete DraftLocal.slots.quick;}
     Capture.rows=Capture.rows.concat(entries);
     if(UI.sheet===s)closeSheet();
     await sendQuickEntries(entries,'initial',owner,epoch);
@@ -5232,11 +5299,10 @@ function renderSheet(first){
   }
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
   else if(s.type==='quick-list'){
-    title='Проверить список';
-    body='<p class="gh">Каждая строка — отдельная личная задача. Без указанной даты — во входящие. Оценки учитывают предыдущие строки. Настройки списка и времени по умолчанию не применяются.</p>'+
-      s.rows.map(function(r,i){return '<div class="quick-preview"><span>Строка '+(i+1)+'</span>'+r.preview+'</div>';}).join('');
-    foot='<button class="btn2" data-a="close">К тексту</button><button class="btn" data-a="quickListSave"'+
-      (s.busy||s.rows.some(function(r){return r.invalid;})?' disabled':'')+'>Добавить · '+s.rows.length+'</button>';
+    title=s.edit?'Изменить строку':'Проверить список';body=quickListBody(s);
+    foot=s.edit?'<button class="btn2" data-a="close">Отмена</button><button class="btn" data-a="quickRowApply"'+(s.busy?' disabled':'')+'>Применить</button>':
+      '<button class="btn2" data-a="close">К тексту</button><button class="btn" data-a="quickListSave"'+
+      (s.busy||!s.selected.length||s.selected.some(function(r){return r.invalid;})?' disabled':'')+'>Добавить · '+s.selected.length+'</button>';
   }
   else if(s.type==='estimate'){
     title='Сколько времени нужно?';body=estimateSheet(s);
@@ -5286,6 +5352,8 @@ function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pendi
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
+  var listLine=root.querySelector('#list-line');
+  if(listLine)listLine.addEventListener('input',function(){if(listLine.isConnected&&s.edit&&!s.busy)s.edit.text=listLine.value;});
   var parts=root.querySelector('#sub-parts');
   if(parts){
     parts.addEventListener('input',function(){
@@ -5616,7 +5684,7 @@ function saveDraft(quiet){
   if(ok&&!quiet&&habitDraftBases.get(s).raw)toast('Черновик привычки сохранён');
   return ok;
 }
-function userClose(){var s=UI.sheet;if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s)||returnToEstimates(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}if(saveDraft()===false){document.getElementById('habit-draft-warning')?.scrollIntoView?.({block:'center'});return;}closeSheet();}
+function userClose(){var s=UI.sheet;if(s?.type==='quick-list'&&s.edit){leaveListLine();return;}if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s)||returnToEstimates(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}if(saveDraft()===false){document.getElementById('habit-draft-warning')?.scrollIntoView?.({block:'center'});return;}closeSheet();}
 function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='none';
   d.due_date=df.date==='today'?t:df.date==='tomorrow'?addDays(t,1):null;
   if(d.due_date&&df.time==='fixed')d.due_time=df.at||'09:00';else if(d.due_date&&df.time==='next'){var hh=new Date().getHours()+1;d.due_time=hh<=23?pad(hh)+':00':null;}else d.due_time=null;
@@ -6221,6 +6289,7 @@ var A={
     return updateDayLimits(s,null);
   },
   retryQuickList:retryQuickList,
+  quickRowEdit:listRowAction,quickRowSkip:listRowAction,quickRowApply:applyListLine,
   quickList:openQuickList,
   quickListSave:saveQuickList,
   quickJoin:function(){

@@ -271,7 +271,9 @@
     });
   }
   // Consume the exact draft once. No request goes out until all receipts are durable.
-  async function queueQuick(owner,source,entries){
+  async function queueQuick(owner,source,entries,remainder){
+    if(remainder===undefined)remainder='';
+    if(typeof remainder!=='string')throw new Error('Invalid remaining draft');
     owner=uuid(owner);
     var rows=entries.map(entrySnapshot),api=apiOrNull(),key=draftKey(owner,'quick');
     if(!source.trim()||!rows.length||new Set(rows.map(function(r){return r.record.id;})).size!==rows.length||
@@ -283,10 +285,10 @@
           observe(store.get([owner,'draft-quick']),function(row){
             if((row?row.value:legacyDrafts(owner).quick)!==source){result(false);return;}
             rows.forEach(function(r){store.add({owner:owner,id:r.record.id,entry:r});});
-            store.put({owner:owner,id:'draft-quick',value:''});result(true);
+            store.put({owner:owner,id:'draft-quick',value:remainder});result(true);
           });
         });
-        if(saved)try{storage=platform.localStorage;if(storage.getItem(key)===source)storage.removeItem(key);}catch(ignore){}
+        if(saved)try{storage=platform.localStorage;if(storage.getItem(key)===source){if(remainder)storage.setItem(key,remainder);else storage.removeItem(key);}}catch(ignore){}
         return saved;
       }
       storage=platform.localStorage;
@@ -299,7 +301,8 @@
           storage.setItem(k,JSON.stringify(r));added.push(k);
         });
         if(storage.getItem(key)!==source)throw new Error('Draft changed');
-        storage.removeItem(key);return true;
+        if(remainder)storage.setItem(key,remainder);else storage.removeItem(key);
+        return true;
       }catch(error){
         added.forEach(function(k){storage.removeItem(k);});throw error;
       }
@@ -307,7 +310,7 @@
   }
   function matchesDraft(kind,previous,guard){
     if(!guard)return true;
-    if(kind==='quick')return String(previous||'').trim()===guard.source;
+    if(kind==='quick')return guard.exact?previous===guard.source:String(previous||'').trim()===guard.source;
     return !!previous&&(guard.newId?previous._newId===guard.newId:previous._draftToken===guard.token);
   }
   async function setDraft(owner,kind,value,guard){
@@ -326,13 +329,17 @@
           if(matchesDraft(kind,row?row.value:legacy(),guard))put();else result(false);
         });
       });
-      if(!written)return;
-    }else if(guard&&!matchesDraft(kind,legacy(),guard))return;
+      if(!written)return false;
+    }else if(guard&&!matchesDraft(kind,legacy(),guard))return false;
     try{
       if(data)platform.localStorage.setItem(draftKey(owner,kind),kind==='quick'?data:JSON.stringify(data));
       else platform.localStorage.removeItem(draftKey(owner,kind));
     }catch(error){if(api===null)throw error;}
+    return true;
+  }
+  function replaceQuick(owner,source,value){
+    return setDraft(owner,'quick',value,{source:source,exact:true});
   }
 
-  return Object.freeze({queueQuick:queueQuick,list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getCalendarPlans:getCalendarPlans,updateCalendarPlan:updateCalendarPlan,getDrafts:getDrafts,setDraft:setDraft});
+  return Object.freeze({replaceQuick:replaceQuick,queueSelected:queueQuick,queueQuick:queueQuick,list:list,put:put,remove:remove,getPlan:getPlan,setPlan:setPlan,updatePlan:updatePlan,getCalendarPlans:getCalendarPlans,updateCalendarPlan:updateCalendarPlan,getDrafts:getDrafts,setDraft:setDraft});
 });
