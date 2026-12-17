@@ -1968,8 +1968,10 @@ function estimateReview(p,calendarDay){
   if(!rows.length||rows.length===1&&rows[0]===p.next)return '';
   var key=calendarDay?'calendarEstimates':'estimates',day=calendarDay||T(),state=PlanBudget[key];
   if(!state||state.day!==day)state=PlanBudget[key]={day:day,limit:5,open:false};
+  state.ids=rows.map(function(t){return t.id;});
   var extra=rows.length-state.limit;
   return '<details class="day-estimates"'+(state.open?' open':'')+'><summary>Оценить длительность · '+rows.length+'</summary>'+
+    (rows.length>1?'<button type="button" data-a="estimateSeries">Оценить по одной</button>':'')+
     rows.slice(0,state.limit).map(function(t){
       var due=t.deadline_date&&t.deadline_date<=day;
       var label=due?(t.deadline_date<T()?'Срок прошёл':t.deadline_date===T()?'Срок сегодня':'Срок '+fmtDM(t.deadline_date))+(t.due_date!==day?' · вне плана':'')+' · ':'';
@@ -2003,30 +2005,60 @@ function stepEstimateChoice(s){
   return '<button type="button" class="link" data-a="takeStepTime" data-v="'+n+'">Взять сумму шагов · '+n+' мин</button>'+
     '<p class="gh">Только оставшиеся шаги. '+(current?'Заменит оценку '+current+' мин. ':'')+'Не пересчитывается автоматически.</p>';
 }
+function seriesEligible(batch,t){
+  if(batch.today!==T()||!canEstimate(t)||t.estimate_min!=null||hiddenTask(t)||!mineVisible(t))return false;
+  return t.due_date===batch.day||DAYPLAN.budgetPreview([t],batch.day,batch.today,null).outsideRows.length>0;
+}
+function nextEstimate(batch){
+  if(batch.epoch!==sessionEpoch||batch.today!==T()){closeSheet();return;}
+  while(++batch.index<batch.ids.length){
+    var t=findTask(batch.ids[batch.index]);
+    if(!seriesEligible(batch,t))continue;
+    // Keep a single navigation entry for the whole review.
+    UI.sheet={type:'estimate',batch:batch,itemId:t.id,title:t.title,stepTotal:remainingStepTotal(t),guard:estimateGuard(t)};
+    renderSheet(true);return;
+  }
+  closeSheet();
+}
+function estimateSeriesInfo(s){
+  var b=s.batch,t=findTask(s.itemId);
+  var p=DAYPLAN.budgetPreview(myTasks().filter(function(row){return !hiddenTask(row);}),b.day,b.today,dayLimits(b.day));
+  var plan=p.plan,known=plan.known+p.outside.known,unknown=plan.unknown+p.outside.unknown;
+  var info=plan.known?'План по оценкам: '+plan.known+' мин':plan.unknown?'В плане пока нет оценок':'План пуст';
+  if(p.outsideRows.length)info+=' · сроки вне плана: '+(p.outside.known?p.outside.known+' мин по оценкам':'пока без оценки');
+  info+='. Без оценки: '+unknown+'.';
+  if(plan.capacity!==null)info+=' На дела: '+plan.capacity+' мин.'+(known>plan.capacity?' Не хватает минимум '+(known-plan.capacity)+' мин.':'');
+  var due=t?.deadline_date;
+  return '<p class="gh" role="status">'+esc(dayWord(b.day))+' · '+(b.index+1)+' из '+b.ids.length+
+    (due?' · Срок: '+esc(deadlineDate(due)):'')+(t&&t.due_date!==b.day?' · вне плана':'')+'</p>'+
+    '<p class="gh">'+info+'</p>';
+}
 function estimateSheet(s){
-  return '<p class="day-next"><b>'+esc(s.title)+'</b></p><p class="gh">На всю задачу, включая подзадачи. Выбор сохранится сразу. День и срок не изменятся.</p>'+
+  return (s.batch?estimateSeriesInfo(s):'')+'<p class="day-next"><b>'+esc(s.title)+'</b></p><p class="gh">На всю задачу, включая подзадачи. Выбор сохранится сразу. День и срок не изменятся.</p>'+
     (s.stepTotal?'<button type="button" class="btn2" data-a="estimateSave" data-v="'+s.stepTotal+'">По оставшимся шагам · '+s.stepTotal+' мин</button><p class="gh">Не пересчитывается автоматически.</p>':'')+
     '<div class="step-picker" role="group" aria-label="Сразу сохранить оценку">'+[5,15,30,60].filter(function(n){return n!==s.stepTotal;}).map(function(n){
       return '<button type="button" data-a="estimateSave" data-v="'+n+'">'+n+' мин</button>';
     }).join('')+'</div><label><span class="gl">Или своё время, минут</span><input id="d-estimate" class="fld" type="number" inputmode="numeric" min="1" max="1440" step="1" value="'+esc(s.estimate_min||'')+'"></label>';
 }
-async function saveEstimate(v){
+async function saveEstimate(v,unused,el,event){
   var s=UI.sheet,epoch=sessionEpoch;
   if(s?.type!=='estimate'||s.busy)return;
-  var t=findTask(s.id),n=DAYPLAN.minutes(v??s.estimate_min,1);
-  if(!canEstimate(t)||!sameValue(estimateGuard(t),s.guard)){
+  if(s.batch&&(event?.detail>1||!el?.isConnected||s.batch.epoch!==epoch||staleDayAction()))return;
+  var id=s.itemId||s.id,t=findTask(id),n=DAYPLAN.minutes(v??s.estimate_min,1);
+  if(!canEstimate(t)||!sameValue(estimateGuard(t),s.guard)||s.batch&&!seriesEligible(s.batch,t)){
     closeSheet();toast('Задача уже изменилась. Открой её снова.');return;
   }
   if(n===null){toast('Укажи целое число минут от 1 до 1440.');document.getElementById('d-estimate')?.focus();return;}
   s.busy=true;
   try{
-    if(!await patchTask(s.id,{estimate_min:n},s.guard)||epoch!==sessionEpoch)return;
-    var saved=findTask(s.id);
+    if(!await patchTask(id,{estimate_min:n},s.guard)||epoch!==sessionEpoch)return;
+    var saved=findTask(id);
     if(!saved||saved.estimate_min!==n)return;
     var after=estimateGuard(saved);
-    if(UI.sheet===s)closeSheet();
-    toast('Оценка: '+n+' мин',function(){
-      if(epoch===sessionEpoch&&canEstimate(findTask(s.id)))return patchTask(s.id,{estimate_min:null},after);
+    if(UI.sheet===s){if(s.batch)nextEstimate(s.batch);else closeSheet();}
+    toast(s.batch?'Оценка сохранена · '+n+' мин':'Оценка: '+n+' мин',async function(){
+      if(epoch!==sessionEpoch||!canEstimate(findTask(id)))return;
+      if(await patchTask(id,{estimate_min:null},after)&&UI.sheet?.batch&&UI.sheet.batch===s.batch)renderSheet();
     });
   }finally{s.busy=false;}
 }
@@ -5059,7 +5091,8 @@ function renderSheet(first){
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
   else if(s.type==='estimate'){
     title='Сколько времени нужно?';body=estimateSheet(s);
-    foot='<button class="btn" data-a="estimateSave">Сохранить оценку</button>';
+    foot=(s.batch?'<button class="btn2" data-a="estimateSkip">Пропустить</button>':'')+
+      '<button class="btn" data-a="estimateSave">'+(s.batch?'Сохранить':'Сохранить оценку')+'</button>';
   }
   else if(s.type==='move'){var tm=findTask(s.id);if(!tm){UI.sheet=null;return renderSheet();}title=s.relief?.picking?'Что перенести?':tm.recur&&tm.recur!=='none'?'Расписание серии':tm.due_date?'Перенести план':'Запланировать';body=moveSheet(tm);}
   else if(s.type==='day-limits'){title=s.targetDay===T()?'Время на сегодня':'Время · '+deadlineDate(s.targetDay);body=dayLimitsForm(s);var budgetBusy=PlanBudget.busy?' disabled':'';foot='<button class="btn" data-a="saveDayLimits"'+budgetBusy+'>Сохранить</button><button class="btn2" data-a="clearDayLimits"'+budgetBusy+'>Не указывать</button>';}
@@ -6028,6 +6061,16 @@ var A={
     if(step&&stepView(t,t.subs))expandedSteps.add(stepViewKey(id));
     openTask(id);
     if(step)focusCardStep(document.querySelector(wide()?'#app .detail':'#sheet'),id,step.id,true);
+  },
+  estimateSeries:function(v,id,el){
+    var state=el?.closest('.day-estimates')?._state;
+    if(!el?.isConnected||!state?.ids?.length||UI.sheet||staleDayAction())return;
+    nextEstimate({ids:state.ids.slice(),day:state.day,today:T(),epoch:sessionEpoch,index:-1});
+  },
+  estimateSkip:function(v,id,el,event){
+    var s=UI.sheet;
+    if(!s?.batch||s.busy||event?.detail>1||!el?.isConnected||staleDayAction())return;
+    nextEstimate(s.batch);
   },
   estimateMore:function(){var state=document.querySelector('#app .day-estimates')?._state;if(state){state.limit+=5;render();}},
   estimateOpen:function(v,id){
