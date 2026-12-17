@@ -3425,7 +3425,8 @@ function render(options){
   if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.closest('#app')&&(ae.id!=='asin'||ae.value===AS.draft)){
     var fm=ae.form;keep={id:ae.id,weekGoal:fm?.id==='mind-form'?fm.dataset.goal:null,cf:fm&&fm.getAttribute('data-cform'),sf:fm&&fm.getAttribute('data-subform'),v:ae.value,pos:ae.selectionStart};
   }
-  var detail='';
+  var detail='',oldCard=app.querySelector('.detail .sb');
+  var cardTop=oldCard&&oldCard.querySelector('form[data-subform]')?.dataset.subform===UI.sel?oldCard.scrollTop:0;
   if(pc&&wide()&&(UI.sel||UI.view==='tasks'||UI.view==='inbox')){var t=UI.sel&&findTask(UI.sel);detail=t?'<aside class="detail" aria-label="Задача">'+detailHead(t)+'<div class="sb">'+taskDetail(t)+'</div><div class="sf">'+taskActions(t)+'</div></aside>':'<aside class="detail empty">Выбери задачу, чтобы увидеть подробности</aside>';}
   var fab=UI.view==='calendar'||UI.view==='tasks'&&(UI.tasksMode!=='today'||UI.filter!=='all');
   app.innerHTML='<div class="shell">'+(pc?'<aside class="side">'+sidebar()+'</aside>':'')+'<main class="main'+(chatOpen?' chat-main':'')+'"><div class="wrap'+(chatOpen?' chat-wrap':'')+'">'+(RECOVERY_MODE?'<p class="recovery-note"><b>Резервная версия.</b> ИИ временно выключен. Записи доступны, настройки напоминаний сохранены.</p>':'')+mainContent()+'</div></main>'+detail+'</div>'+(pc?'':bottomNav()+(fab?'<button class="fab" data-a="add" aria-label="Новая задача">'+I('plus')+'</button>':''));
@@ -3443,6 +3444,8 @@ function render(options){
     // A rerender can replace an active field with the same id in another goal.
     if(keep.weekGoal&&(el?.form?.dataset.goal!==keep.weekGoal||el.value!==keep.v))el=null;
     if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-day-q'||el.id==='planned-q'||el.id==='deadlines-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
+  var newCard=cardTop&&app.querySelector('.detail .sb');
+  if(newCard)newCard.scrollTop=cardTop;
   if(step)focusCardStep(app,step.task,step.sub,true);
   FORMUI.fitAll(app);
   if(chatOpen)asRestore(chatState);
@@ -3804,10 +3807,23 @@ async function previewOccurrence(id){
   }catch(e){state.failed=true;}
   finally{state.busy=false;if(nextOccurrence===state)paintOccurrence(id);}
 }
+var expandedSteps=new Set();
+function stepViewKey(id){return sessionEpoch+':'+ME+':'+id;}
+function stepView(t,subs){
+  if(subs.length<=6||!canBatchSteps(t))return null;
+  var pending=subs.filter(function(s){return !s.done&&String(s.t||'').trim();});
+  return {expanded:expandedSteps.has(stepViewKey(t.id)),pending:pending};
+}
+function stepDisclosure(t,view){
+  var count=view.pending.length;
+  var label=view.expanded?'Свернуть список':count>5?'Показать все · осталось '+count:'Показать все шаги';
+  return '<button type="button" class="link step-fold" data-a="subFold" data-id="'+esc(t.id)+'" aria-expanded="'+view.expanded+'">'+label+'</button>';
+}
 function substepRows(t,subs){
   var first=DAYPLAN.firstIncomplete(t),ids=new Set(),duplicates=new Set();
   subs.forEach(function(s){if(ids.has(s.id))duplicates.add(s.id);ids.add(s.id);});
-  return subs.map(function(s){
+  var view=stepView(t,subs),rows=view&&!view.expanded?view.pending.slice(0,5):subs;
+  return (view?stepDisclosure(t,view):'')+rows.map(function(s){
     var valid=typeof s.id==='string'&&s.id&&!duplicates.has(s.id);
     var attrs=' data-id="'+esc(t.id)+'" data-v="'+esc(s.id)+'" data-rev="'+esc(t.action_revision||'')+'"';
     var check='<button class="sbox'+(s.done?' on':'')+'" data-a="subChk"'+attrs+' aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'"'+(valid?'':' disabled')+'>'+(s.done?I('check'):'')+'</button>';
@@ -5072,6 +5088,10 @@ function focusCardStep(root,id,sub,reveal){
   var target=Array.prototype.find.call(items,function(el){
     return sub==null?el.form.getAttribute('data-subform')===id:el.dataset.id===id&&el.dataset.v===String(sub);
   });
+  if(!target&&sub!=null){
+    var fold=Array.from(root.querySelectorAll('.step-fold')).find(function(el){return el.dataset.id===id;});
+    if(fold)target=fold.parentElement.querySelector('[data-a="subChk"]:not(:disabled)')||fold;
+  }
   if(target){
     target.focus({preventScroll:true});
     if(reveal&&target.scrollIntoView)target.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -5705,6 +5725,14 @@ var A={
     var step=DAYPLAN.firstIncomplete(t);
     if(!step||step.id!==v||el&&(!el.isConnected||el.dataset.rev!==(t.action_revision||'')))return;
     return markSubstep(t,step);
+  },
+  subFold:function(v,id,el){
+    var t=findTask(id),box=el?.closest('.subs');
+    if(!box?.isConnected||!t||!stepView(t,t.subs||[]))return;
+    var key=stepViewKey(id);
+    if(expandedSteps.has(key))expandedSteps.delete(key);else expandedSteps.add(key);
+    box.innerHTML=substepRows(t,t.subs);
+    box.querySelector('.step-fold').focus({preventScroll:true});
   },
   subEdit:function(v,id,el){
     var t=findTask(id),step=currentSubstep(t,v);
