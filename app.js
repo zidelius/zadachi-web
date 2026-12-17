@@ -1549,8 +1549,28 @@ function scheduledFirst(habits,day){
   habits.forEach(function(h){(habitToday(h,day).status?other:planned).push(h);});
   return planned.concat(other);
 }
+function todayHabitState(){
+  var state=dayFoldState(),day=T();
+  if(state.habitStrip?.day!==day)state.habitStrip={day:day,query:'',left:0};
+  return state.habitStrip;
+}
 function habitsRow(){
-  var t=T(),hs=scheduledFirst(listedHabits(),t);
+  var state=todayHabitState(),hs=listedHabits();
+  if(hs.length<=3&&!state.query)return habitRings(hs,true);
+  return '<div class="habit-tools"><div class="search">'+I('search')+
+    FORMUI.line('id="today-habit-q" role="searchbox" placeholder="Привычки · '+hs.length+'" aria-label="Найти привычку на сегодня"',state.query)+
+    clearSearchButton('today-habit-q',state.query)+'</div>'+
+    '<button type="button" class="btn2" data-a="habNew" aria-label="Новая привычка">+ Новая</button></div>'+
+    '<div id="today-habit-results">'+todayHabitResults()+'</div>';
+}
+function todayHabitResults(){
+  var q=todayHabitState().query.trim(),hs=listedHabits();
+  if(q)hs=hs.filter(function(h){return DAYPLAN.match({title:h.name},q);});
+  if(!hs.length)return '<p class="hint" role="status">Ничего не найдено. Измени запрос или добавь привычку.</p>';
+  return (q?'<p class="hint" role="status">'+(hs.length===1?esc(hs[0].name):'Найдено: '+hs.length)+'</p>':'')+habitRings(hs,false);
+}
+function habitRings(rows,add){
+  var t=T(),hs=scheduledFirst(rows,t);
   var out='<div class="habits" aria-label="Привычки">';
   hs.forEach(function(h){
     var state=habitToday(h,t),c=state.count,g=tgt(h),today=!state.status,done=today&&c>=g;
@@ -1558,8 +1578,8 @@ function habitsRow(){
     var ring='';if(!done&&today&&state.known){var r=25,C=2*Math.PI*r,fr=c/g;ring='<svg class="bg" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="'+r+'" fill="none" stroke="var(--line)" stroke-width="2.5"/>'+(fr>0?'<circle cx="28" cy="28" r="'+r+'" fill="none" stroke="'+esc(h.color)+'" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="'+(C*fr).toFixed(1)+' '+C.toFixed(1)+'" transform="rotate(-90 28 28)"/>':'')+'</svg>';}
     out+='<div class="hab"><button class="ring'+(done?' done':'')+(h.paused||!today?' off':'')+'" style="--hc:'+esc(h.color)+';--on-hc:'+onColor(h.color)+'" data-a="habTap" data-lp="habit" data-id="'+h.id+'" aria-label="'+esc(h.name)+', '+lab+'">'+ring+I(h.icon)+'</button><button class="nm" data-a="habOpen" data-id="'+h.id+'" aria-label="'+esc('Открыть привычку «'+h.name+'»')+'" title="'+esc(h.name)+'"><span class="hab-name">'+esc(h.name)+'</span><b>'+lab+'</b></button></div>';
   });
-  out+='<div class="hab add"><button class="ring" data-a="habNew" aria-label="Новая привычка">'+I('plus')+'</button><div class="nm">Новая</div></div></div>';
-  return out;
+  if(add)out+='<div class="hab add"><button class="ring" data-a="habNew" aria-label="Новая привычка">'+I('plus')+'</button><div class="nm">Новая</div></div>';
+  return out+'</div>';
 }
 // Use the very same predicate as the list: a date or title match alone is not a step hit.
 function stepHit(t,matches){
@@ -3582,7 +3602,7 @@ function render(options){
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
     // A rerender can replace an active field with the same id in another goal.
     if(keep.weekGoal&&(el?.form?.dataset.goal!==keep.weekGoal||el.value!==keep.v))el=null;
-    if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-day-q'||el.id==='planned-q'||el.id==='deadlines-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
+    if(el&&(!(el.closest('[data-day-fold]')||el.id==='today-habit-q'||el.id==='cal-day-q'||el.id==='planned-q'||el.id==='deadlines-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
   var newCard=cardTop&&app.querySelector('.detail .sb');
   if(newCard)newCard.scrollTop=cardTop;
   if(step)focusCardStep(app,step.task,step.sub,true);
@@ -3745,13 +3765,17 @@ function bindSearch(id,key,container,results,state){
   var clear=document.getElementById('clear-'+id);
   function update(){
     if(!input.isConnected)return;
+    if(id==='today-habit-q'){
+      if(state!==todayHabitState()){render();return;}
+      if(!state.query.trim())state.left=document.querySelector('#today-habit-results .habits')?.scrollLeft||0;
+    }
     if(id==='carry-q'&&state.query!==input.value)state.review=null;
     if(id==='task-q')taskPages().search=taskPageSize;
     if(id==='planned-q'){
       if(!state.query.trim())state.unfiltered=state.limit;
       state.limit=input.value.trim()?12:state.unfiltered||12;
       state.outside=0;
-    }else if(state)state.limit=state.initial||12;
+    }else if(state&&id!=='today-habit-q')state.limit=state.initial||12;
     if(key==='inboxQuery'){
       if(!UI.inboxQuery.trim())PlanBudget.inboxUnfiltered=UI.inboxLimit;
       UI.inboxLimit=input.value.trim()?20:PlanBudget.inboxUnfiltered||20;
@@ -3762,6 +3786,10 @@ function bindSearch(id,key,container,results,state){
     if(key==='habitQuery'){UI.habitLimit=10;UI.habitSpot=null;}
     clear.style.display=input.value?'':'none';
     document.getElementById(container).innerHTML=results();
+    if(id==='today-habit-q')FORMUI.fit(input);
+    if(id==='today-habit-q'&&!input.value.trim()){
+      var rings=document.querySelector('#today-habit-results .habits');if(rings)rings.scrollLeft=state.left;
+    }
     if(key==='taskQuery'||key==='inboxQuery'||key==='habitQuery'){
       var main=input.closest('.main');
       main._listKey=JSON.stringify([main._listRoute,isPC(),UI[key],displayedDay]);
@@ -3804,6 +3832,7 @@ function bindMain(){
   bindSearch('task-q','taskQuery','task-results',function(){return taskResults(UI.filter==='all'?null:findList(UI.filter));});
   bindSearch('inbox-q','inboxQuery','inbox-results',function(){return inboxResults(personalInbox());});
   bindSearch('archive-q','archiveQuery','archive-results',archiveResults);
+  if(document.getElementById('today-habit-q'))bindSearch('today-habit-q','query','today-habit-results',todayHabitResults,todayHabitState());
   bindSearch('habit-q','habitQuery','habit-results',habitResults);
   bindSearch('nq','q','nlist',notesList);
   var af=document.getElementById('asform');if(af){var ai=document.getElementById('asin');var sizeInput=function(){ai.style.height='42px';ai.style.height=Math.max(42,Math.min(ai.scrollHeight,160))+'px';};sizeInput();
@@ -5450,7 +5479,7 @@ async function moveTask(id,date,retime){
   });
 }
 var taskSaving=new WeakSet(),habitChanging=new Set();
-function startHabit(){
+function startHabit(v,id,el){
   var draft=null,raw=null,unreadable=false;
   try{raw=localStorage.getItem(draftKey('habit-edit'));draft=JSON.parse(raw);}
   catch(e){unreadable=true;}
@@ -5458,6 +5487,10 @@ function startHabit(){
   if(draft&&draft.type==='habit-edit'&&!draft.id){draft._draft=true;UI.sheet=draft;}
   else{UI.sheet=empty;if(raw!==null)unreadable=true;}
   habitDraftBases.set(UI.sheet,{owner:ME,raw:raw,empty:habitDraftText(empty),unreadable:unreadable});
+  if(!draft&&el?.closest('.habit-tools')){
+    var query=todayHabitState().query.trim();
+    if(query&&!listedHabits().some(function(h){return DAYPLAN.match({title:h.name},query);}))UI.sheet.name=query;
+  }
   renderSheet(true);
 }
 async function saveHabit(confirmation){
@@ -5512,6 +5545,11 @@ async function saveHabit(confirmation){
     if(UI.sheet===s){
       var fromQuiet=returnQuiet(s);
       if(!fromQuiet)closeSheet();
+      var revealNew=!editing&&!fromQuiet&&UI.view==='tasks'&&UI.tasksMode==='today'&&document.getElementById('today-habit-q');
+      if(revealNew){
+        var state=todayHabitState();
+        if(state.query.trim()&&!DAYPLAN.match({title:row.name},state.query))state.query=row.name;
+      }
       if(!fromQuiet&&UI.view==='habits'){
         UI.habitPending=false;UI.habitReturn=false;
         if(!DAYPLAN.match({title:row.name},UI.habitQuery))UI.habitQuery='';
@@ -5519,7 +5557,16 @@ async function saveHabit(confirmation){
         if(pos>=UI.habitLimit)UI.habitSpot=id;
       }
     }
-    render();toast(editing?'Сохранено':'Привычка создана');return true;
+    render();
+    if(revealNew){
+      var strip=document.querySelector('#today-habit-results .habits');
+      var ring=strip&&Array.from(strip.querySelectorAll('[data-a="habTap"]')).find(function(el){return el.dataset.id===id;});
+      if(ring){
+        var box=strip.getBoundingClientRect(),item=ring.parentElement.getBoundingClientRect();
+        if(item.left<box.left||item.right>box.right)strip.scrollLeft+=item.left-box.left;
+      }
+    }
+    toast(editing?'Сохранено':'Привычка создана');return true;
   }catch(e){if(ME===owner)err(e);return false;}
   finally{taskSaving.delete(s);if(UI.sheet===s)renderSheet();}
 }
