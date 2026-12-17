@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -539,10 +539,87 @@
     if(!el||el.disabled||!g?.aspiration||el.form!==e.target.form)return;
     el.value=g.aspiration;el.dispatchEvent(new Event('input',{bubbles:true}));el.focus();
   });
+  var measureDrafts=new Map();
+  function manualGoal(id){
+    if(!G.ok||!sameGrowthUser(X.ME))return null;
+    return G.goals.find(function(g){return g.id===id&&g.owner===X.ME&&g.status==='active'&&g.metric==='manual';});
+  }
+  function sameMeasure(a,b){
+    return !!a&&!!b&&['id','owner','metric','status','current_value','unit','target_value','updated_at'].every(function(k){return a[k]===b[k];});
+  }
+  function measureNumber(text){
+    var raw=String(text).trim().replace(',','.');
+    if(!/^(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)$/.test(raw))return null;
+    var n=Number(raw);
+    // Reject an entry that would silently round to a different decimal.
+    var canonical=raw.replace(/^0+(?=[0-9])/,'').replace(/^[.]/,'0.');
+    if(canonical.includes('.'))canonical=canonical.replace(/0+$/,'').replace(/[.]$/,'');
+    if(n>10000000||!Number.isFinite(n))return null;
+    var decimal=String(n);
+    if(decimal.includes('e-')){
+      var parts=decimal.split('e-');
+      decimal='0.'+'0'.repeat(+parts[1]-1)+parts[0].replace('.','');
+    }
+    return decimal===canonical?n:null;
+  }
+  function measureHint(d){
+    if(!d.text.trim())return 'Укажи новое общее значение, не прибавку.';
+    var n=measureNumber(d.text),old=+d.base.current_value;
+    if(n===null)return 'Введи число от 0 до 10 000 000.';
+    if(n===old)return 'Значение не изменилось.';
+    return old+' → '+n+' из '+d.base.target_value+' '+d.base.unit+(n>=+d.base.target_value?' · Отметить цель достигнутой можно отдельно.':'');
+  }
+  function measurePanel(g){
+    if(g.status!=='active'||g.metric!=='manual'||g.owner!==X.ME||UI.goal?.id===g.id)return '';
+    var d=measureDrafts.get(g.id);
+    if(!d)return '<div class="growth-actions">'+button('grMeasure','Записать результат',g.id)+'</div>';
+    var stale=!sameMeasure(d.base,g);
+    return '<div class="goal-measure"><label><span class="gl">Новый итог · '+E(d.base.unit)+'</span>'+
+      '<input class="fld" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" id="measure-'+E(g.id)+'" data-measure="'+E(g.id)+'" value="'+E(d.text)+'"'+(G.saving||stale?' disabled':'')+'></label>'+
+      '<p class="growth-note" role="status">'+(stale?'Цель изменилась. Проверь новое значение и открой замер заново.':E(measureHint(d)))+'</p>'+
+      '<div class="growth-actions">'+(stale?'':button('grMeasureSave','Сохранить итог',g.id,'btn'))+button('grMeasureClose','Закрыть',g.id)+'</div></div>';
+  }
+  async function writeMeasure(base,value,undo){
+    var user=G.user,epoch=G.epoch,id=base.id,token={};
+    if(G.saving||!sameGrowthUser(user,epoch))return;
+    if(!sameMeasure(base,manualGoal(id))||UI.goal?.id===id){
+      X.toast('Цель изменилась или открыта в редакторе. Проверь её перед записью.');return;
+    }
+    G.saving=token;X.render();
+    try{
+      var request=sb.from('growth_goals').update({current_value:value}).eq('id',id).eq('owner',user)
+        .eq('status','active').eq('metric','manual').eq('unit',base.unit).eq('target_value',base.target_value).eq('current_value',base.current_value);
+      if(base.updated_at)request=request.eq('updated_at',base.updated_at);
+      var saved=await q(request.select().maybeSingle());
+      if(!sameGrowthUser(user,epoch))return;
+      if(!saved||saved.owner!==user||saved.id!==id||+saved.current_value!==value){
+        await refreshAfterWrite(user,epoch);
+        if(sameGrowthUser(user,epoch))X.toast('Цель уже изменилась. Проверь актуальный результат.');
+        return;
+      }
+      G.goals=G.goals.map(function(g){return g.id===id?saved:g;});
+      journal=null;
+      if(!undo)measureDrafts.delete(id);
+      if(historyPanel?.id===id){historyPanel=null;showHistory(id);}
+      X.toast(undo?'Прежнее значение восстановлено. Исправление останется в истории.':'Результат: '+value+' из '+saved.target_value+' '+saved.unit,
+        undo?null:function(){if(sameGrowthUser(user,epoch))return writeMeasure(saved,+base.current_value,true);});
+    }catch(error){
+      if(!sameGrowthUser(user,epoch))return;
+      await refreshAfterWrite(user,epoch);
+      if(!sameGrowthUser(user,epoch))return;
+      var actual=manualGoal(id);
+      if(actual&&actual.unit===base.unit&&+actual.current_value===value){
+        if(!undo)measureDrafts.delete(id);
+        X.toast('После проверки в цели: '+value+' из '+actual.target_value+' '+actual.unit);
+      }else X.toast('Не удалось подтвердить запись. Проверь значение перед повтором.');
+    }finally{
+      if(G.saving===token){G.saving=false;X.render();}
+    }
+  }
   function goalCard(g){
     var value=+g.current_value||0,target=+g.target_value||1,percent=Math.max(0,Math.min(100,value/target*100));
-    return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(Math.round(value*10)/10)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
-      (g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+historyView(g)+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id)+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
+    return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(value)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
+      measurePanel(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+historyView(g)+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id)+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
   var goalSearch='',goalLimit=6,goalTarget='';
   function revealGoal(id){
@@ -1044,7 +1121,7 @@
     if(why.length>160||/[\x00-\x1f\x7f]/.test(why))throw Error('Сократи личную причину до 160 знаков');
     var label=cleanArea(d.life_area);
     if((d.customArea&&!label)||label.length>48||/[\x00-\x1f\x7f]/.test(label))throw Error('Впиши направление до 48 знаков');
-    var target=num(d.target_value),value=num(d.current_value);if(!d.title.trim())throw new Error('Сформулируй наблюдаемый результат');if(!DOMAINS[d.domain]||['manual','practice_minutes'].indexOf(d.metric)<0)throw new Error('Выбери направление и способ подсчёта');if(!(target>0&&target<=1000000))throw new Error('Цель должна быть больше нуля');if(d.metric==='manual'&&!(value>=0&&value<=10000000))throw new Error('Проверь текущий результат');if(d.due_day&&(!realDay(d.due_day)||d.due_day<d.started_on))throw new Error('Срок не может быть раньше начала цели');if(d.link_task_ids.length>20||d.link_habit_ids.length>20)throw new Error('Свяжи не больше 20 задач и привычек');return{title:d.title.trim().slice(0,160),aspiration:why||null,domain:d.domain,life_area:label||null,metric:d.metric,target_value:target,current_value:d.metric==='practice_minutes'?0:value,unit:d.metric==='practice_minutes'?'мин':d.unit.trim().slice(0,40)||'раз',started_on:d.started_on,due_day:d.due_day||null,note:d.note.slice(0,2000),link_list_ids:lists.slice(),link_task_ids:d.link_task_ids.slice(),link_habit_ids:d.link_habit_ids.slice()};}
+    var target=num(d.target_value),value=num(d.current_value);if(!d.title.trim())throw new Error('Сформулируй наблюдаемый результат');if(!DOMAINS[d.domain]||['manual','practice_minutes'].indexOf(d.metric)<0)throw new Error('Выбери направление и способ подсчёта');if(!(target>0&&target<=1000000))throw new Error('Цель должна быть больше нуля');if(d.metric==='manual'&&!(value!==null&&value>=0&&value<=10000000))throw new Error('Проверь текущий результат');if(d.due_day&&(!realDay(d.due_day)||d.due_day<d.started_on))throw new Error('Срок не может быть раньше начала цели');if(d.link_task_ids.length>20||d.link_habit_ids.length>20)throw new Error('Свяжи не больше 20 задач и привычек');return{title:d.title.trim().slice(0,160),aspiration:why||null,domain:d.domain,life_area:label||null,metric:d.metric,target_value:target,current_value:d.metric==='practice_minutes'?0:value,unit:d.metric==='practice_minutes'?'мин':d.unit.trim().slice(0,40)||'раз',started_on:d.started_on,due_day:d.due_day||null,note:d.note.slice(0,2000),link_list_ids:lists.slice(),link_task_ids:d.link_task_ids.slice(),link_habit_ids:d.link_habit_ids.slice()};}
   function decodeGoalPending(raw,user){
     if(raw===null)return null;
     try{
@@ -1074,8 +1151,8 @@
     // Avoid placing long free text in the URL. Guard structured edits atomically.
     var guards=new Set(keys.filter(function(key){return key!=='title'&&key!=='note'&&key!=='aspiration';}));
     if(guards.has('current_value')||guards.has('unit')||guards.has('target_value'))guards.add('metric');
-    if(Object.hasOwn(changes,'metric')){
-      // Changing the unit of measurement must use the result the user saw.
+    if(guards.has('metric')){
+      // A value, unit and target must still describe the same measurement.
       ['current_value','unit','target_value'].forEach(function(key){guards.add(key);});
     }
     var query=sb.from('growth_goals').update(changes).eq('id',d.id).eq('owner',user);
@@ -1426,6 +1503,22 @@
       }
       X.render();
     },
+    grMeasure:function(id){
+      var g=manualGoal(id);if(!g||G.saving||UI.goal?.id===id)return;
+      if(!measureDrafts.has(id))measureDrafts.set(id,{base:Object.assign({},g),text:''});
+      updateGoalList();document.getElementById('measure-'+id)?.focus();
+    },
+    grMeasureClose:function(id){
+      if(G.saving)return;
+      measureDrafts.delete(id);updateGoalList();
+      document.getElementById('goal-card-'+id)?.querySelector('[data-a="grMeasure"]')?.focus({preventScroll:true});
+    },
+    grMeasureSave:function(id){
+      var draft=measureDrafts.get(id);if(!draft||G.saving)return;
+      var value=measureNumber(draft.text);
+      if(value===null||value===+draft.base.current_value){document.getElementById('measure-'+id)?.focus();return;}
+      return writeMeasure(draft.base,value,false);
+    },
     grHistory:showHistory,
     grGoalEdit:function(id){
       var goal=G.goals.find(function(g){return g.id===id;});if(!goal||G.saving)return;
@@ -1539,7 +1632,16 @@
   document.addEventListener('keydown',function(e){
     if(e.key==='Enter'&&e.target.matches?.('[data-gr-search]')&&!e.isComposing)e.preventDefault();
   });
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&!e.isComposing&&!e.repeat&&e.target.dataset?.measure){
+      e.preventDefault();A.grMeasureSave(e.target.dataset.measure);
+    }
+  });
   document.addEventListener('input',function(e){
+    if(e.target.dataset?.measure){
+      var draft=measureDrafts.get(e.target.dataset.measure);if(!draft||G.saving)return;
+      draft.text=e.target.value;e.target.closest('.goal-measure').querySelector('[role="status"]').textContent=measureHint(draft);return;
+    }
     if(e.target.dataset?.actionSearch){updateActionRows(e.target.dataset.actionSearch,false,e.target.value);return;}
     var search=e.target.getAttribute?.('data-gr-search');
     if(search&&UI.goal){
