@@ -5222,10 +5222,20 @@ function habitMatches(s){
   if(!s||s.type!=='habit-edit'||s.id)return [];
   var name=habitNameKey(s.name);
   if(!name)return [];
-  return listedHabits().filter(function(h){return h.id!==s._newId&&habitNameKey(h.name)===name;});
+  var matches=D.habits.filter(function(h){
+    return h.owner===ME&&h.id!==s._newId&&habitNameKey(h.name)===name;
+  });
+  var current=matches.filter(function(h){return !h.finished;});
+  return current.length?current:matches;
+}
+function recentHabitMark(h){
+  var today=T(),first=habitHistoryStart(today);
+  return Object.keys(D.marks[h.id]||{}).reduce(function(latest,day){
+    return day>latest&&day>=first&&day<=today&&asDay(day)&&observedHabitCount(h,day)>0?day:latest;
+  },'');
 }
 function habitMatchKey(s,rows){
-  return JSON.stringify([habitNameKey(s.name),rows.map(function(h){return [h.id,h.updated_at,h.paused,h.target,h.days];})]);
+  return JSON.stringify([habitNameKey(s.name),rows.map(function(h){return [h.id,h.updated_at,h.finished,h.paused,h.target,h.days];})]);
 }
 function refreshHabitMatches(s){
   var box=document.getElementById('habit-matches');
@@ -5233,10 +5243,15 @@ function refreshHabitMatches(s){
   var rows=habitMatches(s),save=document.querySelector('#sheet [data-a="saveHabit"]');
   if(save)save.textContent=rows.length?'Проверить совпадения':'Создать привычку';
   if(!rows.length){box.innerHTML='';return;}
-  box.innerHTML='<p class="gh" role="status">Такое название уже есть. Можно продолжить привычку с её историей.</p>'+
+  var archived=!!rows[0].finished;
+  box.innerHTML='<p class="gh" role="status">'+(archived?
+    'В архиве есть такое название. Посмотри историю перед возвратом. Настройки из черновика не заменят прежние.':
+    'Такое название уже есть. Можно продолжить привычку с её историей.')+'</p>'+
     rows.map(function(h){
-      return '<button type="button" class="btn2" data-a="habitMatchOpen" data-id="'+esc(h.id)+'">'+
-        'Открыть: '+esc(h.name)+' · '+(h.paused?'на паузе · ':'')+esc(daysText(h))+' · '+tgt(h)+' в день</button>';
+      var mark=archived&&recentHabitMark(h);
+      return '<button type="button" class="btn2" data-a="habitMatchOpen" data-id="'+esc(h.id)+'" data-source="'+(archived?'archive':'current')+'">'+
+        (archived?'В архиве: ':'Открыть: ')+esc(h.name)+' · '+(h.paused?'на паузе · ':'')+esc(daysText(h))+' · '+tgt(h)+' в день'+
+        (mark?' · отметка за '+esc(deadlineDate(mark)):'')+'</button>';
     }).join('')+
     '<button type="button" class="link" data-a="habitSeparate" data-v="'+esc(habitMatchKey(s,rows))+'">Создать отдельную привычку</button>';
 }
@@ -6478,10 +6493,12 @@ async function setHabitArchived(id,archived,undo,restorePaused){
       toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;
     }
     rememberDuringLoad('habits',id,row);Object.assign(current,row);
+    var fromDraft=!archived&&s===UI.sheet&&s?.back?.type==='habit-edit'&&!s.back.id;
     if(s&&s===UI.sheet&&s.type==='habit'&&s.id===id)closeSheet();
     render();
     var reverse={expected:{finished:row.finished,paused:row.paused??null,updated_at:row.updated_at??null},previousPause:expected.paused};
-    toast(archived?'Привычка в архиве. Отметки сохранены.':row.paused?'Привычка восстановлена на паузе.':'Привычка восстановлена.',
+    var message=archived?'Привычка в архиве. Отметки сохранены.':row.paused?'Привычка восстановлена на паузе.':'Привычка восстановлена.';
+    toast(message+(fromDraft?' Черновик остался отдельно.':''),
       undo?null:function(){if(currentSession(owner,epoch))return setHabitArchived(id,!archived,reverse);},archived?'Вернуть':'Отменить');
     return true;
   }catch(e){if(currentSession(owner,epoch)){err(e);reloadSoon();}return false;}
@@ -7472,6 +7489,10 @@ var A={
   restoreHabit:function(v,id,el,event){
     var h=findHabit(id),pause=v==='paused';
     if(!h?.finished||h.owner!==ME||!el?.isConnected||event?.detail>1||staleDayAction())return false;
+    var draft=UI.sheet?.back;
+    if(draft?.type==='habit-edit'&&!draft.id&&!habitMatches(draft).includes(h)){
+      UI.sheet=draft;renderSheet(true);toast('Совпадения изменились. Проверь список ещё раз.');return false;
+    }
     var root=el.closest('.archive-row')||el.closest('#sheet');
     if(!root||root.querySelector('[data-restore-preview]')?.textContent!==archiveHabitInfo(h)||
        el.dataset.rev!==(h.updated_at||'')||pause&&!canRestorePaused(h)){
@@ -7482,11 +7503,13 @@ var A={
   logUndo:function(v,id){var l=D.log.find(function(x){return String(x.id)===id;});if(l)reopenTask(l.task_id,l.id);},
   dTog:function(v){UI.dopen=UI.dopen===v?null:v;render();},
   habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:reminderTimes([h.remind].concat(h.remind_at||[])),remind_every:h.remind_every||0};renderSheet(true);},
-  habitMatchOpen:function(v,id){
+  habitMatchOpen:function(v,id,el){
     var s=UI.sheet;
-    if(!s||taskSaving.has(s)||!habitMatches(s).some(function(h){return h.id===id;})){renderSheet();return;}
+    if(!el?.isConnected||!el.closest('#habit-matches')||!s||taskSaving.has(s))return;
+    var match=habitMatches(s).find(function(h){return h.id===id;});
+    if(!match||!!match.finished!==(el.dataset.source==='archive')){renderSheet();toast('Список привычек изменился. Проверь совпадения.');return;}
     if(!saveDraft(true)){toast('Не удалось сохранить черновик. Оставил форму открытой.');return;}
-    UI.sheet={type:'habit',id:id,off:0,back:s};renderSheet(true);
+    UI.sheet={type:'habit',id:id,off:0,back:s,historyDay:match.finished?recentHabitMark(match)||null:null};renderSheet(true);
   },
   habitSeparate:function(v,id,el){
     var s=UI.sheet,rows=habitMatches(s);
