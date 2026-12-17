@@ -5370,6 +5370,7 @@ function moveSheet(t){
   var compare=!series&&!t.done&&mineVisible(t)&&!hiddenTask(t),expanded=compare&&UI.sheet?.compareDays;
   var s=UI.sheet,allowEstimate=canEstimateOnMove(t),draft=s?.moveEstimate;
   if(s?.todayMove)return todayMoveReview(t,s.todayMove);
+  if(s.weekCheck&&!window.GROWTH?.weekPlanCurrent?.(s.weekCheck,t))return '<p role="status">План цели изменился. Открой задачу заново.</p><button class="btn2" data-a="close">Закрыть</button>';
   if(!inboxPlanCurrent(s,t))return '<p role="status">Входящая задача изменилась. Вернись к разбору.</p><button class="btn2" data-a="close">Закрыть</button>';
   var relief=s.relief&&reliefOption(s.relief.day,s.relief.calendar);
   if(!sameRelief(s,t,relief))return '<p role="status">План изменился. Вернись к списку и проверь актуальную нагрузку.</p><button class="btn2" data-a="close">Закрыть</button>';
@@ -5941,7 +5942,7 @@ async function moveTask(id,date,retime){
   var t=findTask(id),s=UI.sheet;
   if(!t||t.done||TASK_MUTATING.has(id)||t.recur&&t.recur!=='none'||date!==null&&!asDay(date))return;
   if(date===null&&(t.remind_at||[]).length){toast('Проверь напоминания в редакторе перед снятием дня.');return;}
-  if(!inboxPlanCurrent(s,t)){renderSheet();return;}
+  if(!inboxPlanCurrent(s,t)||s?.weekCheck&&!window.GROWTH?.weekPlanCurrent?.(s.weekCheck,t)){renderSheet();return;}
   if(s?.type==='move'&&s.relief){
     if(s.relief.picking||!sameRelief(s,t)){renderSheet();return;}
     if(s.compareDays&&s.relief.target===date&&date&&reliefTarget(t)!==date){
@@ -6669,6 +6670,11 @@ var A={
   moveOpen:function(v,id,el){
     if(nextOccurrence)nextOccurrence.review=false;
     var sheet={type:'move',id:id};
+    if(v==='goalWeek'){
+      if(!el?.isConnected||!el.closest('.goal-week')||UI.sheet||staleDayAction())return;
+      sheet.weekCheck={id:id,goal:el.dataset.goal,rev:el.dataset.rev,day:el.dataset.day};
+      if(!window.GROWTH?.weekPlanCurrent?.(sheet.weekCheck,findTask(id))){render();toast('План цели изменился. Проверь задачу.');return;}
+    }
     if(v==='inboxReview'){
       var scope=carryScope(el),row=findTask(id);
       if(!el?.isConnected||staleDayAction()||!inboxReviewTask(row,scope)||el.dataset.rev!==(row.action_revision||''))return;
