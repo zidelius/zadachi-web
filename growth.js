@@ -1534,7 +1534,9 @@
     journalStep=null;
   }
   function focusJournalStep(day){
-    var target=document.querySelector('[data-a="grJournalStep"][data-v="'+day+'"]')||document.querySelector('.review-days summary');
+    var selector='[data-a="grJournalStep"][data-v="'+day+'"]';
+    var target=document.querySelector((dayPattern?.fromList?'.pattern-steps ':'#gr-day-results ')+selector)||
+      document.querySelector(selector)||document.querySelector('.review-days summary');
     target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'center'});
   }
   function journalStepView(rows){
@@ -1579,12 +1581,52 @@
     if(patterns&&!dayPattern)patterns.hidden=!!(daysQuery||daysObstacles);
     if(list&&G.user===X.ME)list.innerHTML=dayResults(reviewData(periodStart(T())).checkins);
   }
+  // Resolve only the source date, never send journal text to look up a task.
+  function patternStepStatus(id,day){
+    if(id===null)return 'Связь не проверена';
+    if(!id)return 'Проверяю связь…';
+    var t=X.D.tasks.concat(X.D.archivedTasks).find(function(item){return item.id===id&&item.owner===X.ME;});
+    if(!t)return 'К шагу';
+    if(X.hiddenTask(t))return 'Дело в скрытом списке';
+    var current=G.checkins.find(function(c){return c.day===day&&c.owner===X.ME;});
+    if(text(current?.next_step).trim()!==t.title)return 'Текст дела отличается · сверить';
+    return t.archived_at?'Дело в архиве':t.done?'Дело выполнено':'Дело: '+actionTiming(t);
+  }
+  function patternSteps(rows){
+    var match=dayPattern,owner=X.ME,epoch=G.epoch;
+    if(!match||!X.intentTaskId)return '';
+    var choices=rows.filter(function(c){return c.owner===owner&&realDay(c.day)&&match.days.has(c.day)&&text(c.next_step).trim();})
+      .sort(function(a,b){return b.day.localeCompare(a.day);});
+    var list=choices.slice(0,match.limit).map(function(c){
+      var day=c.day;
+      if(!match.links.has(day)){
+        match.links.set(day,undefined);
+        X.intentTaskId(owner,decisionKey(day)).catch(function(){return null;}).then(function(id){
+          if(!sameGrowthUser(owner,epoch)||match!==dayPattern)return;
+          match.links.set(day,id);
+          var status=document.querySelector('.pattern-steps [data-v="'+day+'"] .meta');
+          if(status)status.textContent=patternStepStatus(id,day);
+        });
+      }
+      var label=Array.from(text(c.next_step).trim());
+      return button('grJournalStep',E(X.fmtDM(day))+' · '+E(label.slice(0,100).join(''))+(label.length>100?'…':'')+
+        '<br><span class="meta">'+E(patternStepStatus(match.links.get(day),day))+'</span>',day);
+    }).join('');
+    return '<div class="review-patterns pattern-steps">'+(list?
+      '<b>Шаги из этих записей</b><span class="meta">Выполнение дела само по себе не показывает, помогло ли оно.</span>'+list+
+      (choices.length>match.limit?button('grMorePatternSteps','Ещё шаги · '+Math.min(3,choices.length-match.limit)):''):
+      '<span>В этих записях нет следующих шагов.</span>')+
+      button('grPatternToday','Перейти к шагу на сегодня',T())+'</div>';
+  }
   function reviewDays(rows){
     var patterns=repeatedObservations(rows);
-    if(dayPattern)dayPattern=patterns.find(function(g){return g.field===dayPattern.field&&g.key===dayPattern.key;})||null;
+    if(dayPattern){
+      var updated=patterns.find(function(g){return g.field===dayPattern.field&&g.key===dayPattern.key;});
+      if(updated)Object.assign(dayPattern,updated);else dayPattern=null;
+    }
     var active=dayPattern?'<div class="review-patterns"><b>'+patternLabel(dayPattern)+'</b><span>'+
       (dayPattern.field==='win'?'Что помогло в эти дни и что можно повторить?':'Что можно изменить в следующий раз? Сравни, что получилось в эти дни.')+
-      '</span>'+button('grResetDays','Ко всем записям')+'</div>':'';
+      '</span>'+button('grResetDays','Ко всем записям')+'</div>'+patternSteps(rows):'';
 
     return '<details class="day-fold review-days" data-epoch="'+G.epoch+'"'+(daysOpen?' open':'')+'><summary>Записи по дням · '+rows.length+(patterns.length?' · есть повторы':'')+'</summary>'+
       (rows.length?(active||((rows.length>1||daysQuery||daysObstacles)?
@@ -1967,9 +2009,11 @@
   Object.assign(A,{
     grJournalStep:function(day,id,el){
       if(G.saving||!G.ok||UI.tab!=='review'||journalStep||!sameGrowthUser(X.ME)||!realDay(day)||
-        !el?.isConnected||!el.closest('#gr-day-results')||el.dataset.v!==day)return;
+        !el?.isConnected||!el.closest('#gr-day-results,.pattern-steps')||el.dataset.v!==day)return;
+      if(el.closest('.pattern-steps')&&!dayPattern?.days.has(day))return;
       var c=reviewData(periodStart(T())).checkins.find(function(row){return row.day===day&&row.owner===X.ME;});
       if(!text(c?.next_step).trim())return;
+      if(dayPattern)dayPattern.fromList=!!el.closest('.pattern-steps');
       journalStep={day:day,today:T(),previous:decisionLink};
       daysOpen=true;X.render();
       var back=document.querySelector('[data-a="grStepBack"]');
@@ -2022,8 +2066,19 @@
       if(G.user!==X.ME||!G.ok||UI.tab!=='review')return;
       var match=repeatedObservations(reviewData(periodStart(T())).checkins).find(function(g){return g.field===field;});
       if(!match)return;
-      resetDays();dayPattern=match;daysOpen=true;X.render();
+      resetDays();dayPattern=Object.assign(match,{limit:3,links:new Map()});daysOpen=true;X.render();
       document.querySelector('.review-patterns [data-a="grResetDays"]')?.focus({preventScroll:true});
+    },
+    grMorePatternSteps:function(v,id,el){
+      if(!dayPattern||!el?.isConnected||!el.closest('.pattern-steps')||!sameGrowthUser(X.ME))return;
+      var start=dayPattern.limit;dayPattern.limit+=3;X.render();
+      document.querySelectorAll('.pattern-steps [data-a="grJournalStep"]')[start]?.focus({preventScroll:true});
+    },
+    grPatternToday:function(day,id,el){
+      if(!dayPattern||!el?.isConnected||!el.closest('.pattern-steps')||G.saving||!G.ok||!sameGrowthUser(X.ME)||day!==T())return;
+      rememberDays();UI.tab='checkin';checkinFor(day);X.render();
+      var input=document.getElementById('gr-checkin-next_step');
+      input?.focus({preventScroll:true});input?.scrollIntoView?.({block:'center'});
     },
     grMoreDays:function(){daysLimit+=6;updateDays();},
     grResetDays:function(){
