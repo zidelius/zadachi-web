@@ -1943,7 +1943,7 @@
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
     var source=periodGoal.source;
-    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':source.kind==='habit'?'К привычке':source.kind==='inbox'?'К разбору входящих':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
     return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
@@ -3545,6 +3545,7 @@
       var target=Array.from(document.querySelectorAll('[data-a="sourceGoal"],[data-a="todayGoal"]')).find(function(el){
         return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id;
       });
+      if(!target&&source.kind==='inbox')target=document.querySelector('#inbox-results .day-review h2,#inbox-results [data-a="carryClose"],#inbox-results [data-a="carryStart"]')||document.getElementById('qin');
       if(target){
         var fold=target.closest('details');if(fold)fold.open=true;
         target.focus({preventScroll:true});target.scrollIntoView?.({block:'nearest'});
