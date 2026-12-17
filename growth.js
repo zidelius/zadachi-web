@@ -129,7 +129,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();goalWeeks.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;habitReview=newHabitReview();pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){completedSteps.clear();quietStep=null;pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();goalWeeks.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;if(user)restoreCompletedSteps(user);areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;habitReview=newHabitReview();pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -602,11 +602,12 @@
         (left>0?button('grPastMore','Ещё '+Math.min(left,6),g.id):''):'')+'</div>';
   }
   function habitReviewContext(el,id){
-    if(!sameGrowthUser(X.ME)||!G.ok||G.saving||UI.tab!=='goals'||X.UI.view!=='growth'||!compareActions||
-       !el.closest('#gr-actions')||el.closest('article')?.dataset.key!=='habit:'+id||el.dataset.id!==id)return;
+    if(!sameGrowthUser(X.ME)||!G.ok||G.saving||X.UI.view!=='growth'||el.dataset.id!==id)return;
+    var periodRow=UI.tab==='review'&&habitReview.today===id&&el.closest('#gr-habit-results [data-review-today]')?.dataset.reviewToday===id;
+    if(!periodRow&&(UI.tab!=='goals'||!compareActions||!el.closest('#gr-actions')||el.closest('article')?.dataset.key!=='habit:'+id))return;
     var goal=G.goals.find(function(g){return g.id===el.dataset.goal&&g.status==='active'&&g.owner===X.ME&&g.link_habit_ids?.includes(id);});
     var habit=X.D.habits.find(function(h){return h.id===id&&h.owner===X.ME;});
-    if(goal&&habit)return {goal:goal,habit:habit};
+    if(goal&&habit)return {goal:goal,habit:habit,periodRow:periodRow};
   }
   function goalHabit(g,id,decision){
     var habit=X.D.habits.find(function(h){return h.id===id&&h.owner===X.ME;});
@@ -1830,6 +1831,17 @@
     var state=X.habitToday(h,T());
     return !state.status&&state.plus&&!state.count&&!X.habitDecisions([h]).has(h.id);
   }
+  function periodHabitAction(h){
+    if(h.finished||h.paused||!X.goalHabitReview)return '';
+    var goals=G.goals.filter(function(g){return g.owner===X.ME&&g.status==='active'&&g.link_habit_ids?.includes(h.id);});
+    if(!goals.length)return '';
+    var active=habitReview.today===h.id;
+    var body=X.goalHabitReview(h,goals);
+    if(!body&&!active)return '';
+    return '<button type="button" class="link" data-a="grHabitToday" data-v="'+E(h.id)+'" aria-expanded="'+active+'">'+
+      (active?'Скрыть выбор на сегодня':'Недельная проверка на сегодня')+'</button>'+
+      (active?'<div data-review-today="'+E(h.id)+'">'+(body||'<p role="status">На сегодня нет доступной проверки.</p>')+'</div>':'');
+  }
   function decisionHistory(row){
     if(!row.decisions)return '';
     var id=row.h.id,limit=habitReview.limits.get(id)||7;
@@ -1837,7 +1849,7 @@
       return !habitReview.decision||row.decisions.get(day).has(habitReview.decision);
     }).sort().reverse();
     var left=dates.length-limit,offered=new Set(),canDraft=blankTodayStep()&&canRepeatMinimum(row.h);
-    return '<details data-review-habit="'+E(id)+'"'+(habitReview.open.has(id)?' open':'')+'><summary>Записи по дням · '+dates.length+'</summary>'+
+    return '<details data-review-habit="'+E(id)+'"'+(habitReview.open.has(id)?' open':'')+'><summary>Записи по дням · '+dates.length+'</summary>'+periodHabitAction(row.h)+
       dates.slice(0,limit).map(function(day){
         var items=[],count=Number(X.cnt(row.h,day));
         row.decisions.get(day).forEach(function(entries,mark){
@@ -1970,7 +1982,45 @@
       local.html+habitReviewPanel(habits)+
       '<p>'+load+'</p><div class="growth-note">Оценки открытых дел и подошедших сроков — не затраченное время.</div>'+(X.reviewPlanActions?.(p)||'')+'</section>';
   }
-  var decisionLink=null;
+  var decisionLink=null,completedSteps=new Map();
+  function completedKey(user){return 'zd-step-matches-v1:'+user;}
+  function recentReceipt(day){return realDay(day)&&day<=T()&&day>=X.addDays(T(),-7);}
+  function receiptId(id){return typeof id==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id);}
+  function storedMatches(user){
+    var rows=JSON.parse(localStorage.getItem(completedKey(user))||'[]'),valid=new Map();
+    if(Array.isArray(rows)&&rows.length<=8)rows.forEach(function(r){
+      if(typeof r?.day==='string'&&recentReceipt(r.day)&&receiptId(r.task)&&receiptId(r.step))
+        valid.set(r.day,{task:r.task,step:r.step});
+    });
+    return valid;
+  }
+  function restoreCompletedSteps(user){
+    try{completedSteps=storedMatches(user);}catch(e){/* Device cache is optional. */}
+  }
+  function rememberMatch(day,receipt,remove){
+    if(!recentReceipt(day)||!receiptId(receipt.task)||!receiptId(receipt.step))return;
+    try{
+      var matches=storedMatches(G.user),prior=matches.get(day),rows=[];
+      if(remove){
+        if(prior?.task!==receipt.task||prior.step!==receipt.step)return;
+        matches.delete(day);
+      }else matches.set(day,receipt);
+      matches.forEach(function(r,d){rows.push({day:d,task:r.task,step:r.step});});
+      if(rows.length)localStorage.setItem(completedKey(G.user),JSON.stringify(rows));
+      else localStorage.removeItem(completedKey(G.user));
+    }catch(e){/* Session only. */}
+  }
+  function completedStep(c){
+    var receipt=completedSteps.get(c.day);
+    if(!receipt)return null;
+    var parent=X.D.tasks.find(function(item){return item.id===receipt.task;});
+    if(!personalAction(parent)||!X.personalPlanTask?.(parent)||parent.assignee)return null;
+    var steps=Array.isArray(parent.subs)?parent.subs.filter(function(s){return s?.id===receipt.step;}):[];
+    if(steps.length===1&&steps[0].done&&matchTitle(steps[0].t)===matchTitle(c.next_step)&&
+       (receipt.title===undefined||receipt.title===text(c.next_step).trim()&&receipt.text===steps[0].t))return parent;
+    if(!receipt.pending){completedSteps.delete(c.day);rememberMatch(c.day,receipt,true);}
+    return null;
+  }
   function decisionKey(day){return 'checkin-step:'+day;}
   function matchTitle(s){return text(s).trim().replace(/\s+/g,' ').toLowerCase().replace(/ё/g,'е');}
   function decisionMatches(title,only){
@@ -2115,7 +2165,7 @@
       });
     }
     if(decisionLink.title!==text(c.next_step).trim()){
-      decisionLink.query='';decisionLink.limit=2;decisionLink.separate=false;decisionLink.completed=null;
+      decisionLink.query='';decisionLink.limit=2;decisionLink.separate=false;
     }
     decisionLink.title=text(c.next_step).trim();
     var t=decisionLink.id&&X.D.tasks.concat(X.D.archivedTasks).find(function(item){return item.id===decisionLink.id&&item.owner===user;});
@@ -2128,14 +2178,9 @@
         (A.dayStep?button('grDecisionStep',window.DAYPLAN?.firstIncomplete?.(t)?'К первой незакрытой подзадаче':'Добавить маленький шаг',t.id):'')+'</div>');
     if(!decisionLink.id)return result+(decisionLink.error?'Не удалось проверить связь.':'Проверяю связь…');
     if(c.next_step.trim().length>160)return result+'<p>Сократи шаг до 160 знаков, чтобы добавить его как задачу.</p>'+(inline?'':button('grCheckinEdit','Изменить шаг',day));
-    var receipt=decisionLink.completed;
-    if(receipt&&receipt.title===decisionLink.title){
-      var parent=X.D.tasks.find(function(item){return item.id===receipt.task;});
-      var step=parent&&personalAction(parent)&&X.personalPlanTask?.(parent)&&!parent.assignee&&
-        parent.subs?.find(function(s){return s.id===receipt.step&&s.done&&s.t===receipt.text;});
-      if(step)return result+'<p role="status">Шаг выполнен · '+E(parent.title)+'. Сама задача остаётся открытой.</p>'+
-        button('grOpenTask','Открыть дело',parent.id);
-    }
+    var parent=completedStep(c);
+    if(parent)return result+'<p role="status">Шаг выполнен · '+E(parent.title)+'. Сама задача остаётся открытой.</p>'+
+      button('grOpenTask','Открыть дело',parent.id);
     var matches=decisionMatches(decisionLink.title);
     if(matches.some(function(m){return !decisionLink.matches?.has(m.ref);}))decisionLink.separate=false;
     decisionLink.matches=new Set(matches.map(function(m){return m.ref;}));
@@ -2190,18 +2235,34 @@
     }).join('')+'<span class="meta">Показана самая частая формулировка в каждом поле, если она встречалась в разные дни.</span></div>';
   }
   // One decision at a time: the task identity belongs to the source date, not the text.
-  var journalStep=null,yesterdayLink=null;
+  var journalStep=null,yesterdayLink=null,quietStep=null;
+  function stepQuietKey(user){return 'zd-step-quiet-v1:'+user;}
+  function stepQuietValue(day){return T()+':'+day;}
+  function stepQuiet(day){
+    var key=stepQuietKey(G.user),value=stepQuietValue(day);
+    if(quietStep?.key===key&&quietStep.value===value)return true;
+    try{return localStorage.getItem(key)===value;}catch(e){return false;}
+  }
+  function promptCurrent(day,el){
+    return !G.saving&&X.UI.view==='tasks'&&X.UI.tasksMode==='today'&&!X.UI.sheet&&el?.isConnected&&el.dataset.v===day&&
+      yesterdayEntry()?.day===day&&!stepQuiet(day)&&yesterdayLink?.id&&yesterdayLink.day===day&&
+      sameGrowthUser(yesterdayLink.user,yesterdayLink.epoch)&&!yesterdayLinked();
+  }
   function yesterdayEntry(){
     if(!G.ok||!sameGrowthUser(X.ME)||!X.intentTaskId||!window.SITENAV?.captureReturn)return null;
-    var today=T(),day=X.addDays(today,-1);
-    if(G.checkins.some(function(c){return c.owner===X.ME&&c.day===today&&text(c.next_step).trim();}))return null;
-    return G.checkins.find(function(c){return c.owner===X.ME&&c.day===day&&text(c.next_step).trim();});
+    if(!blankTodayStep())return null;
+    var today=T(),start=X.addDays(today,-7);
+    var recent=G.checkins.reduce(function(latest,c){
+      if(c.owner!==X.ME||c.day<start||c.day>=today||!realDay(c.day)||!text(c.next_step).trim())return latest;
+      return !latest||c.day>latest.day?c:latest;
+    },null);
+    return recent&&!completedStep(recent)?recent:null;
   }
   function yesterdayLinked(){
     return X.D.tasks.concat(X.D.archivedTasks).some(function(t){return t.id===yesterdayLink.id&&t.owner===G.user;});
   }
   function yesterdayPrompt(){
-    var c=yesterdayEntry();if(!c)return '';
+    var c=yesterdayEntry();if(!c||stepQuiet(c.day))return '';
     var day=c.day,user=G.user,epoch=G.epoch;
     if(yesterdayLink?.day!==day||yesterdayLink.epoch!==epoch||yesterdayLink.user!==user){
       var link=yesterdayLink={day:day,user:user,epoch:epoch};
@@ -2214,7 +2275,8 @@
     }
     if(!yesterdayLink.id)return '<span id="gr-yesterday" hidden></span>';
     if(yesterdayLinked())return '';
-    return '<div class="day-actions">'+button('grYesterday','Шаг из вчерашней записи',day)+'</div>';
+    var label=day===X.addDays(T(),-1)?'Шаг из вчерашней записи':'Шаг из записи за '+E(X.fmtDM(day));
+    return '<div class="day-actions">'+button('grYesterday',label,day)+button('grQuietStep','Скрыть на сегодня',day,'link')+'</div>';
   }
   function leaveJournalStep(){
     if(!journalStep)return;
@@ -2737,9 +2799,23 @@
       var back=document.querySelector('[data-a="grStepBack"]');
       back?.focus({preventScroll:true});back?.scrollIntoView?.({block:'start'});
     },
+    grQuietStep:function(day,id,el){
+      if(!promptCurrent(day,el))return;
+      var user=G.user,epoch=G.epoch,key=stepQuietKey(user),value=stepQuietValue(day),saved=false;
+      try{localStorage.setItem(key,value);saved=true;}catch(e){quietStep={key:key,value:value};}
+      X.render();
+      X.toast(saved?'Шаг скрыт на сегодня. Запись осталась в итогах.':'Шаг скрыт до перезагрузки. Запись сохранена.',function(){
+        if(!sameGrowthUser(user,epoch)||stepQuietValue(day)!==value)return;
+        if(saved){
+          try{if(localStorage.getItem(key)===value)localStorage.removeItem(key);}
+          catch(e){X.toast('Не удалось вернуть подсказку. Запись доступна в итогах.');return;}
+        }else if(quietStep?.key===key&&quietStep.value===value)quietStep=null;
+        X.render();
+        document.querySelector('[data-a="grYesterday"]')?.focus({preventScroll:true});
+      });
+    },
     grYesterday:function(day,id,el){
-      if(G.saving||X.UI.view!=='tasks'||X.UI.tasksMode!=='today'||!el?.isConnected||el.dataset.v!==day||
-        yesterdayEntry()?.day!==day||!yesterdayLink?.id||yesterdayLink.day!==day||!sameGrowthUser(yesterdayLink.user,yesterdayLink.epoch)||yesterdayLinked())return;
+      if(!promptCurrent(day,el))return;
       leaveJournalStep();periodGoal=null;
       journalStep={day:day,today:T(),previous:decisionLink,restore:window.SITENAV.captureReturn()};
       UI.tab='review';A.go('growth');
@@ -2779,13 +2855,21 @@
       return A.chooseNext(v,id,el,event);
     },
     grMatchMore:function(){updateDecisionMatches(true);},
-    grMatchDone:function(id,unused,el,event){
+    grMatchDone:async function(id,unused,el,event){
       if(event?.detail>1||el?.dataset.day!==T())return;
       var match=currentDecisionMatch(id,el);
       if(!match||!canMarkMatch(match.task,match.step)||el.dataset.step!==match.step.id||
          el.dataset.rev!==(match.task.action_revision||'')){X.render();return;}
-      decisionLink.completed={task:id,step:match.step.id,text:match.step.t,title:decisionLink.title};
-      return A.subChk(match.step.id,id,el,event);
+      var day=decisionLink.day,receipt={task:id,step:match.step.id,text:match.step.t,title:decisionLink.title,pending:true};
+      completedSteps.set(day,receipt);
+      var saved=false;
+      try{saved=await A.subChk(match.step.id,id,el,event);return saved;}
+      finally{
+        receipt.pending=false;
+        if(completedSteps.get(day)===receipt){
+          if(saved)rememberMatch(day,receipt,false);else completedSteps.delete(day);
+        }
+      }
     },
     grMatchOpen:function(id,unused,el){
       var match=currentDecisionMatch(id,el);
@@ -2957,6 +3041,13 @@
       });
       if(!current){X.render();X.toast('Запись или план изменились. Проверь их ещё раз.');return;}
       draftTodayStep(step);
+    },
+    grHabitToday:function(id,unused,el){
+      if(!sameGrowthUser(X.ME)||UI.tab!=='review'||G.saving||X.UI.sheet||!el?.isConnected||
+         el.closest('#gr-habit-results [data-review-habit]')?.dataset.reviewHabit!==id)return;
+      habitReview.today=habitReview.today===id?null:id;
+      refreshHabitReview();
+      Array.from(document.querySelectorAll('#gr-habit-results [data-a="grHabitToday"]')).find(function(b){return b.dataset.v===id;})?.focus({preventScroll:true});
     },
     grReviewDatesMore:function(id,unused,el){
       if(!sameGrowthUser(X.ME)||UI.tab!=='review'||!el?.isConnected||el.closest('[data-review-habit]')?.dataset.reviewHabit!==id)return;

@@ -33,6 +33,22 @@
   function stepMinutes(step){
     return typeof step?.estimate_min==='number'?minutes(step.estimate_min,1):null;
   }
+  function stepFacts(rows){
+    if(!Array.isArray(rows))return null;
+    var sum=0,unknown=0;
+    for(var step of rows){
+      if(step?.done)continue;
+      var n=stepMinutes(step);
+      if(n)sum+=n;else unknown++;
+    }
+    return sum?{known:sum,unknown:unknown,total:!unknown&&sum<=MAX_DAY?sum:null}:null;
+  }
+  // Reject a fit contradicted by the remaining work, without changing the saved estimate.
+  function understated(t){
+    if(t.done||t.recur&&t.recur!=='none')return false;
+    var n=minutes(t.estimate_min,1);
+    return n!==null&&stepFacts(t.subs)?.known>n;
+  }
   function actionMinutes(t){
     return stepMinutes(firstIncomplete(t))??minutes(t.estimate_min,1);
   }
@@ -155,7 +171,7 @@
     }))return null;
     var plan=items.filter(function(t){return t.due_date===day;}).concat(task);
     var load=workload(plan,limits);
-    if(load.capacity===null||load.unknown||load.known>load.capacity||load.known+load.rest>MAX_DAY-start)return null;
+    if(plan.some(understated)||load.capacity===null||load.unknown||load.known>load.capacity||load.known+load.rest>MAX_DAY-start)return null;
     var fixed=plan.filter(function(t){return t.due_time;});
     if(fixed.some(function(t){
       return !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(t.due_time)||
@@ -183,13 +199,14 @@
   // Only a later start on the same day. A start without an end bounds the search.
   function laterSlot(task,others,clock,until,quiet){
     var length=minutes(task.estimate_min,1),day=task.due_date;
-    if(!length||!task.due_time||!clock)return null;
+    if(!length||!task.due_time||!clock||understated(task))return null;
     var start=Math.max(toMinutes(task.due_time)+1,toMinutes(clock)+1);
     var end=until?toMinutes(until):MAX_DAY,occupied=[];
     others.forEach(function(t){
       if(t.id===task.id||t.done||t.due_date!==day||!t.due_time)return;
       var at=toMinutes(t.due_time),n=minutes(t.estimate_min,1);
       if(!Number.isInteger(at)||at<0||at>=MAX_DAY){end=0;return;}
+      if(understated(t)){end=Math.min(end,at);return;}
       if(n===null){if(at>=toMinutes(clock))end=Math.min(end,at);return;}
       occupied.push([at,at+n]);
     });
@@ -225,5 +242,5 @@
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {manualChoice:true,stepMinutes:stepMinutes,actionMinutes:actionMinutes,minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,laterSlot:laterSlot,deadlineFit:deadlineFit,match:match};
+  return {manualChoice:true,stepFacts:stepFacts,stepMinutes:stepMinutes,actionMinutes:actionMinutes,minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,laterSlot:laterSlot,deadlineFit:deadlineFit,match:match};
 });
