@@ -253,11 +253,28 @@
       return '<option value="'+E(t.id)+'"'+(t.id===step.selected?' selected':'')+'>'+E(t.title+' · '+taskTiming(t))+'</option>';
     }).join('');
   }
+  function stepSession(g){
+    if(!step?.session||step.pending||step.id!==g.id)return null;
+    var s=own(goals().sessions,step.session);
+    return s&&s.goal_id===g.id&&s.day<=X.T()?s:null;
+  }
+  function stepContext(g){
+    var s=stepSession(g);if(!s)return '';
+    function part(key,label){
+      var text=(s[key]||'').trim();if(!text)return '';
+      return '<div class="cycle-practice-result"><b>'+label+'</b><p>'+E(text)+'</p>'+
+        (text.length<=200?btn('cycleStepText',key==='result'?'Взять заметку':'Взять упражнение',key,s.id):
+        '<span class="muted">Длиннее 200 знаков. Выбери короткий шаг своими словами.</span>')+'</div>';
+    }
+    return '<div class="cycle-step-source"><p>'+E(X.dayWord(s.day))+' · '+E(s.skill_name)+'</p>'+
+      part('result','Моя заметка')+part('focus','Упражнение')+
+      '<p class="muted">Выбери задачу или подготовь новую. Данные не изменятся до подтверждения.</p></div>';
+  }
   function stepView(g){
     if(!step||!g||step.id!==g.id)return '';
     var pending=step.pending,known=pending&&own(X.D.tasks,pending.id),choices=stepCandidates(g),locked=step.saving?' disabled':'';
     return '<section class="cycle-review" aria-labelledby="cycle-step-title"><div class="cycle-review-head"><h2 id="cycle-step-title" tabindex="-1">Следующий шаг</h2><button class="btn2" type="button" data-a="cycleStepClose"'+locked+'>Свернуть</button></div>'+
-      (step.error?'<p class="err" role="alert">'+E(step.error)+'</p>':'')+
+      stepContext(g)+(step.error?'<p class="err" role="alert">'+E(step.error)+'</p>':'')+
       (choices.length&&!pending?'<form id="cycle-step-link"><div class="cycle-start-fields">'+
       (choices.length>8||step.query?'<label for="cycle-step-search"><span>Поиск по задачам</span><input id="cycle-step-search" type="search" class="fld" autocomplete="off" value="'+E(step.query||'')+'"'+locked+'></label>':'')+
       '<label for="cycle-step-existing"><span>Есть подходящая задача?</span><select id="cycle-step-existing" name="task" class="fld" required'+locked+'>'+choiceOptions(choices)+'</select></label></div><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать с целью</button></div><p class="muted">Дата и другие настройки выбранной задачи не изменятся.</p></form>':'')+
@@ -542,14 +559,36 @@
   A.routeAsk=begin;A.routeBack=back;A.routeClear=function(){rememberDraft(R);R=null;if(drafts.has('plain'))X.AS.draft=drafts.get('plain');X.render();var el=document.getElementById('asin');if(el)el.focus();};
   A.routeGoal=function(id){A.go('growth');if(A.grGoalEdit)A.grGoalEdit(id);};
   A.routeLink=link;
-  A.cycleStepOpen=function(id){
+  A.cycleStepText=function(key,id,el){
+    if(!step||step.saving||!el?.isConnected||!['focus','result'].includes(key))return;
+    var g=stepGoal(step.id),s=g&&stepSession(g),title=(s?.[key]||'').trim();
+    if(!s||s.id!==id||!title||title.length>200||el.parentElement.querySelector('p')?.textContent!==title)return;
+    if(step.title.trim()||step.selected){
+      X.toast('Сохрани или очисти начатый шаг. Черновик не изменён.');return;
+    }
+    var linked=new Set(goalTasks(g));
+    var matches=X.D.tasks.filter(function(t){return actionable(t)&&!t.archived_at&&t.title.trim().toLowerCase()===title.toLowerCase();});
+    if(matches.some(function(t){return linked.has(t.id);})){
+      X.toast('Такая задача уже связана с целью. Копия не создана.');return;
+    }
+    var same=matches[0];
+    if(same){step.selected=same.id;step.query='';step.newOpen=false;}
+    else{step.title=title;step.newOpen=true;}
+    step.error='';X.render();
+    var field=document.getElementById(same?'cycle-step-existing':'cycle-step-new');
+    field?.focus();field?.scrollIntoView?.({block:'nearest'});
+    if(same)X.toast('Нашлась такая задача. Можно связать её без копии.');
+  };
+  function openStep(id,session){
     if(!stepGoal(id))return;
     if(step&&step.saving)return;
     if(!step||step.id!==id)step=stepDrafts.get(id)||{id:id,title:'',day:'',selected:'',newOpen:false,error:'',saving:false,pending:pendingStep(X.ME,id)};
+    if(session&&!step.pending)step.session=session;
     stepDrafts.set(id,step);
     X.render();
     var el=document.getElementById('cycle-step-title');if(el)el.focus();
-  };
+  }
+  A.cycleStepOpen=function(id){openStep(id);};
   A.cycleStepClose=function(){
     if(!step||step.saving)return;
     var id=step.id;step=null;X.render();
@@ -559,6 +598,11 @@
   A.cycleLightEdit=function(id){var h=own(X.D.habits,id);if(h&&!h.finished&&!h.paused)A.habEdit(null,id);};
   A.cycleObstacle=function(){A.go('growth');if(A.grCheckinEdit)A.grCheckinEdit(X.T());var input=document.getElementById('gr-checkin-obstacle');if(input)input.focus();};
   window.CYCLE={navState:function(){var r=context();return r?{id:r.navId,route:r}:null;},restoreNav:function(s){sync();var route=s&&s.route||null;if(R!==route){rememberDraft(R);R=route;X.AS.draft=drafts.get(slot(R))||'';}},view:dashboard,homeCard:homeCard,selectGoal:selectGoal,linkRecords:linkRecords,saveGoalTask:saveGoalTask,decorate:decorate,sheet:sheet,context:context,bar:contextBar,shortcuts:shortcuts,options:options,queryText:queryText,footer:footer,begin:begin};
+  window.CYCLE.stepFromPractice=function(id,session){
+    var g=stepGoal(id),s=own(goals().sessions,session);
+    if(!g||!s||s.goal_id!==id||s.day>X.T())return;
+    openStep(id,session);
+  };
   window.CYCLE.goalStepView=function(g){
     sync();return g.owner===X.ME&&g.status==='active'&&goals().ok?stepView(g):'';
   };
