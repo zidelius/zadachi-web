@@ -784,7 +784,24 @@ async function setTaskArchived(id,archived,params){
 function myTasks(){return D.tasks.filter(mineVisible);}
 
 /* быстрый ввод: «завтра в 19:00 купить хлеб» */
+var quickMonths='января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря'.split('|');
+var quickNamedDate=String.raw`\d{1,2}\s+(?:${quickMonths.join('|')})(?:\s+\d{4}(?:\s+года)?)?`;
+var quickPlanDates=new RegExp(String.raw`(^|[\s,;])(?:(?:план(?:\s+на)?\s*[:—-]?|на)\s+(\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2}|${quickNamedDate})|(${quickNamedDate}))(?=[\s,;!?]|\.(?!\d)|$)`,'giu');
+var quickDeadlineDates=new RegExp(String.raw`(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|(?:до|к|не\s+позднее)\s+)(${quickNamedDate}|[а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+((?:в\s+)?\d{1,2}:\d{2}|в\s+\d{1,2}|в\s+(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))?(?=[\s,;.!?]|$)`,'giu');
+function quickCalendar(text){
+  // A dotted pair alone can be a clock. Only a planning cue makes it a date.
+  var day=null,invalid=false;
+  var title=text.replace(quickPlanDates,function(all,sep,explicit,bare,index){
+    if(bare&&/(?:^|\s)(?:за|от|с|по|про|до|к|срок|дедлайн|после|для|из|ранее|позднее)\s*$/i.test(text.slice(0,index)))return all;
+    var value=quickDeadline((explicit||bare).toLowerCase());
+    if(!value||day){invalid=true;return all;}
+    day=value;return ' ';
+  });
+  return {day:day,invalid:invalid,title:title};
+}
 function quickDeadline(word){
+  var named=word.match(/^(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4})(?:\s+года)?)?$/);
+  if(named&&quickMonths.includes(named[2]))word=named[1]+'.'+(quickMonths.indexOf(named[2])+1)+(named[3]?'.'+named[3]:'');
   var today=T(),offset=['сегодня','завтра','послезавтра'].indexOf(word);
   if(offset>=0)return addDays(today,offset);
   var weekdays=[/^понедельник[ау]?$/, /^вторник[ау]?$/, /^сред[ауые]$/, /^четверг[ау]?$/, /^пятниц[ауые]$/, /^суббот[ауые]$/, /^воскресень[еяю]$/];
@@ -826,9 +843,10 @@ function parsedDuration(special,hours,half,tail,mins){
   return v;
 }
 function quickMeta(raw){
-  var deadline=null,minutes=null,prio=0;
-  var s=raw.replace(/(^|[\s,;])(?:(?:крайний\s+срок|срок|дедлайн)\s*[:—-]?\s*(?:(?:до|на|в|во)\s+)?|(?:до|к|не\s+позднее)\s+)([а-яё]+|\d{1,2}\.\d{1,2}(?:\.\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+((?:в\s+)?\d{1,2}:\d{2}|в\s+\d{1,2}|в\s+(?:одиннадцать|двенадцать|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\s+(?:утра|вечера|дня|ночи)))?(?=[\s,;.!?]|$)/giu,function(all,sep,day,limit){
+  var deadline=null,minutes=null,prio=0,conflict=false;
+  var s=raw.replace(quickDeadlineDates,function(all,sep,day,limit){
     var value=quickDeadline(day.toLowerCase());
+    if((value&&deadline)||(!value&&/^\d/.test(day)&&!/^([01]?\d|2[0-3])\.[0-5]\d$/.test(day)))conflict=true;
     if(!value||deadline)return all;
     deadline=value;
     if(!limit)return ' ';
@@ -850,7 +868,7 @@ function quickMeta(raw){
     prio=Number(k)||(k==='срочно'?3:k==='важно'?1:2);return ' ';
   });
   if(deadline||minutes||prio)s=s.replace(/(?:[,;]\s*)+[.!?]?\s*$/g,'').replace(/[,;]\s*(?=[,;])/g,'');
-  return {text:s,deadline:deadline,minutes:minutes,prio:prio};
+  return {text:s,deadline:deadline,minutes:minutes,prio:prio,conflict:conflict};
 }
 function quickLimit(title){return /(^|[\s,;])(?:до|к|не\s+позднее|срок|дедлайн)\s+(?:\d{1,2}:\d\d|\d{1,2}(?=\s*$|\s+(?:утра|вечера|дня|ночи))|[а-яё]+\s+(?:утра|вечера|дня|ночи))/i.test(title);}
 function quietMinute(time){
@@ -968,6 +986,7 @@ function resolveQuickPlan(p,info,scope,filter){
 function quickPreview(value){
   if(!value||!value.trim())return '';
   var info={},p=parseQuick(value,info),bits=[];
+  if(info.calendar)return '<span>Проверь даты или выбери их в «Подробнее».</span>';
   if(info.unclear)return '<span>Уточни время напоминания или выбери его в «Подробнее».</span>';
   resolveQuickPlan(p,info,UI.view,UI.filter);
   if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:'')+(info.fromSettings?' · из настроек':''));
@@ -999,23 +1018,26 @@ function updateQuickPreview(value){
 }
 // Only explicit reminders interpret an interval as a start time. Never send
 // parser-only flags to the task table or recompute a stored capture on retry.
+function unclearCapture(raw,info){
+  if(info)info.unclear=true;
+  return {title:raw,due_date:null,due_time:null,deadline_date:null,estimate_min:null,prio:0,remind_every:0,remind_times:0,recur:'none',rule:{}};
+}
 function parseQuick(s,info){
   var cue=/(^|[,;]\s*)напомни(?:\s+мне)?\s+/i.exec(s.trim());
-  if(!cue)return parseQuickBase(s);
+  if(!cue)return parseQuickBase(s,info);
   var raw=s.trim(),body=raw.slice(cue.index+cue[0].length);
   var offset=/(^|[\s,;])через\s+/i.exec(body);
-  if(!offset)return parseQuickBase(s);
+  if(!offset)return parseQuickBase(s,info);
   var before=body.slice(0,offset.index),rest=body.slice(offset.index+offset[0].length);
   var match=relativeDuration.exec(rest),minute=/^минуту(?=[\s,:;.!?]|$)/i.exec(rest);
   var delay=match?parsedDuration(...match.slice(1)):minute?1:null;
   var after=rest.slice((match||minute||[''])[0].length).replace(/^[\s,:;—-]+/,'');
   var title=[raw.slice(0,cue.index),before,after].map(function(v){return v.trim();}).filter(Boolean).join(' ');
-  var p=parseQuickBase(title);
+  var p=parseQuickBase(title,info);
   if(/^[\s.,;:!?—-]*$/.test(p.title))p.title='';
-  if(!delay||p.due_date||p.due_time||p.recur!=='none'||/(^|[\s,;])через(?=\s|$)/i.test(after)||
+  if((info&&info.unclear)||!delay||p.due_date||p.due_time||p.recur!=='none'||/(^|[\s,;])через(?=\s|$)/i.test(after)||
       /(?:^|\s)(срок|дедлайн|не позднее|до|к)\s*$/i.test(before)){
-    if(info)info.unclear=true;
-    return {title:raw,due_date:null,due_time:null,deadline_date:null,estimate_min:null,prio:0,remind_every:0,remind_times:0,recur:'none',rule:{}};
+    return unclearCapture(raw,info);
   }
   var target=new Date(Date.now()+delay*60000);
   p.due_date=keyOf(target);p.due_time=pad(target.getHours())+':'+pad(target.getMinutes());
@@ -1023,8 +1045,8 @@ function parseQuick(s,info){
   if(info)info.delay=delay;
   return p;
 }
-function parseQuickBase(s){
-  var meta=quickMeta(s.trim()),t=meta.text.trim(),date=null,time=null,m,rec=null,rule=null;
+function parseQuickBase(s,info){
+  var meta=quickMeta(s.trim()),cal=quickCalendar(meta.text),t=cal.title.trim(),date=null,time=null,m,rec=null,rule=null;
   t=t.replace(/(^|\s)(сегодня|завтра|послезавтра|утра|вечера|ночи|дня|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|\d{1,2}:\d{2})[,;.!?](?=\s|$)/gi,'$1$2 ');
   t=t.replace(/(^|\s)(?:план(?:\s+на)?|на)\s+(сегодня|завтра|послезавтра)(?=\s|$)/gi,'$1$2');
   var dayNames=['понедельникам','вторникам','средам','четвергам','пятницам','субботам','воскресеньям'];
@@ -1045,6 +1067,11 @@ function parseQuickBase(s){
   Object.keys(words).sort(function(a,b){return b.length-a.length;}).forEach(function(w){var re=new RegExp('(^|\\s)'+w+'(?=\\s|$)','i');if(re.test(t)){date=addDays(T(),words[w]);t=t.replace(re,' ');}});
   var days=['понедельник','вторник','сред[ау]','четверг','пятниц[ау]','суббот[ау]','воскресенье'];
   days.forEach(function(w,i){var re=new RegExp('(^|\\s)(в|во)?\\s?'+w+'(?=\\s|$)','i');if(!date&&re.test(t)){var d=T(),g=0;do{d=addDays(d,1);}while(dow(d)!==i&&g++<8);date=d;t=t.replace(re,' ');}});
+  if(meta.conflict||cal.invalid||(cal.day&&date)){
+    if(info)info.calendar=true;
+    return unclearCapture(s.trim(),info);
+  }
+  if(cal.day){date=cal.day;t=t.replace(/\s+([,;])/g,'$1');}
   // A time limit is not a planned start. Preserve it in the title until timed deadlines are supported.
   var protectedTimes=[],marker='§';
   while(t.includes(marker))marker+='§';
@@ -3235,6 +3262,7 @@ async function submitCapture(value,force){
   var owner=ME,epoch=sessionEpoch,scope=UI.view,filter=UI.filter;
   if(!owner||!value||Capture.working)return;
   var info={},p=parseQuick(value,info);
+  if(info.calendar){toast('Проверь даты или открой «Подробнее».');return;}
   if(info.unclear){toast('Уточни время напоминания или открой «Подробнее».');return;}
   if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(p.deadline_date&&p.recur!=='none'){openQuickDetails(value,force);return;}
