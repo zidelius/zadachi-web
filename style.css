@@ -1217,7 +1217,15 @@ select.fld:not([multiple]):not([size]){
 .mind-lab .mind-rule b:not(:first-child){margin-inline-start:.5em}
 .mind-days{display:flex;flex-wrap:wrap;gap:.4rem;margin:.75rem 0}
 .mind-days label{display:inline-flex;align-items:center;gap:.35rem;min-height:44px;padding:.25rem .5rem;border:1px solid var(--line);border-radius:.75rem;cursor:pointer}
-.mind-lab #mind-day{display:block;width:auto;min-width:10rem;margin:.4rem 0 .75rem}
+.mind-lab .mind-week{padding:0;border:0;background:none}
+.mind-week ol{grid-template-columns:repeat(auto-fit,minmax(min(100%,6rem),1fr));gap:5px}
+.mind-week .cycle-day{padding:0;min-width:0;text-align:center;overflow-wrap:anywhere}
+.mind-week .cycle-day>button{width:100%;height:100%;min-height:56px;display:grid;align-content:center;gap:3px;padding:5px 2px;background:transparent;color:inherit;font:inherit;border:0;border-radius:inherit;overflow-wrap:anywhere}
+.mind-week .cycle-day[aria-current="date"]{outline:none}
+.mind-week button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc)}
+.mind-week button[aria-pressed="true"] time::before{content:"▸ "}
+.mind-week button:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.mind-lab #mind-current{margin:.75rem 0 .35rem}
 .top .cycle-return{width:auto;min-width:44px}
 @media(max-width:380px){.top .cycle-return>span{display:none}}
 
