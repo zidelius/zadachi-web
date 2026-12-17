@@ -1391,6 +1391,12 @@ select.fld:not([multiple]):not([size]){
 .cycle-step-source .btn2{margin-top:6px}
 .cycle-practice-result{border-inline-start:3px solid currentColor;padding-inline-start:10px}
 
+[data-habit-load]{margin:4px 0 10px}
+[data-habit-tasks],[data-week-slot],[data-habit-load] button{scroll-margin-block:12px calc(88px + env(safe-area-inset-bottom,0px))}
+[data-habit-load] .day-goal{width:100%;margin-bottom:5px}
+.habit-load-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,58px),1fr));gap:5px;margin:8px 0}
+.habit-load-grid b{display:block;font-size:var(--text-label)}
+.habit-load-grid [aria-pressed=true]{color:var(--bg);background:var(--ink);border-color:var(--ink)}
 .habit-week-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:8px;margin-bottom:12px}
 .habit-week-nav label{min-width:0;text-align:center;font-size:var(--text-small);color:var(--muted)}
 .habit-week-nav input.fld{box-sizing:border-box;min-width:0;width:100%;margin-top:4px;padding-inline:6px;text-align:center;color:var(--ink)}

@@ -890,7 +890,9 @@
     var today=T(),minutes=G.sessions.reduce(function(sum,s){
       return s.owner===X.ME&&s.goal_id===id&&s.day===today?sum+Number(s.minutes):sum;
     },0);
+    var fromHabits=periodGoal?.id===id&&periodGoal.source?.kind==='habitSearch';
     var recorded=minutes?'<p class="growth-note">Сегодня по цели уже записано: '+minutes+' мин</p>':'';
+    if(fromHabits)recorded+='<p class="growth-note">Минуты практики не меняют счётчик привычки.</p>';
     if(!d||d.closed)return recorded+'<div class="growth-actions">'+button('grEntryOpen',d?(watches.get(d)===running?'Идёт отсчёт · открыть':'Продолжить запись'):'Записать практику',id)+'</div>';
     var kind='entry-'+E(id);
     return recorded+'<form class="growth-form" data-entry-goal="'+E(id)+'">'+
@@ -1943,7 +1945,7 @@
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
     var source=periodGoal.source;
-    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':(source.kind==='habitReturn'||source.kind==='habitRing')?'К отметке привычки':source.kind==='habit'?'К привычке':source.kind==='carry'?'К прошлым планам':source.kind==='inbox'?'К разбору входящих':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':(source.kind==='habitReturn'||source.kind==='habitRing')?'К отметке привычки':source.kind==='habitSearch'?(source.id==='cal-day-q'?'К выбранному дню':'К найденным привычкам'):source.kind==='habit'?'К привычке':source.kind==='carry'?'К прошлым планам':source.kind==='inbox'?'К разбору входящих':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
     return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
@@ -3546,6 +3548,7 @@
         return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id&&
           (source.kind!=='carry'||!!el.closest('#carry-results')===source.filtered);
       });
+      if(!target&&source.kind==='habitSearch')target=document.getElementById(source.id);
       if(source.kind==='habitRing'){
         var panel=target?.closest('[data-ring-goals]');if(panel)panel.open=true;
         if(!target)target=Array.from(document.querySelectorAll('.habits .nm')).find(function(b){return b.dataset.id===source.id;})||document.getElementById('today-habit-q');
