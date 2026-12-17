@@ -958,6 +958,8 @@ button[aria-busy="true"]{cursor:progress}
 .growth-links .chip{min-width:0;padding:7px 11px;text-align:left;overflow-wrap:anywhere;cursor:pointer}
 .growth-links .chip input{position:static;opacity:1;width:18px;height:18px;flex:none;margin:0;accent-color:var(--ink)}
 .growth-links .chip:has(:checked){border-color:var(--ink);font-weight:var(--weight-strong)}
+.goal-habit{display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}
+.goal-habit .btn2{flex:none;min-width:44px;min-height:44px}
 .growth-links{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
 .growth-empty,.growth-note,.growth-health-hint{color:var(--muted);font-size:var(--text-small);line-height:1.5;overflow-wrap:anywhere}
 .growth-empty{text-align:center;padding:24px 12px}
