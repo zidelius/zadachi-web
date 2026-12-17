@@ -131,7 +131,7 @@ function mergeSnapshotRows(rows,changes){
 function appReady(){return !!ME&&readyEpoch===sessionEpoch;}
 function emptyData(){return {nmembers:[],profiles:[],lists:[],members:[],tasks:[],archivedTasks:[],log:[],habits:[],marks:{},notes:[],archivedNotes:[],templates:[],comments:{},history:{log:null,marks:null}};}
 var D=emptyData();
-var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitReturn:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,sheet:null,quick:''};
+var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitPaused:false,habitReturn:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,sheet:null,quick:''};
 var SET_DEF={theme:'light',accent:'#141414',layout:'auto',autoMove:true,quiet:{from:'23:00',to:'08:00'},hours:{from:'09:00',to:'21:00'},rewards:true,assistant:false,showTpl:true,def:{date:'none',time:'none',at:'09:00',every:10,times:0}};
 var SET=JSON.parse(JSON.stringify(SET_DEF));
 function prof(id){return D.profiles.filter(function(p){return p.id===id;})[0];}
@@ -3389,6 +3389,8 @@ function habitsView(){
   if(!hs.length)return h+'<div class="empty">Привычек пока нет. Нажми «Новая».</div>';
   if(hs.length>10||UI.habitQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="habit-q" role="searchbox" placeholder="Найти привычку" aria-label="Найти привычку"',UI.habitQuery)+clearSearchButton('habit-q',UI.habitQuery)+'</div>';
   if(hs.length>3||UI.habitPending||hs.some(function(h){return pendingHabit(h,T());}))h+='<button type="button" class="fchip'+(UI.habitPending?' on':'')+'" data-a="habitPending" aria-pressed="'+UI.habitPending+'">Осталось сегодня'+(UI.habitPending?' · снять фильтр':'')+'</button>';
+  var paused=hs.filter(function(x){return x.paused;}).length;
+  if(paused||UI.habitPaused)h+='<button type="button" class="fchip'+(UI.habitPaused?' on':'')+'" data-a="habitPaused" aria-pressed="'+UI.habitPaused+'">На паузе · '+paused+(UI.habitPaused?' · снять фильтр':'')+'</button>';
   return h+'<div id="habit-results">'+habitResults()+'</div>';
 }
 function listedHabits(){
@@ -3448,13 +3450,41 @@ function addPendingHabit(day,id,el,event){
   }
   return adjustToday(id,1);
 }
+function resumePreview(h){
+  if(!window.WELL?.plansReady?.()||WELL.plans().some(function(p){return p.habit_id===h.id;}))return null;
+  var active=Object.assign({},h,{paused:false}),day=T(),state=habitToday(active,day);
+  var times=[h.remind].concat(h.remind_at||[]).filter(Boolean);
+  var forecast=habitForecast(active,times);
+  return daysText(active)+' · '+state.linked+'. '+(forecast||(times.length?'Проверь время напоминания.':'Без напоминаний.'));
+}
+function pausedHabitRow(h){
+  var preview=resumePreview(h),id=esc(h.id),name=esc(h.name);
+  return '<div class="task habrow habit-now" data-habit-row="'+id+'">'+
+    '<button type="button" class="tb" data-a="habOpen" data-id="'+id+'"><span class="tt">'+name+'</span>'+
+    '<span class="meta" data-resume-preview>'+esc(preview??(window.WELL?.plansReady?.()?'Связана с планом здоровья. Открой карточку для проверки.':'Расписание пока не проверено. Открой карточку.'))+'</span></button>'+
+    (preview==null?'':'<button type="button" class="btn2" data-a="habitResume" data-id="'+id+'" data-rev="'+esc(h.updated_at||'')+'" data-day="'+T()+'" aria-label="Продолжить: '+name+'">Продолжить</button>')+'</div>';
+}
+function resumeListedHabit(v,id,el,event){
+  if(UI.view!=='habits'||!UI.habitPaused||UI.sheet||!el?.isConnected||!el.closest('#habit-results')||event?.detail>1||staleDayAction())return;
+  var h=findHabit(id),row=el.closest('[data-habit-row]');
+  if(!h||h.owner!==ME||!h.paused||h.finished||row?.dataset.habitRow!==id||el.dataset.day!==T()||
+     el.dataset.rev!==(h.updated_at||'')||row.querySelector('[data-resume-preview]')?.textContent!==resumePreview(h)){
+    render();toast('Расписание изменилось. Проверь привычку.');return;
+  }
+  return setHabitPaused(id,false);
+}
 function habitResults(){
   var t=T(),ND=isPC()?14:7,mon=addDays(t,-(ND-1)),h='';
   var matches=listedHabits().filter(function(x){return !UI.habitQuery||DAYPLAN.match({title:x.name},UI.habitQuery);});
   var rows=matches.filter(function(x){
+    if(UI.habitPaused)return x.paused;
     if(!UI.habitPending)return true;
     return pendingHabit(x,t);
   });
+  if(UI.habitPaused){
+    if(!rows.length)return '<p class="hint" role="status">'+(UI.habitQuery?'По этому запросу нет привычек на паузе.':'Нет привычек на паузе.')+'</p>';
+    h+='<p class="hint">После возобновления вернётся прежнее расписание. Прошлые дни заполнять не нужно.</p>';
+  }
   var prior=new Map();
   if(UI.habitPending){
     var healthIds=new Set((window.WELL?.plans?.()||[]).map(function(p){return p.habit_id;}));
@@ -3476,8 +3506,9 @@ function habitResults(){
   var spot=UI.habitSpot?rows.findIndex(function(x){return x.id===UI.habitSpot;}):-1;
   if(spot>=10)rows.unshift(rows.splice(spot,1)[0]);
   var hs=rows.slice(0,UI.habitLimit);
-  if(UI.habitQuery||UI.habitPending||rows.length>10)h+='<p class="hint" role="status">Показано '+hs.length+' из '+rows.length+'</p>';
-  if(UI.habitPending){
+  if(UI.habitQuery||UI.habitPaused||UI.habitPending||rows.length>10)h+='<p class="hint" role="status">Показано '+hs.length+' из '+rows.length+'</p>';
+  if(UI.habitPaused)h+=hs.map(pausedHabitRow).join('');
+  else if(UI.habitPending){
     var goals=minimumGoals();
     h+=hs.map(function(x){return pendingHabitRow(x,t,goals,UI.habitReturn&&prior.get(x.id));}).join('');
   }else{
@@ -5138,6 +5169,12 @@ function habitScheduleHint(d,editing){
   return text?'<p class="gh" id="habit-schedule-hint" role="status">'+esc(text)+'</p>':'';
 }
 function refreshHabitForecast(){
+  if(UI.habitPaused&&UI.view==='habits')document.querySelectorAll('#habit-results [data-a="habitResume"]').forEach(function(button){
+    var h=findHabit(button.dataset.id),label=button.closest('[data-habit-row]').querySelector('[data-resume-preview]');
+    if(!h||!h.paused||button.dataset.rev!==(h.updated_at||''))return;
+    var preview=resumePreview(h);
+    if(preview!=null&&label.textContent!==preview)label.textContent=preview;
+  });
   var el=document.getElementById('habit-schedule-hint'),s=UI.sheet;
   if(!el||!s||!['habit','habit-edit'].includes(s.type))return;
   var editing=s.type==='habit-edit',d=editing?s:findHabit(s.id);
@@ -6336,7 +6373,7 @@ async function saveHabit(confirmation){
         if(state.query.trim()&&!DAYPLAN.match({title:row.name},state.query))state.query=row.name;
       }
       if(!fromQuiet&&UI.view==='habits'){
-        UI.habitPending=false;UI.habitReturn=false;
+        UI.habitPaused=false;UI.habitPending=false;UI.habitReturn=false;
         if(!DAYPLAN.match({title:row.name},UI.habitQuery))UI.habitQuery='';
         var pos=listedHabits().filter(function(x){return DAYPLAN.match({title:x.name},UI.habitQuery);}).findIndex(function(x){return x.id===id;});
         if(pos>=UI.habitLimit)UI.habitSpot=id;
@@ -6579,7 +6616,13 @@ var A={
     UI.habitReturn=!UI.habitReturn;UI.habitLimit=10;UI.habitSpot=null;render();
     document.querySelector('#habit-results [data-a="habitReturn"]')?.focus({preventScroll:true});
   },
-  habitPending:function(){if(UI.view==='habits'){UI.habitReturn=false;UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
+  habitResume:resumeListedHabit,
+  habitPaused:function(){
+    if(UI.view!=='habits'||UI.sheet)return;
+    UI.habitPending=false;UI.habitReturn=false;UI.habitPaused=!UI.habitPaused;UI.habitLimit=10;UI.habitSpot=null;render();
+    document.querySelector('[data-a="habitPaused"]')?.focus({preventScroll:true});
+  },
+  habitPending:function(){if(UI.view==='habits'){UI.habitPaused=false;UI.habitReturn=false;UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
   inboxMore:function(){if(UI.view==='inbox'){UI.inboxLimit+=20;render();}},
   taskMode:function(v){UI.view='tasks';UI.filter='all';UI.tasksMode=v==='all'?'all':'today';UI.taskQuery='';UI.sel=null;var sc=document.querySelector('.main');if(sc)sc.scrollTop=0;render();},
   taskJump:function(g){
@@ -6666,7 +6709,7 @@ var A={
     }
     if(key==='habits'){
       var day=T(),left=listedHabits().filter(function(h){return pendingHabit(h,day);});
-      UI.habitReturn=false;UI.habitPending=left.length>0&&left.every(function(h){return habitMarkKnown(h,day);});
+      UI.habitPaused=false;UI.habitReturn=false;UI.habitPending=left.length>0&&left.every(function(h){return habitMarkKnown(h,day);});
       UI.habitQuery='';UI.habitLimit=10;UI.habitSpot=null;UI.habitHelp=false;
       A.go('habits');return;
     }
@@ -7922,7 +7965,7 @@ function hidePreviousSession(){
   PlanBudget=emptyPlanBudget();
   SettingsState=emptySettingsState();
   DataLoads=emptyDataLoads();
-  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitReturn:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,quick:''});
+  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitPaused:false,habitReturn:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,quick:''});
   closeSheet();renderNote();
   if(window.NOTEFILES)NOTEFILES.restoreNav(null);
   authScreen('login');
