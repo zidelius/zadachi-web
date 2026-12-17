@@ -1404,15 +1404,43 @@ function authScreen(mode,msg){
 }
 
 /* =================== Отрисовка: общие куски =================== */
-function resumeHabit(h,goal){
+function habitReturnState(h,goal){
   var today=T();
-  if(!h||h.owner!==ME||h.finished||h.paused||!h.started_on||h.started_on>=today||!sched(h,today)||
-     !habitMarkKnown(h,today)||cnt(h,today)>0||window.WELL?.plans?.().some(function(p){return p.habit_id===h.id;}))return '';
+  if(!h||h.owner!==ME||h.finished||h.paused||!h.started_on||h.started_on>today||!sched(h,today)||
+     !habitMarkKnown(h,today)||cnt(h,today)>0||window.WELL?.plans?.().some(function(p){return p.habit_id===h.id;}))return null;
   var prior=addDays(today,-1);
   for(var i=1;i<7&&!sched(h,prior);i++)prior=addDays(prior,-1);
-  if(!sched(h,prior)||prior<h.started_on||!habitMarkKnown(h,prior)||cnt(h,prior)>0)return '';
-  var minimum=window.MIND?.fallback?.(goal,h);
-  return '<p class="habit-resume">За '+esc(fmtDM(prior))+' нет отметки. '+(minimum?'Твой запасной шаг: <b>'+esc(minimum)+'</b>.':'Можно продолжить сегодня, не заполняя прошлые дни.')+'</p>';
+  var missing=sched(h,prior)&&prior>=h.started_on&&habitMarkKnown(h,prior)&&!cnt(h,prior);
+  return {prior:missing?prior:null,step:window.MIND?.minimumState?.(goal,h)};
+}
+function resumeHabit(h,goal,detail){
+  var state=habitReturnState(h,goal);
+  if(!state)return '';
+  var step=state.step,small=step?.mark==='small';
+  if(step?.mark&&(!small||!detail))return '';
+  if(!state.prior&&!(detail&&step?.minimum))return '';
+  var intro=state.prior?'За '+esc(fmtDM(state.prior))+' нет отметки привычки. ':'';
+  if(!step?.minimum)return '<p class="habit-resume">'+intro+'Можно продолжить сегодня, не заполняя прошлые дни.</p>';
+  var caption=small?'Сегодня в проверке отмечен минимум: ':intro+'Твой запасной шаг: ';
+  var text='<p class="habit-resume">'+caption+'<b>'+esc(step.minimum)+'</b>.</p>';
+  if(!detail)return text;
+  return '<div class="habit-return" role="group" aria-label="Облегчённый шаг">'+text+
+    '<p class="gh">Только в недельной проверке на этом устройстве. Счётчик привычки не меняется.</p>'+
+    '<button type="button" class="btn2" data-a="habitMinimum" data-id="'+esc(h.id)+'" data-v="'+esc(JSON.stringify(step))+'">'+
+    (small?'Отменить отметку минимума':'Сделал минимум')+'</button></div>';
+}
+function recordHabitMinimum(v,id){
+  var s=UI.sheet;
+  if(s?.type!=='habit'||s.id!==id||habitWeekDay(s,T())!==T()||staleDayAction())return;
+  var h=findHabit(id),goal=window.CYCLE?.dayFocus?.(),step=habitReturnState(h,goal)?.step;
+  try{
+    if(!step||JSON.stringify(step)!==v||!window.MIND?.changeMinimum?.(goal,h,v)){
+      render();toast('Данные изменились. Проверь запись за сегодня.');return;
+    }
+  }catch(e){toast('Не удалось изменить запись на этом устройстве. Попробуй ещё раз.');return;}
+  render();
+  document.querySelector('#sheet [data-a="habitMinimum"]')?.focus({preventScroll:true});
+  toast(step.mark?'Отметка минимума убрана.':'Минимум записан в недельную проверку.');
 }
 function scheduledFirst(habits,day){
   // Partition by schedule, not progress: tapping a ring must not move its neighbours.
@@ -3701,7 +3729,7 @@ function habitDetail(hb,s){
   for(var i=0;i<7;i++){var k=addDays(mon,i),cell=habitCell(hb,k);h+='<div><small>'+WD[i]+'</small><button class="'+cell.cls+(cell.cls.indexOf('outside')>=0?' skip':'')+(k===t?' t':'')+'"'+(k===base?' aria-current="date"':'')+' data-a="habDay" data-id="'+hb.id+'" data-v="'+k+'"'+(habitCellEditable(hb,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(k)+' · '+cell.label)+'"><span>'+fromKey(k).getDate()+'</span><small aria-hidden="true">'+cell.mark+'</small></button></div>';}
   h+='</div></div>';
   if(base!==t)h+='<div class="habit-week-info"><span role="status">'+esc(fmtDM(base))+' · '+esc(habitCell(hb,base).label)+'</span><button class="btn2" data-a="hwk" data-v="today">Сегодня</button></div>';
-  if(!off)h+=resumeHabit(hb,window.CYCLE?.dayFocus?.());
+  if(base===t)h+=resumeHabit(hb,window.CYCLE?.dayFocus?.(),true);
   if(ev.days){
     var observed=ev.unknown&&!ev.marked&&!ev.unrecorded?'—':String(ev.marked);
     var amount=observed==='—'?'—':String(ev.amount);
@@ -4844,6 +4872,7 @@ var A={
   /* привычки */
   habNew:startHabit,
   habitDraftClear:function(){clearDraft('habit-edit');startHabit();},
+  habitMinimum:recordHabitMinimum,
   habOpen:function(v,id){UI.sheet={type:'habit',id:id,off:0};renderSheet(true);},
   habTap:async function(v,id){var h=findHabit(id),t=T();if(!h)return;if(h.paused||h.finished||h.started_on&&t<h.started_on||!sched(h,t)||!habitMarkKnown(h,t)){A.habOpen(v,id);return;}
     var c=cnt(h,t);

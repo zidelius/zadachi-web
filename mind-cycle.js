@@ -162,17 +162,36 @@
     try{create(k,data);editing=null;issue='';X.toast('Проверка началась. Записывай только то, что произошло.');}catch(e){editing.value=data;issue=e.message;}
     X.render();focus();
   });
-  window.MIND={fallback:function(g,h){
-    if(!g||!h||!(g.link_habit_ids||[]).includes(h.id))return '';
-    var p=all(g.id)[0],today=X.T();
-    return p&&p.habit===h.id&&!p.stop&&inRange(p,today)&&scheduled(p,today)&&!p.log[today]?p.minimum:'';
-  },view:view,facts:facts,exportData:function(){
+  // A small step belongs to the experiment, never to the habit counter.
+  function minimumState(g,h,record){
+    if(!g||!h||h.owner!==X.ME||h.paused||h.finished||!own(g.id)?.link_habit_ids?.includes(h.id))return null;
+    var p=record?normal(record):all(g.id)[0],day=X.T();
+    if(!p||p.habit!==h.id||p.stop||!inRange(p,day)||!scheduled(p,day))return null;
+    return {goal:g.id,habit:h.id,experiment:p.id,day:day,minimum:p.minimum,mark:p.log[day]||''};
+  }
+  function changeMinimum(g,h,expected){
+    if(!g||!h)return false;
+    var storageKey=key(g.id),raw=localStorage.getItem(storageKey),rows=JSON.parse(raw||'null');
+    if(!Array.isArray(rows)||!rows[0])return false;
+    var state=minimumState(g,h,rows[0]);
+    if(!state||!state.minimum||JSON.stringify(state)!==expected||state.mark&&state.mark!=='small')return false;
+    var row=rows[0];
+    if(row.log==null)row.log={};
+    if(typeof row.log!=='object'||Array.isArray(row.log)||Object.hasOwn(row.log,state.day)&&row.log[state.day]!=='small')return false;
+    if(state.mark)delete row.log[state.day];else row.log[state.day]='small';
+    if(localStorage.getItem(storageKey)!==raw||state.day!==X.T())return false;
+    localStorage.setItem(storageKey,JSON.stringify(rows));
+    return true;
+  }
+  window.MIND={minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },seed:function(g,record){
     if(!g||!record.cue||!own(g.id)||all(g.id).length)return false;
     try{create(g.id,record);return true;}catch(e){return false;}
   },home:function(g){
-    var p=g&&all(g.id)[0];return p&&inRange(p,X.T())&&!p.stop?{planned:scheduled(p,X.T()),action:p.action}:null;
+    var p=g&&all(g.id)[0],today=X.T();
+    if(!p||!inRange(p,today)||p.stop)return null;
+    return {planned:scheduled(p,today),action:p.action,habit:p.habit,recorded:labels[p.log[today]]||''};
   }};
 })();

@@ -205,12 +205,14 @@
   function taskActions(t,moveLabel){
     return btn('grOpenTask','Открыть задачу',t.id,null,'btn')+(moveLabel?btn('moveOpen',t.recur&&t.recur!=='none'?'Расписание':moveLabel,null,t.id):'');
   }
-  function cycleHabit(habits,t){
+  function cycleHabit(habits,t,experiment){
     var scheduled=habits.filter(function(h){return X.habitToday?!X.habitToday(h,t).status:
       !h.paused&&!h.finished&&h.started_on<=t&&X.sched(h,t);});
     var pending=scheduled.filter(function(h){return X.cnt(h,t)<X.tgt(h);});
+    var recorded=experiment?.planned&&experiment.recorded&&pending.find(function(h){return h.id===experiment.habit;});
+    if(recorded)pending=pending.filter(function(h){return h!==recorded;});
     var ready=pending.find(function(h){return X.habitToday?X.habitToday(h,t).known:X.historyKnown('marks',t);});
-    return {next:ready,unknown:!ready&&pending[0],primary:ready||pending[0]||scheduled[0]||habits.find(function(h){return !h.paused&&!h.finished;})};
+    return {recorded:recorded,next:ready,unknown:!ready&&pending[0],primary:ready||pending[0]||scheduled[0]||habits.find(function(h){return !h.paused&&!h.finished;})};
   }
   function nextAction(g,tasks,habits,t,data,selection){
     var todayHabit=selection.next;
@@ -222,6 +224,7 @@
 
     if(todayHabit)return ['Сегодня по расписанию: '+todayHabit.name,btn('habTap',X.tgt(todayHabit)===1?'Отметить выполнение':'+1 выполнение',null,todayHabit.id,'btn')+btn('grOpenHabit','Подробнее',todayHabit.id)];
     if(todayTask)return ['Сегодня в плане: '+todayTask.title,taskActions(todayTask)];
+    if(selection.recorded)return ['Сегодня в проверке: '+selection.fact+'. Счётчик привычки ведётся отдельно.',btn('grOpenHabit','Открыть привычку',selection.recorded.id)];
     if(selection.unknown)return ['Не все отметки за сегодня загружены. Лучше сначала открыть привычку.',btn('grOpenHabit','Подробнее',selection.unknown.id)];
     var openStep=pending.find(function(task){return !task.due_date||task.due_date<t;});
     if(openStep)return [openStep.title+' · '+taskTiming(openStep),taskActions(openStep,openStep.due_date?'Уточнить план':'Запланировать')];
@@ -376,7 +379,9 @@
   function dashboard(){
     sync();
     var data=goals(),g=focus(),active=data.goals.filter(function(r){return r.status==='active';}),tasks=refs(g,'task'),habits=refs(g,'habit'),t=X.T();
-    var selection=cycleHabit(habits,t),primary=selection.primary;
+    var experiment=g&&window.MIND?.home(g);
+    var selection=cycleHabit(habits,t,experiment),primary=selection.primary;
+    selection.fact=experiment?.recorded;
     var practices=weekPractices(g,data,t);
     var next=nextAction(g,tasks,habits,t,data,selection);
     var choose=active.length?'<label class="route-pick" for="cycle-goal"><span>Цель в фокусе</span><select id="cycle-goal" class="fld"><option value="-">Без выбранной цели</option>'+active.map(function(a){return '<option value="'+E(a.id)+'"'+(g&&a.id===g.id?' selected':'')+'>'+E(a.title)+'</option>';}).join('')+'</select></label>':'<div class="route-pick"><b>Начни с одной цели</b><span>'+(!data.ok?(data.error?'Не удалось загрузить цели.':'Цели загружаются…'):'Сформулируй результат, который можно проверить.')+'</span></div>';
@@ -395,7 +400,7 @@
   }
   function homeCard(){
     var g=focus(),p=g&&window.MIND&&MIND.home(g);
-    return '<section class="route-bar" aria-label="Мой цикл"><div><strong>'+X.I('repeat')+'Мой цикл</strong><small>'+E(p&&p.planned?'Сегодня в проверке: '+clean(p.action,120):g?'В фокусе: '+clean(g.title,160):'Одна цель, один небольшой шаг, один обзор в неделю')+'</small></div>'+btn('go','Открыть цикл','cycle')+'</section>';
+    return '<section class="route-bar" aria-label="Мой цикл"><div><strong>'+X.I('repeat')+'Мой цикл</strong><small>'+E(p&&p.planned?'Сегодня в проверке: '+(p.recorded?'отмечено — '+p.recorded:clean(p.action,120)):g?'В фокусе: '+clean(g.title,160):'Одна цель, один небольшой шаг, один обзор в неделю')+'</small></div>'+btn('go','Открыть цикл','cycle')+'</section>';
   }
   function stage(n,title,body,actions,extra){
     return '<article class="cycle-stage"><div class="cycle-index">'+n+'</div><h2>'+title+'</h2><p>'+E(body)+'</p>'+(extra||'')+'<div class="cycle-actions">'+actions+'</div></article>';
