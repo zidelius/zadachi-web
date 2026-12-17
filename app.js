@@ -2319,7 +2319,7 @@ function todayView(){
   if(until)p.refreshAt=windowRefresh(p,slot,clock);
   var budgetText=until?'<span data-window-left="'+p.budget+'">'+p.budget+'</span>':p.budget;
   var out='<div class="top"><div><div class="date">'+fmtLong(today)+'</div><h1 class="dh">Сегодня</h1></div>'+(isPC()?'':'<button class="iconbtn" data-a="settings" aria-label="Настройки">'+I('gear')+'</button>')+'</div>';
-  out+=taskModeNav()+quickForm();
+  out+=taskModeNav()+quickForm()+(window.GROWTH?.todayPractice?.()||'');
   var linked=goal&&p.capacity!==0?(goal.link_habit_ids||[]).map(findHabit).find(function(h){return !!resumeHabit(h,goal);}):null;
   var resume=linked?'<div class="habit-return"><button class="habit-link" data-a="habOpen" data-id="'+esc(linked.id)+'">'+esc(linked.name)+'</button>'+resumeHabit(linked,goal)+'</div>':'';
   var option=!linked&&optionalGoalStep(goal,p);

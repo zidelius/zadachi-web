@@ -582,6 +582,9 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .tasks-mode>.btn2{min-width:0;padding-inline:9px}
 .tasks-mode>.btn2[aria-current="page"]{background:var(--ink);border-color:var(--ink);color:var(--surf)}
 .tasks-mode+.quick{margin-top:12px}
+.today-practice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding:12px;background:var(--surf);border:1px solid var(--control-line);border-radius:var(--r);overflow-wrap:anywhere}
+.today-practice strong{font-variant-numeric:tabular-nums}
+.today-practice button{min-height:44px}
 .day-plan{display:grid;gap:10px;padding:14px;margin:14px 0 18px;border:1px solid var(--control-line);background:var(--surf);border-radius:var(--r)}
 .day-plan-head,.day-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .day-plan-head{justify-content:space-between}
