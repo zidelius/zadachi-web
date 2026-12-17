@@ -131,7 +131,7 @@ function mergeSnapshotRows(rows,changes){
 function appReady(){return !!ME&&readyEpoch===sessionEpoch;}
 function emptyData(){return {nmembers:[],profiles:[],lists:[],members:[],tasks:[],archivedTasks:[],log:[],habits:[],marks:{},notes:[],archivedNotes:[],templates:[],comments:{},history:{log:null,marks:null}};}
 var D=emptyData();
-var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,sheet:null,quick:''};
+var UI={view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,sheet:null,quick:''};
 var SET_DEF={theme:'light',accent:'#141414',layout:'auto',autoMove:true,quiet:{from:'23:00',to:'08:00'},hours:{from:'09:00',to:'21:00'},rewards:true,assistant:false,showTpl:true,def:{date:'none',time:'none',at:'09:00',every:10,times:0}};
 var SET=JSON.parse(JSON.stringify(SET_DEF));
 function prof(id){return D.profiles.filter(function(p){return p.id===id;})[0];}
@@ -2640,18 +2640,25 @@ function archiveResults(){
   var ns=D.archivedNotes.filter(function(n){return DAYPLAN.match({title:n.title||'Без названия',details:n.body},q);})
     .sort(function(a,b){return String(b.archived_at).localeCompare(String(a.archived_at));});
   function line(n,meta,act,id){
-    return '<div class="archive-row"><div><b>'+esc(n)+'</b><p class="meta">'+esc(meta)+'</p></div><button class="btn2" data-a="'+act+'" data-id="'+esc(id)+'" aria-label="'+esc('Вернуть: '+n)+'">Вернуть</button></div>';
+    var name=act==='restoreTask'?'<button class="link archive-title" data-a="archiveInspect" data-v="'+esc(id)+'">'+esc(n)+'</button>':'<b>'+esc(n)+'</b>';
+    return '<div class="archive-row" tabindex="-1"><div>'+name+'<p class="meta">'+esc(meta)+'</p></div><button class="btn2" data-a="'+act+'" data-id="'+esc(id)+'" aria-label="'+esc('Вернуть: '+n)+'">Вернуть</button></div>';
   }
-  h+=sec('Задачи',String(ts.length))+(ts.length?'<div class="fields">'+ts.map(function(t){
+  function section(key,label,items,display,empty){
+    var limit=UI.archiveLimits[key]||12,left=items.length-limit;
+    return '<section id="archive-'+key+'">'+sec(label,String(items.length))+
+      (items.length?'<div class="fields">'+items.slice(0,limit).map(display).join('')+'</div>':'<p class="empty">'+empty+'</p>')+
+      (left>0?'<button type="button" class="btn2" data-a="archiveMore" data-v="'+key+'">Ещё '+Math.min(left,12)+'</button>':'')+'</section>';
+  }
+  h+=section('tasks','Задачи',ts,function(t){
     var status=t.done?'Выполнена':'Открыта',l=listOf(t);
-    return line(t.title,status+(t.due_date?' · план: '+fmtDM(t.due_date):' · без плана')+(t.deadline_date?' · срок: '+deadlineDate(t.deadline_date):'')+(l?' · '+l.name:''),'restoreTask',t.id);
-  }).join('')+'</div>':'<p class="empty">'+(q?'Задачи не найдены.':'Архивных задач пока нет.')+'</p>');
-  h+=sec('Привычки',String(hs.length))+(hs.length?'<div class="fields">'+hs.map(function(x){
+    return line(t.title,status+(t.due_date?' · план: '+deadlineDate(t.due_date):' · без плана')+(t.deadline_date?' · срок: '+deadlineDate(t.deadline_date):'')+(l?' · '+l.name:''),'restoreTask',t.id);
+  },q?'Задачи не найдены.':'Архивных задач пока нет.');
+  h+=section('habits','Привычки',hs,function(x){
     return line(x.name,'История сохранена'+(x.paused?' · на паузе':''),'restoreHabit',x.id);
-  }).join('')+'</div>':'<p class="empty">'+(q?'Привычки не найдены.':'Архивных привычек пока нет.')+'</p>');
-  h+=sec('Заметки',String(ns.length))+(ns.length?'<div class="fields">'+ns.map(function(n){
+  },q?'Привычки не найдены.':'Архивных привычек пока нет.');
+  h+=section('notes','Заметки',ns,function(n){
     return line(n.title||'Без названия',noteMembers(n.id).length?'Общий доступ вернётся вместе с заметкой':'Текст и вложения сохранены','restoreNote',n.id);
-  }).join('')+'</div>':'<p class="empty">'+(q?'Заметки не найдены.':'Архивных заметок пока нет.')+'</p>');
+  },q?'Заметки не найдены.':'Архивных заметок пока нет.');
   return h;
 }
 function mainContent(){
@@ -2908,6 +2915,7 @@ function bindSearch(id,key,container,results,state){
     (state||UI)[key]=input.value;
     if(state)state.limit=state.initial||12;
     if(key==='inboxQuery')UI.inboxLimit=20;
+    if(key==='archiveQuery')UI.archiveLimits={};
     if(key==='q')UI.notesLimit=15;
     if(key==='habitQuery'){UI.habitLimit=10;UI.habitSpot=null;}
     clear.style.display=input.value?'':'none';
@@ -3631,6 +3639,18 @@ function renderSheet(first){
     if(pending){title='Проверить отправку';body='<div data-capture-id="'+esc(pending.record.id)+'"><b>'+esc(pending.record.title)+'</b><p class="gh">Отправленные поля сохранены. Сначала проверь исходную запись; затем её можно уточнить.</p>'+captureButtons(pending)+'</div>';}
     else{title=s.id?'Изменить задачу':'Новая задача';body=taskForm(s);foot='<button class="btn" data-a="saveTask"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Добавить задачу')+'</button>';}
   }
+  else if(s.type==='archive-task'){
+    var archived=findStoredTask(s.id);
+    if(!archived?.archived_at||archived.owner!==ME||(s.fromGoal&&hiddenTask(archived))){UI.sheet=null;return renderSheet();}
+    title='Задача в архиве';
+    body='<div class="archive-preview"><b>'+esc(archived.title)+'</b><p>'+(archived.done?'Выполнена':'Не выполнена')+
+      (archived.due_date?' · План: '+deadlineDate(archived.due_date)+(archived.due_time?' в '+esc(archived.due_time.slice(0,5)):''):' · Без плана')+
+      (archived.deadline_date?' · Срок: '+deadlineDate(archived.deadline_date):'')+'</p>'+
+      (archived.details?'<p>'+esc(archived.details)+'</p>':'')+
+      (archived.subs||[]).map(function(step){return '<p>'+(step.done?'Выполнено: ':'Не выполнено: ')+esc(step.t)+'</p>';}).join('')+
+      '<p class="gh">В архиве напоминания отключены. При восстановлении сохранятся прежние даты, расписание и связи.</p></div>';
+    foot='<button class="btn2" data-a="restorePreview" data-id="'+esc(archived.id)+'">Вернуть из архива</button>';
+  }
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
   else if(s.type==='estimate'){
     title='Сколько времени нужно?';body=estimateSheet(s);
@@ -4140,6 +4160,24 @@ var A={
     var t=findTask(id);if(!t||t.owner!==ME)return;
     if((t.assignee&&t.assignee!==ME||isShared(listOf(t)))&&!confirm('Убрать общую задачу в архив? Участники не увидят её в плане. История сохранится.'))return;
     return setTaskArchived(id,true);
+  },
+  archiveMore:function(key){
+    var root=document.getElementById('archive-results');
+    if(!root||!['tasks','habits','notes'].includes(key))return;
+    var start=UI.archiveLimits[key]||12;UI.archiveLimits[key]=start+12;
+    root.innerHTML=archiveResults();
+    root.querySelectorAll('#archive-'+key+' .archive-row')[start]?.focus();
+  },
+  archiveInspect:function(id){
+    var t=findStoredTask(id),fromGoal=UI.view==='growth';
+    if(!t?.archived_at||t.owner!==ME||fromGoal&&hiddenTask(t))return;
+    UI.sheet={type:'archive-task',id:id,fromGoal:fromGoal,revision:t.action_revision||null};renderSheet(true);
+  },
+  restorePreview:function(v,id,el){
+    var s=UI.sheet,t=findStoredTask(id);
+    if(s?.type!=='archive-task'||s.id!==id||!el?.isConnected||!t?.archived_at||t.owner!==ME||s.fromGoal&&hiddenTask(t))return;
+    if((t.action_revision||null)!==s.revision){closeSheet();toast('Задача изменилась. Открой её снова.');return;}
+    return setTaskArchived(id,false);
   },
   restoreTask:function(v,id){return setTaskArchived(id,false);},
   moveClock:function(v,id,el){
@@ -4887,7 +4925,7 @@ function hidePreviousSession(){
   PlanBudget=emptyPlanBudget();
   SettingsState=emptySettingsState();
   DataLoads=emptyDataLoads();
-  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,quick:''});
+  Object.assign(UI,{view:'tasks',tasksMode:'today',taskQuery:'',inboxQuery:'',inboxLimit:20,habitQuery:'',habitLimit:10,habitPending:false,habitSpot:null,habitHelp:false,habitLegend:false,archiveQuery:'',archiveLimits:{},filter:'all',cal:'day',calDay:T(),sel:null,q:'',notesLimit:15,noteId:null,quick:''});
   closeSheet();renderNote();
   if(window.NOTEFILES)NOTEFILES.restoreNav(null);
   authScreen('login');

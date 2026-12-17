@@ -1254,3 +1254,11 @@ select.fld:not([multiple]):not([size]){
 .action-picker .fld{box-sizing:border-box;width:100%;min-width:0}
 .action-rows .btn2{display:grid;justify-items:start;gap:4px;padding:10px 12px;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .action-rows .btn2 span{font-size:var(--text-label);color:var(--muted)}
+
+.linked-history{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.linked-history .btn2,.linked-history .chip,.archive-preview{white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.linked-history button{min-height:44px}
+.archive-preview{display:grid;gap:12px;min-width:0}
+.archive-preview p{margin:0;white-space:pre-wrap}
+
+.archive-row .archive-title{white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:left;min-height:44px;font-weight:var(--weight-strong)}
