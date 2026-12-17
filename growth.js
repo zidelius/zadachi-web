@@ -1374,7 +1374,7 @@
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
     var source=periodGoal.source;
-    var back=source?button('grSourceBack',source.kind==='practice'?'К плану на сегодня':source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    var back=source?button('grSourceBack',(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':source.kind==='habit'?'К привычке':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
     return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
@@ -2202,7 +2202,7 @@
       var id=periodGoal.id;
       if(!source.restore())return;
       if(X.UI.view!=='growth')periodGoal=null;
-      var target=Array.from(document.querySelectorAll('[data-a="sourceGoal"]')).find(function(el){
+      var target=Array.from(document.querySelectorAll('[data-a="sourceGoal"],[data-a="todayGoal"]')).find(function(el){
         return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id;
       });
       if(target){

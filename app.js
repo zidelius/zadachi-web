@@ -2708,6 +2708,18 @@ function todaySnapshot(){
   var p=DAYPLAN.build(visible,today,dayLimits(),focusIds,nowMin,goal?.stageIds,clock,selected);
   return {goal,focusIds,today,clock,slot,nowMin,visible,selected,p};
 }
+function nextGoal(task,focus){
+  var links=goalOrigins('task',task).filter(function(r){return r.goal.status==='active';});
+  return (links.find(function(r){return r.goal.id===focus;})||links[0])?.goal;
+}
+function nextGoalLink(task,focus){
+  var g=nextGoal(task,focus);
+  if(!g)return '';
+  var label=focus===g.id?'Шаги и результат':'К цели: '+g.title;
+  if(g.metric==='manual'&&g.current_value!=null&&g.target_value>0)
+    label=(focus===g.id?'Результат: ':label+' · ')+g.current_value+' из '+g.target_value+' '+(g.unit||'');
+  return '<button type="button" class="day-goal" data-a="todayGoal" data-kind="today" data-id="'+esc(task.id)+'" data-v="'+esc(g.id)+'" data-day="'+T()+'">'+esc(label)+'</button>';
+}
 function shorterStep(p){
   var t=p.next;
   if(!t||p.future||p.nextReason!=='review'||!p.budget||!canEstimate(t)||!DAYPLAN.stepMinutes)return null;
@@ -2794,7 +2806,8 @@ function todayView(){
       if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+budgetText+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(budgetText??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
       else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
     }
-    if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
+    if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">Цель недели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
+    out+=nextGoalLink(p.next,focusIds.includes(p.next.id)?goal.id:null);
     if(goal?.stageIds?.includes(p.next.id))out+='<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
@@ -6465,6 +6478,15 @@ async function writeSubsteps(t,changed,message,confirmed){
 var A={
   toLogin:function(){authScreen('login');},toReset:function(){authScreen('reset');},
   retryBoot:function(){if(document.getElementById('load-failure'))return start();},
+  todayGoal:function(goal,id,el){
+    if(!el?.isConnected||UI.view!=='tasks'||UI.tasksMode!=='today'||UI.filter!=='all'||UI.sheet||
+       !window.SITENAV?.captureReturn||staleDayAction())return;
+    var state=todaySnapshot(),task=state.p.next;
+    if(el.dataset.day!==state.today||task?.id!==id||nextGoal(task,state.focusIds.includes(id)?state.goal.id:null)?.id!==goal){
+      render();toast('План или связь с целью изменились.');return;
+    }
+    GROWTH.openSourceGoal(goal,{kind:'today',id:id,restore:SITENAV.captureReturn()});
+  },
   sourceGoal:function(goal,id,el){
     var kind=el?.dataset.kind,s=UI.sheet;
     if(!el?.isConnected||!['task','habit'].includes(kind)||!window.SITENAV?.captureReturn)return;
