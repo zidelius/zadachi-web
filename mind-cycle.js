@@ -334,7 +334,20 @@
     if(!g||!h||h.owner!==X.ME||h.paused||h.finished||!own(g.id)?.link_habit_ids?.includes(h.id))return null;
     var p=record?normal(record):all(g.id)[0],day=X.T();
     if(!p||p.habit!==h.id||p.stop||!inRange(p,day)||!scheduled(p,day))return null;
-    return {goal:g.id,habit:h.id,experiment:p.id,day:day,minimum:p.minimum,mark:p.log[day]||''};
+    return {goal:g.id,habit:h.id,experiment:p.id,day:day,cue:p.cue,action:p.action,minimum:p.minimum,mark:p.log[day]||''};
+  }
+  function priorObservation(g,h,day){
+    var p=g&&h&&own(g.id)?.link_habit_ids?.includes(h.id)&&all(g.id)[0];
+    return p&&p.habit===h.id&&day<X.T()&&inRange(p,day)&&scheduled(p,day)?p.log[day]||'':'';
+  }
+  function changeRest(g,h,expected){
+    if(!g||!h)return false;
+    var result=writeObservation(g.id,X.T(),X.T(),function(p){
+      var state=minimumState(g,h,p);
+      if(!state||JSON.stringify(state)!==expected||state.mark&&state.mark!=='rest')return null;
+      return state.mark?'':'rest';
+    });
+    return !!result&&!result.unchanged;
   }
   function changeMinimum(g,h,expected){
     if(!g||!h)return false;
@@ -345,7 +358,7 @@
     });
     return !!result&&!result.unchanged;
   }
-  window.MIND={clearSession:function(){drafts.clear();selected=null;},minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
+  window.MIND={clearSession:function(){drafts.clear();selected=null;},minimumState:minimumState,changeMinimum:changeMinimum,changeRest:changeRest,priorObservation:priorObservation,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },startWeek:function(id,record,week){
