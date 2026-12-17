@@ -149,7 +149,7 @@
         ]);
         if(!sameGrowthUser(user)||G.epoch!==epoch)return;
         var historical=G.checkins.filter(function(r){return r.day<since;});
-        journal=null;historyPanel=null;G.goals=ownRows(rows[0],user);G.sessions=ownRows(rows[1],user);G.checkins=ownRows(rows[2],user).concat(historical);G.ok=true;G.error='';hydrateCheckin();
+        journal=null;historyPanel=null;G.goals=ownRows(rows[0],user);G.sessions=ownRows(rows[1],user);G.checkins=ownRows(rows[2],user).concat(historical);G.ok=true;G.error='';reconcilePractice();hydrateCheckin();
       }catch(e){if(sameGrowthUser(user)&&G.epoch===epoch){G.ok=false;G.error='Не удалось загрузить цели. Попробуй обновить раздел. Если он ещё не подключён, требуется миграция growth.';}}
     })();G.loading=pending;
     try{await pending;}finally{if(G.loading===pending)G.loading=null;}
@@ -677,10 +677,63 @@
       if(G.saving===token){G.saving=false;X.render();}
     }
   }
+  function unfinishedEntry(id){
+    var d=entries.get(id);
+    return !!d&&(watches.has(d)||!!d.minutes||!!d.result||d.skill_name!==d.initialSkill||d.day!==T());
+  }
+  function reconcilePractice(){
+    if(!running)return;
+    entries.forEach(function(d,id){
+      if(watches.get(d)!==running)return;
+      var g=entryGoal(id);
+      if(!g||g.started_on>T())pauseWatch(running);
+    });
+  }
+  function hiddenEntryNote(g){
+    if(g.status==='active'||!unfinishedEntry(g.id))return '';
+    return '<p class="growth-note">Занятие не записано. Верни цель в работу до перезагрузки, чтобы продолжить черновик.</p>';
+  }
+  async function changeGoalState(goal,next,undo){
+    if(G.saving||!G.ok||!sameGrowthUser(goal.owner)||!Object.hasOwn(STATUS,next)||goal.status===next)return;
+    var user=currentUser(),epoch=G.epoch,token={},id=goal.id;
+    if(goal.status==='active'){
+      if(visiblePracticePending()?.row.goal_id===id){
+        X.toast('Сначала проверь отправку занятия в разделе «Практика».');return;
+      }
+      if(unfinishedEntry(id)){
+        var question=next==='paused'?'Приостановить цель?':next==='achieved'?'Отметить цель достигнутой?':'Убрать цель в архив?';
+        if(!confirm(question+' Занятие не записано. Черновик можно продолжить, если вернуть цель в работу до перезагрузки.'+
+          (watches.get(entries.get(id))===running?' Секундомер встанет на паузу.':'')))return;
+      }
+    }
+    G.saving=token;X.render();
+    try{
+      var request=sb.from('growth_goals').update({status:next}).eq('id',id).eq('owner',user).eq('status',goal.status);
+      if(goal.updated_at)request=request.eq('updated_at',goal.updated_at);
+      var saved=await q(request.select().maybeSingle());
+      if(!sameGrowthUser(user,epoch))return;
+      if(!saved||saved.owner!==user||saved.id!==id||saved.status!==next){
+        await refreshAfterWrite(user,epoch);
+        if(sameGrowthUser(user,epoch))X.toast('Статус уже изменился или цель обновлена. Проверь карточку цели.');
+        return;
+      }
+      G.goals=G.goals.map(function(g){return g.id===id?saved:g;});
+      reconcilePractice();
+      X.toast((undo?'Статус восстановлен: ':'Цель: ')+STATUS[next],undo?null:function(){
+        if(sameGrowthUser(user,epoch))return changeGoalState(saved,goal.status,true);
+      });
+    }catch(error){
+      if(!sameGrowthUser(user,epoch))return;
+      await refreshAfterWrite(user,epoch);
+      if(!sameGrowthUser(user,epoch))return;
+      var actual=G.ok&&G.goals.find(function(g){return g.id===id;});
+      X.toast(actual?'После проверки: '+STATUS[actual.status]+'.':'Не удалось проверить статус. Обнови цели перед повтором.');
+    }finally{if(G.saving===token){G.saving=false;X.render();}}
+  }
   function goalCard(g){
     var value=+g.current_value||0,target=+g.target_value||1,percent=Math.max(0,Math.min(100,value/target*100));
     return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(value)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
-      measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal&&!periodGoal.source?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal&&!periodGoal.source?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
+      hiddenEntryNote(g)+measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal&&!periodGoal.source?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal&&!periodGoal.source?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Приостановить цель',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Вернуть в работу',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
   var goalSearch='',goalLimit=6,goalTarget='';
   function revealGoal(id){
@@ -768,8 +821,8 @@
       n?'Учитываются только полные минуты.':'Пока меньше минуты.';
     return '<strong role="timer"'+(live?' data-running-watch':'')+'>'+(ok?watchTime(ms):'—')+'</strong> '+
       (live?'Идёт отсчёт':'На паузе')+'<div class="growth-actions">'+
-      (live?button('grWatch','Пауза','pause'):((today&&ok&&!d.minutes?
-        button('grWatch','Продолжить','start')+(n?button('grWatch','Вставить '+n+' мин','use','btn'):''):'')+
+      (live?button('grWatch','Пауза занятия','pause'):((today&&ok&&!d.minutes?
+        button('grWatch','Продолжить занятие','start')+(n?button('grWatch','Вставить '+n+' мин','use','btn'):''):'')+
         button('grWatch','Сбросить','reset')))+'</div><div class="growth-note">'+note+'</div>';
   }
   function refreshWatches(){
@@ -1987,23 +2040,9 @@
       setTimeout(function(){var e=document.getElementById('gr-goal-title');if(e){e.scrollIntoView?.({block:'center'});e.focus();}},0);
     },
     grGoalClear:function(){if(G.saving||G.goalPending)return;finishEdit('goal');X.render();},
-    grGoalState:async function(v){
-      if(G.saving||!sameGrowthUser(X.ME))return;
-      var user=currentUser(),epoch=G.epoch,token={},p=String(v).split(':');
-      var goal=G.goals.find(function(g){return g.id===p[0]&&g.owner===user;});if(!goal||!Object.hasOwn(STATUS,p[1])||goal.status===p[1])return;
-      G.saving=token;X.render();
-      try{
-        var saved=await q(sb.from('growth_goals').update({status:p[1]}).eq('id',goal.id).eq('owner',user).eq('status',goal.status).select().maybeSingle());
-        if(!sameGrowthUser(user,epoch))return;
-        if(!saved||saved.owner!==user||saved.id!==goal.id){
-          await refreshAfterWrite(user,epoch);
-          if(sameGrowthUser(user,epoch))X.toast('Статус уже изменился. Проверь карточку цели.');
-          return;
-        }
-        G.goals=G.goals.map(function(g){return g.id===goal.id?saved:g;});
-        X.toast(STATUS[p[1]]);
-      }catch(e){if(sameGrowthUser(user,epoch))X.err(e);}
-      finally{if(G.saving===token){G.saving=false;X.render();}}
+    grGoalState:function(v){
+      var p=String(v).split(':'),goal=G.goals.find(function(g){return g.id===p[0]&&g.owner===X.ME;});
+      if(goal&&p.length===2)return changeGoalState(goal,p[1],false);
     },
     grShortPlan:function(day){
       if(UI.tab==='checkin'&&day===T()&&gentleChoice(savedCheckinToday()))A.shortPlan();
