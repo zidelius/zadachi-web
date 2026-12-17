@@ -361,7 +361,7 @@ function watchDayBoundary(){
       if(el.textContent!==value)el.textContent=value;
     });
   }
-  refreshTaskForecast();refreshHabitForecast();refreshReminderPanel();window.CYCLESTART?.refreshTiming?.();
+  refreshTaskForecast();refreshHabitForecast();refreshReminderPanel();paintReminderSync();window.CYCLESTART?.refreshTiming?.();
   // Use local calendar midnight (not 24 hours), also recheck clock/zone changes.
   var now=new Date(),next=fromKey(addDays(keyOf(now),1)).getTime();
   var minute=60000-now.getSeconds()*1000-now.getMilliseconds();
@@ -5163,6 +5163,66 @@ function personalReminderRows(){
   rows.sort(function(a,b){return a.day.localeCompare(b.day)||a.time.localeCompare(b.time)||String(a.title).localeCompare(String(b.title),'ru');});
   return {rows:rows,partial:!ready||unknown};
 }
+// The APK reports a server snapshot, not delivery of an individual notification.
+var reminderSyncJob=null,previousNativeSnapshot=null;
+function supportsReminderSync(ns){
+  return !!(ns&&typeof ns.refresh==='function'&&(ns.background?.supported===true||ns.widget==='Нет связи; показаны последние данные'));
+}
+function reminderSyncInfo(s,ns){
+  var snapshot=ns.background!==previousNativeSnapshot?ns.background:null;
+  var at=snapshot?.lastSync,stamp='';
+  if(Number.isSafeInteger(at)&&at>0&&at<=Date.now()){
+    var date=new Date(at),day=keyOf(date);
+    stamp=(day===T()?'сегодня':day===addDays(T(),-1)?'вчера':fmtDM(day)+' '+date.getFullYear())+' в '+pad(date.getHours())+':'+pad(date.getMinutes());
+  }
+  var busy=!!reminderSyncJob;
+  var failed=!!snapshot?.error||ns.widget==='Нет связи; показаны последние данные';
+  var unconfirmed=s.syncAttempt&&s.syncAttempt.snapshot===snapshot&&!s.syncAttempt.confirmed;
+  var text=busy?'Обновляю расписание и виджет…':failed?'Не удалось обновить расписание. Проверь подключение.':
+    unconfirmed?'Обновление пока не подтверждено.':'';
+  if(stamp)text+=(text?' ':'')+'Последнее успешное обновление: '+stamp+'.';
+  else if(!busy)text+=(text?' ':'')+'Нет подтверждённого времени обновления.';
+  if(!busy&&(failed||unconfirmed))text+=' На телефоне может остаться прежний план.';
+  return {text:text,busy:busy,button:busy?'Обновляю…':failed||unconfirmed?'Повторить обновление':'Обновить расписание и виджет'};
+}
+function reminderSyncCard(s){
+  var ns=window.NATIVE;
+  if(!supportsReminderSync(ns))return '';
+  var info=reminderSyncInfo(s,ns);
+  return '<div class="rulebox" id="reminder-sync"><b>Расписание на телефоне</b>'+
+    '<div class="gh" role="status">'+esc(info.text)+'</div><div class="gh">Обновление не подтверждает доставку уведомлений.</div>'+
+    '<button type="button" class="btn2" data-a="reminderSyncNow"'+(info.busy?' disabled':'')+'>'+info.button+'</button></div>';
+}
+function paintReminderSync(){
+  var box=document.getElementById('reminder-sync'),s=UI.sheet,ns=window.NATIVE;
+  if(s?.type!=='settings'||!supportsReminderSync(ns))return;
+  if(!box){
+    var host=document.getElementById('reminder-sync-host');if(!host)return;
+    document.getElementById('legacy-native-status')?.remove();
+    host.innerHTML=reminderSyncCard(s);return;
+  }
+  var info=reminderSyncInfo(s,ns),label=box.querySelector('[role="status"]'),button=box.querySelector('button');
+  if(label.textContent!==info.text)label.textContent=info.text;
+  if(button.textContent!==info.button)button.textContent=info.button;
+  if(button.disabled!==info.busy)button.disabled=info.busy;
+}
+async function requestReminderSync(v,id,el){
+  var ns=window.NATIVE,s=UI.sheet,owner=ME,epoch=sessionEpoch;
+  if(!owner||reminderSyncJob||s?.type!=='settings'||!el?.isConnected||!supportsReminderSync(ns)||document.hidden)return;
+  var job=reminderSyncJob={};paintReminderSync();
+  var result;
+  try{result=await ns.refresh();}catch(e){/* Never display native errors or connection details. */}
+  finally{
+    if(reminderSyncJob===job){
+      reminderSyncJob=null;
+      if(currentSession(owner,epoch)&&window.NATIVE===ns&&UI.sheet===s){
+        s.syncAttempt={snapshot:ns.background===previousNativeSnapshot?null:ns.background,
+          confirmed:!!(result?.supported&&result.lastSync&&!result.error&&!result.deferred&&result===ns.background)};
+        paintReminderSync();refreshReminderPanel(true);
+      }
+    }
+  }
+}
 function reminderPanel(s){
   var h='<button type="button" class="btn2" id="reminder-summary" data-a="reminderToggle" aria-expanded="'+!!s.reminderOpen+'">Ближайшие напоминания</button>';
   if(!s.reminderOpen)return h;
@@ -5237,6 +5297,7 @@ function settingsForm(){
   var me=prof(ME)||{};
   var h='<label><div class="gl">Имя</div><input class="fld" id="s-name" value="'+esc(me.name||'')+'" aria-label="Имя"></label>';
   h+=pushBlock();
+  if(window.NATIVE)h+='<div id="reminder-sync-host">'+reminderSyncCard(UI.sheet)+'</div>';
   h+='<div id="reminder-panel" class="reminder-review" data-clock="'+T()+nowHM()+'">'+reminderPanel(UI.sheet)+'</div>';
   if(window.NATIVE&&NATIVE.focus)h+=NATIVE.focus.settingsHtml();
   else h+='<div class="rulebox"><b>Напоминания со свайпом</b><div class="gh">Добровольный режим доступен в обновлённом APK для Android. Он требует отдельного разрешения поверх приложений и не блокирует телефон навсегда. На iPhone и в браузере доступны обычные уведомления.</div></div>';
@@ -5267,8 +5328,10 @@ function settingsForm(){
       +'<div class="gh"><span id="apk-version" role="status" tabindex="-1">'+esc(apkStatusText(ApkPanel))+'</span> Открой скачанный файл, чтобы установить или обновить приложение.</div>'
       +'<button id="apk-retry" class="btn2" type="button" data-a="apkRetry"'+(apkError?'':' style="display:none"')+'>Проверить ещё раз</button></div>';
   }
-  if(window.NATIVE){var NS=window.NATIVE;h+='<div><div class="gl">Приложение: состояние</div><div class="fields"><div class="fr"><span>Уведомления</span><b style="font-weight:500">'+esc(NS.notif)+'</b></div><div class="fr"><span>Разрешение</span><b style="font-weight:500">'+esc(NS.perm)+'</b></div><div class="fr"><span>Виджет</span><b style="font-weight:500">'+esc(NS.widget)+'</b></div><div class="fr"><span>Жест «назад»</span><b style="font-weight:500">'+esc(NS.back)+'</b></div></div><button class="btn2" style="margin-top:8px" data-a="nativeRefresh">Обновить виджет</button></div>';}
-  h+='<div class="gh">Установить на телефон: в Safari «Поделиться» → «На экран „Домой“», в Chrome меню ⋮ → «Добавить на главный экран».</div>';
+  if(window.NATIVE&&supportsReminderSync(window.NATIVE)){
+    h+='<div class="gh">Жест «назад»: '+(NATIVE.back==='ок'?'включён':'не подтверждён')+'</div>';
+  }else if(window.NATIVE){var NS=window.NATIVE;h+='<div id="legacy-native-status"><div class="gl">Приложение: состояние</div><div class="fields"><div class="fr"><span>Уведомления</span><b style="font-weight:500">'+esc(NS.notif)+'</b></div><div class="fr"><span>Разрешение</span><b style="font-weight:500">'+esc(NS.perm)+'</b></div><div class="fr"><span>Виджет</span><b style="font-weight:500">'+esc(NS.widget)+'</b></div><div class="fr"><span>Жест «назад»</span><b style="font-weight:500">'+esc(NS.back)+'</b></div></div><button class="btn2" style="margin-top:8px" data-a="nativeRefresh">Обновить виджет</button></div>';}
+  if(!isNative())h+='<div class="gh">Установить на телефон: в Safari «Поделиться» → «На экран „Домой“», в Chrome меню ⋮ → «Добавить на главный экран».</div>';
   return h;
 }
 // Search belongs to this open sheet, not to the stored task or its template.
@@ -5626,6 +5689,15 @@ function renderSheet(first){
 function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача';}
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
+  var syncBox=root.querySelector('#reminder-sync-host');
+  if(syncBox){
+    // Read only in-memory status while settings are visible, never poll the server.
+    setTimeout(function watchSync(){
+      if(!syncBox.isConnected||s!==UI.sheet)return;
+      if(!document.hidden)paintReminderSync();
+      setTimeout(watchSync,2000);
+    },2000);
+  }
   if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
   if(s.type==='habit'&&s.setup){
     [['habit-cue','cue'],['habit-fallback','minimum']].forEach(function(pair){
@@ -7316,6 +7388,7 @@ var A={
   pushOn:function(v,id,el){el.disabled=true;pushEnable();},
   pushOff:function(){pushDisable();},
   pushTest:function(){pushTest();},
+  reminderSyncNow:requestReminderSync,
   reminderToggle:function(){
     var s=UI.sheet;if(s?.type!=='settings')return;
     s.reminderOpen=!s.reminderOpen;refreshReminderPanel(true);
@@ -7648,6 +7721,7 @@ async function start2(){
 }
 function hidePreviousSession(){
   if(ME)chooseTodayNext(null);
+  previousNativeSnapshot=window.NATIVE?.background||null;reminderSyncJob=null;
   nextOccurrence=null;sessionEpoch++;readyEpoch=-1;ME=null;unsubscribe();
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;displayedDay=null;
   window.MIND?.clearSession?.();
