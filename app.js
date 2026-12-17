@@ -242,7 +242,7 @@ async function loadRows(table,owner,epoch){
 async function loadAll(){
   var owner=ME,epoch=sessionEpoch;if(!owner)return;var since=addDays(T(),-400);
   var settingRead=++SettingsState.generation;
-  var state=DataLoads,sequence=++state.started,changes={tasks:new Map(),log:new Map(),habits:new Map()},res;
+  var state=DataLoads,sequence=++state.started,changes={tasks:new Map(),log:new Map(),habits:new Map(),marks:new Map()},res;
   // Keep only changes observed while this read is actually in flight.
   state.reading.add(changes);
   try{res=await Promise.all([
@@ -266,6 +266,8 @@ async function loadAll(){
   D.log=mergeSnapshotRows(res[4].rows,changes.log);D.habits=mergeSnapshotRows(res[5],changes.habits);
   D.history={log:res[4].partialDay,marks:res[6].partialDay};
   D.marks={};res[6].rows.forEach(function(m){(D.marks[m.habit_id]=D.marks[m.habit_id]||{})[m.day]=m.count;});
+  // A mark is keyed by habit and day. A confirmed removal must also beat an older page.
+  changes.marks.forEach(function(m){applyMark(m.habit_id,m.day,m.count);});
   D.notes=res[7].filter(function(n){return !n.archived_at;}).map(noteWithDraft);
   D.archivedNotes=res[7].filter(function(n){return n.archived_at&&n.owner===owner;});
   if(UI.noteId&&!findNote(UI.noteId)){UI.noteId=null;renderNote();}
@@ -1170,11 +1172,15 @@ function habitEvidenceLabel(r){
   if(!r.marked)return 'Без отметок';
   return (r.unknown?'Известно: ':'')+r.marked+' '+plural(r.marked,'день','дня','дней')+' с отметками';
 }
+function applyMark(id,day,count){
+  var marks=D.marks[id]=D.marks[id]||{};
+  if(count)marks[day]=count;else delete marks[day];
+}
 var MARK_WRITING=new Set();
 async function setMark(h,day,val,expected){
   if(!h||h.finished||diff(day,T())>0||!Number.isInteger(val))return null;
   if(!habitMarkKnown(h,day)){toast('Эта отметка ещё не загружена.');return null;}
-  var owner=ME,key=h.id+':'+day,m=D.marks[h.id]||{},before=m[day]||0;
+  var owner=ME,epoch=sessionEpoch,key=h.id+':'+day,m=D.marks[h.id]||{},before=m[day]||0;
   if(MARK_WRITING.has(key))return null;
   if(expected!==undefined&&expected!==before){toast('Отметка уже изменилась.');return null;}
   val=Math.max(0,expected===undefined?Math.min(val,tgt(h)):val);
@@ -1188,7 +1194,7 @@ async function setMark(h,day,val,expected){
     var row,failure=null;
     try{row=await q(p.select().maybeSingle());}
     catch(e){failure=e;}
-    if(ME!==owner)return null;
+    if(!currentSession(owner,epoch))return null;
     if(!row){
       if(!failure||failure.code==='23505'){
         toast('Отметка уже изменилась.');reloadSoon();return null;
@@ -1201,11 +1207,11 @@ async function setMark(h,day,val,expected){
         }
       }catch(e){if(failure)throw failure;throw e;}
     }
-    if(ME!==owner)return null;
-    var current=D.marks[h.id]=D.marks[h.id]||{};
-    if(val)current[day]=val;else delete current[day];
+    if(!currentSession(owner,epoch))return null;
+    rememberDuringLoad('marks',key,{habit_id:h.id,day:day,count:val});
+    applyMark(h.id,day,val);
     render();return before;
-  }catch(e){if(ME===owner){err(e);reloadSoon();}return null;}
+  }catch(e){if(currentSession(owner,epoch)){err(e);reloadSoon();}return null;}
   finally{MARK_WRITING.delete(key);}
 }
 function daysText(h){if(!h.days||!h.days.length)return'каждый день';if(h.days.length===5&&h.days.indexOf(5)<0&&h.days.indexOf(6)<0)return'по будням';return h.days.slice().sort().map(function(i){return WD[i];}).join(', ');}
@@ -6336,7 +6342,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
     var tasks=myTasks().filter(function(t){return (day===today||t.due_date===day||t.deadline_date===day)&&!hiddenTask(t);});
     return DAYPLAN.build(tasks,day,dayLimits(day));
   },
-  habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
+  habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,habitMarkKnown:habitMarkKnown,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});

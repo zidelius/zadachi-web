@@ -10,10 +10,23 @@
   function validDays(ds){return Array.isArray(ds)&&ds.every(function(d){return Number.isInteger(d)&&d>=0&&d<=6;});}
   function validTimes(ts){return Array.isArray(ts)&&ts.length<=4&&ts.every(function(t){return /^([01]\d|2[0-3]):[0-5]\d$/.test(t);});}
   function title(e){return e.d.title||e.d.name||e.d.habit_name||e.d.title||'Привычка';}
-  function asEntries(a){var out=[];[['new_goals','growth_goal'],['new_habits','habit'],['habit_updates','habit_update'],['habit_marks','habit_mark'],['support_plans','support']].forEach(function(p){(a[p[0]]||[]).forEach(function(d){out.push({t:p[1],d:d});});});return out;}
+  function asEntries(a){var out=[];[['new_goals','growth_goal'],['new_habits','habit'],['habit_updates','habit_update'],['habit_marks','habit_mark'],['support_plans','support']].forEach(function(p){(a[p[0]]||[]).forEach(function(d){var entry={t:p[1],d:d};
+      if(entry.t==='habit_mark'){
+        var h=X.D.habits.find(function(item){return item.id===d.habit_id&&item.owner===X.ME;});
+        entry._markBefore=h&&X.habitMarkKnown(h,d.day)?X.cnt(h,d.day):null;
+      }
+      out.push(entry);});});return out;}
   function entryInfo(e){
     var d=e.d,meta=[];if(e.t==='growth_goal')return{title:d.title,meta:[d.domain==='skills'?'Навык':'Цель',d.target_value+' '+d.unit,d.target_date?'до '+X.fmtDM(d.target_date):'без срока'],note:d.outcome||''};
-    if(e.t==='habit_mark')meta=[X.dayWord(d.day).toLowerCase(),'итог за день: '+d.count];
+    if(e.t==='habit_mark'){
+      var h=X.D.habits.find(function(item){return item.id===d.habit_id&&item.owner===X.ME;});
+      var before=e._markBefore,known=Number.isInteger(before)&&h&&X.habitMarkKnown(h,d.day);
+      meta=[X.dayWord(d.day).toLowerCase(),known?
+        (before===d.count?'уже записано: '+before:(d.count?'итог за день: ':'снять отметку: ')+before+' → '+d.count):
+        'предложено: '+d.count];
+      if(!e._done&&(!known||X.cnt(h,d.day)!==before))meta.push('сначала проверь отметку в привычке');
+      return {title:h?.name||title(e),meta:meta,note:d.reason||''};
+    }
     else{
       if(d.target!=null)meta.push(d.target+' '+X.plural(d.target,'раз','раза','раз')+' в день');
       if(d.days)meta.push(days(d.days));
@@ -63,8 +76,13 @@
       }else if(e.t==='habit_mark'){
         h=ordinary(r,d.habit_id);
         if(!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||isNaN(Date.parse(d.day))||new Date(d.day).toISOString().slice(0,10)!==d.day||d.day>X.T()||!Number.isInteger(d.count)||d.count<0||d.count>X.tgt(h))throw new Error('Проверь дату и число выполнений');
-        if(d.count)await q(sb.from('habit_marks').upsert({habit_id:h.id,day:d.day,count:d.count}));else await q(sb.from('habit_marks').delete().eq('habit_id',h.id).eq('day',d.day));
-        var marks=X.D.marks[h.id]=X.D.marks[h.id]||{};if(d.count)marks[d.day]=d.count;else delete marks[d.day];
+        var before=e._markBefore,stale='Проверь отметку в привычке: данные изменились или не были загружены.';
+        if(!Number.isInteger(before)||!X.habitMarkKnown(h,d.day)||X.cnt(h,d.day)!==before)throw new Error(stale);
+        if(before===d.count){
+          var existing=await q(sb.from('habit_marks').select('count').eq('habit_id',h.id).eq('day',d.day).maybeSingle());
+          if(X.ME!==user||(existing?.count??0)!==before||X.cnt(h,d.day)!==before)throw new Error(stale);
+          e._existing=true;
+        }else if(await X.setMark(h,d.day,d.count,before)===null)throw new Error('Не удалось подтвердить отметку. Проверь её в привычке.');
       }else if(e.t==='support'){
         if(!String(d.title||'').trim()||!validDays(d.days)||!validTimes(d.times)||!d.times.length||!Array.isArray(d.messages)||!d.messages.length)throw new Error('Для поддержки нужны время, дни и фразы');
         var duplicate=r.plans.find(function(p){return p.kind==='nudge'&&norm(p.title)===norm(d.title)&&(!e._ids||p.id!==e._ids.plan);});if(duplicate){e._existing=true;var existingHabit=r.habits.find(function(x){return x.id===duplicate.habit_id;});if(existingHabit)cacheHabit(existingHabit);await WELL.load();return;}
