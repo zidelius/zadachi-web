@@ -343,7 +343,7 @@ body.pc .ov .sh{border-radius:18px;max-height:86vh}
 .pb-title{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
 .pb-title>b,.pb-title>span{display:block}
 .pb-title>span,.pb-apply>.muted{font-size:var(--text-small);line-height:1.4;margin-top:6px;color:var(--muted)}
-.step-batch .link{min-height:44px}
+.subs .step-fold,.step-batch .link{min-height:44px}
 .step-batch [hidden],form[data-list-mode] .inrow button[hidden]{display:none}
 form[data-list-mode] textarea.fld{width:100%;min-height:100px;max-height:30vh;overflow-y:auto}
 .step-batch ol{margin:8px 0;padding-left:26px;max-height:25vh;overflow:auto;overflow-wrap:anywhere}
