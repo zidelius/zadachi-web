@@ -2712,8 +2712,10 @@ function todayView(){
   var heading=minimum&&!p.next?'Запасной шаг':option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
   out+='<section class="day-plan"'+(until?' data-window-clock="'+clock+'"':'')+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
   out+=nextChoiceNote(p,selected,today);
-  if(canPick)out+=stepPicker(until?null:nowMin,until);
-  else if(fallback||light)out+='<div class="step-picker"><button type="button" data-a="stepWindow" data-v="5" aria-pressed="'+light+'">'+(light?'Сбросить режим «Мало сил»':'Мало сил · запасной шаг')+'</button></div>';
+  var picker='';
+  if(canPick)picker=stepPicker(until?null:nowMin,until);
+  else if(fallback||light)picker='<div class="step-picker"><button type="button" data-a="stepWindow" data-v="5" aria-pressed="'+light+'">'+(light?'Сбросить режим «Мало сил»':'Мало сил · запасной шаг')+'</button></div>';
+  if(!p.next)out+=picker;
   if(p.next){
     var sub=DAYPLAN.firstIncomplete(p.next),n=DAYPLAN.minutes(p.next.estimate_min,1);
     var stepMin=DAYPLAN.stepMinutes?.(sub);
@@ -2723,16 +2725,17 @@ function todayView(){
     var review=p.nextReason==='review',stepAction=sub||review&&!allSteps?'dayStep':'open';
     var quickStep=sub&&sub.id&&!p.future&&steps.filter(function(item){return item.id===sub.id;}).length===1;
     var markStep=quickStep?'<button class="btn" data-a="daySubDone" data-id="'+esc(p.next.id)+'" data-v="'+esc(sub.id)+'" data-rev="'+esc(p.next.action_revision||'')+'" aria-label="Шаг сделан: '+esc(sub.t)+'">Шаг сделан</button>':'';
-    if(p.next.due_time&&!outside)out+='<p class="gh day-time"><b>По плану в '+esc(p.next.due_time.slice(0,5))+'</b></p>';
-    if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
+    var facts=[];
+    if(p.next.due_time&&!outside)facts.push('<b class="day-time">По плану в '+esc(p.next.due_time.slice(0,5))+'</b>');
+    if(urgent)facts.push('<b>'+(due===today?'Срок сегодня':'Срок прошёл: '+fmtDM(due))+'</b>'+(outside?' · Вне плана на сегодня':''));
+    if(DAYPLAN.priority(p.next))facts.push(['','Важно','Очень важно','Срочно'][DAYPLAN.priority(p.next)]);
+    if(steps.length)facts.push('<span role="status">Подзадачи: '+finished+' из '+steps.length+(allSteps?' · Задача ещё открыта':'')+'</span>');
     var check=sub||review&&!allSteps?'':'<button class="chk" data-a="chk" data-id="'+esc(p.next.id)+'" aria-label="Выполнено: '+esc(p.next.title)+'"><span></span></button>';
-    if(goal?.stageIds?.includes(p.next.id))out+='<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>';
     out+='<div class="day-current">'+check+'<p class="day-next"><b>'+esc(sub?sub.t:p.next.title)+'</b>'+(sub?'<span class="muted"> · '+esc(p.next.title)+'</span>':'')+'</p></div>'
-      +(urgent?'<p class="gh"><b>'+(due===today?'Срок сегодня':'Срок прошёл: '+fmtDM(due))+'</b>'+(outside?' · Вне плана на сегодня':'')+'</p>':'')
-      +(DAYPLAN.priority(p.next)?'<p class="gh">'+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(p.next)]+'</p>':'')
-      +(steps.length?'<p class="gh" role="status">Подзадачи: '+finished+' из '+steps.length+(allSteps?' · Задача ещё открыта':'')+'</p>':'')
+      +(facts.length?'<p class="gh day-facts">'+facts.join(' · ')+'</p>':'')
       +'<div class="day-actions">'+markStep+'<button class="'+(quickStep?'btn2':'btn')+'" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review&&!allSteps?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button>'+
       (n===null&&canEstimate(p.next)?'<button class="btn2" data-a="estimateOpen" data-id="'+esc(p.next.id)+'">'+(sub?'Оценить всю задачу':'Оценить время')+'</button>':'')+'</div>';
+    out+=picker;
     if(alternative){
       out+='<div class="day-stage"><p class="gh">Если порядок не важен, по оценке поместится другой шаг этой задачи:</p>'+
         '<button type="button" class="btn2" data-a="dayAlternative" data-id="'+esc(p.next.id)+'" data-v="'+esc(alternative.id)+'" data-rev="'+esc(p.next.action_revision||'')+'">'+
@@ -2760,6 +2763,8 @@ function todayView(){
       if(review&&!allSteps)out+='<p class="gh">'+(n===null?'Есть '+budgetText+' мин. Время дела неизвестно. ':'На всю задачу по твоей оценке нужно '+n+' мин, доступно '+(budgetText??p.capacity)+' мин. ')+(sub?'Время подзадачи неизвестно. Возьмись за неё, если она помещается в это время.':'Если дело не помещается, запиши одно небольшое действие, с которого можно начать.')+' Можно пересмотреть план — срок сам не изменится.</p>';
       else if(!allSteps&&n===null&&(sub||!canEstimate(p.next)))out+='<p class="gh">'+(sub?'Время подзадачи неизвестно.':'Время ещё не оценено. Если дело большое, наметь в карточке один небольшой шаг.')+'</p>';
     }
+    if(focusIds.includes(p.next.id))out+='<button type="button" class="day-goal" data-a="go" data-v="cycle">К цели: '+esc(goal.title)+'</button>'+(window.GROWTH?.intention?.(goal)||'');
+    if(goal?.stageIds?.includes(p.next.id))out+='<p class="gh day-stage">'+esc(goal.stageLabel)+'</p>';
   }else if(p.nextReason==='rest'){
     out+='<p class="day-next">На задачи сегодня нет выделенного времени.</p>'+(p.hasDeadline?'<p class="gh">Задачи со сроком по-прежнему видны ниже.</p>':'');
   }else if(minimum){
