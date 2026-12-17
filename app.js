@@ -1519,28 +1519,61 @@ function habitReturnState(h,goal,plans){
   var missing=sched(h,prior)&&prior>=h.started_on&&habitMarkKnown(h,prior)&&!cnt(h,prior);
   return {prior:missing?prior:null,step:window.MIND?.minimumState?.(goal,h)};
 }
-function resumeHabit(h,goal,detail){
-  var state=habitReturnState(h,goal);
-  if(!state)return '';
-  var step=state.step,small=step?.mark==='small';
-  if(step?.mark&&(!small||!detail))return '';
-  if(!state.prior&&!(detail&&step?.minimum))return '';
-  var intro=state.prior?'За '+esc(fmtDM(state.prior))+' нет отметки привычки. ':'';
-  if(!step?.minimum)return '<p class="habit-resume">'+intro+'Можно продолжить сегодня, не заполняя прошлые дни.</p>';
-  var caption=small?'Сегодня в проверке отмечен минимум: ':intro+'Твой запасной шаг: ';
-  var text='<p class="habit-resume">'+caption+'<b>'+esc(step.minimum)+'</b>.</p>';
-  if(!detail)return text;
-  return '<div class="habit-return" role="group" aria-label="Облегчённый шаг">'+text+
-    '<p class="gh">Только в недельной проверке на этом устройстве. Счётчик привычки не меняется.</p>'+
-    '<button type="button" class="btn2" data-a="habitMinimum" data-id="'+esc(h.id)+'" data-v="'+esc(JSON.stringify(step))+'">'+
-    (small?'Отменить отметку минимума':'Сделал минимум')+'</button></div>';
+function habitPriorText(h,goal,state){
+  if(!state.prior)return '';
+  var prior=window.MIND?.priorObservation?.(goal,h,state.prior);
+  var label={small:'отмечен минимум',rest:'выбран отдых',full:'отмечен обычный шаг'}[prior];
+  return 'За '+esc(fmtDM(state.prior))+(label?' в недельной проверке '+label+'. ':' нет отметки привычки. ');
 }
-function recordHabitMinimum(v,id){
+function resumeHabit(h,goal){
+  var state=habitReturnState(h,goal);
+  if(!state?.prior||state.step?.mark)return '';
+  var intro=habitPriorText(h,goal,state);
+  return '<p class="habit-resume">'+intro+(state.step?.minimum?'Твой запасной шаг: <b>'+esc(state.step.minimum)+'</b>.':
+    'Можно продолжить сегодня, не заполняя прошлые дни.')+'</p>';
+}
+function habitReturnPanel(h){
+  var focus=window.CYCLE?.dayFocus?.(),goals=minimumGoals().filter(function(g){return g.link_habit_ids.includes(h.id);});
+  goals.sort(function(a,b){return Number(b.id===focus?.id)-Number(a.id===focus?.id);});
+  var cards=goals.map(function(g){
+    var state=habitReturnState(h,g),step=state?.step;
+    if(!step)return '';
+    var small=step.mark==='small',rest=step.mark==='rest',full=step.mark==='full';
+    var attrs=' type="button" data-id="'+esc(h.id)+'" data-goal="'+esc(g.id)+'" data-v="'+esc(JSON.stringify(step))+'"';
+    var note=rest?'Сегодня в проверке выбран отдых.':full?'Сегодня в проверке отмечен обычный шаг.':
+      (small?'Сегодня в проверке отмечен минимум: ':habitPriorText(h,g,state))+
+      (!small&&step.cue?'<b>'+esc(step.cue)+'</b> → '+esc(step.action)+'. ':'')+
+      (step.minimum?(small?'':'Твой запасной шаг: ')+'<b>'+esc(step.minimum)+'</b>.':'');
+    return '<div class="habit-return" role="group" aria-label="Недельная проверка · '+esc(g.title)+'">'+
+      '<div class="gh">Недельная проверка · '+esc(g.title)+'</div><p class="habit-resume">'+note+'</p>'+
+      '<p class="gh">Только на этом устройстве. Счётчик и напоминания привычки не изменятся.</p>'+
+      '<div class="growth-actions">'+(!rest&&!full&&step.minimum?'<button class="btn2" data-a="habitMinimum"'+attrs+'>'+
+        (small?'Отменить отметку минимума':'Сделал минимум')+'</button>':'')+
+      (!small&&!full&&window.MIND.changeRest?'<button class="link" data-a="habitRest"'+attrs+'>'+
+        (rest?'Отменить отдых':'Сегодня отдых')+'</button>':'')+'</div></div>';
+  }).join('');
+  return cards||resumeHabit(h,focus);
+}
+function recordHabitMinimum(v,id,el,event){
   var s=UI.sheet;
-  if(s?.type!=='habit'||s.id!==id||habitWeekDay(s,T())!==T()||staleDayAction())return;
-  return applyHabitMinimum(v,findHabit(id),window.CYCLE?.dayFocus?.(),function(){
-    return document.querySelector('#sheet [data-a="habitMinimum"]');
-  });
+  if(s?.type!=='habit'||s.id!==id||habitWeekDay(s,T())!==T()||staleDayAction()||
+     !el?.isConnected||!el.closest('#sheet .habit-return')||event?.detail>1)return;
+  var h=findHabit(id),goal=minimumGoals().find(function(g){return g.id===el.dataset.goal&&g.link_habit_ids.includes(id);});
+  if(!h||!goal){render();toast('Связь с целью изменилась. Проверь привычку.');return;}
+  function focusButton(){
+    return Array.from(document.querySelectorAll('#sheet .habit-return button')).find(function(b){
+      return b.dataset.a===el.dataset.a&&b.dataset.goal===goal.id&&b.dataset.id===id;
+    });
+  }
+  if(el.dataset.a!=='habitRest')return applyHabitMinimum(v,h,goal,focusButton);
+  var step=habitReturnState(h,goal)?.step;
+  try{
+    if(!step||JSON.stringify(step)!==v||!window.MIND?.changeRest?.(goal,h,v)){
+      render();toast('Данные изменились. Проверь запись за сегодня.');return;
+    }
+  }catch(e){toast('Не удалось изменить запись на этом устройстве. Попробуй ещё раз.');return;}
+  render();focusButton()?.focus({preventScroll:true});
+  toast(step.mark?'Отметка отдыха убрана.':'Отдых записан в недельную проверку.');
 }
 function applyHabitMinimum(v,h,goal,focusButton){
   var step=habitReturnState(h,goal)?.step;
@@ -3121,6 +3154,9 @@ function pendingMinimum(h,goals,today){
   return goals.map(function(g){
     if(!g.link_habit_ids.includes(h.id))return '';
     var step=habitReturnState(h,g)?.step;
+    if(!today&&step?.mark==='rest')return '<div class="habit-minimum"><div class="growth-note">Недельная проверка · '+esc(g.title)+'</div>'+
+      '<span>На сегодня выбран отдых. Счётчик ведётся отдельно.</span>'+
+      '<button class="link" data-a="habOpen" data-id="'+esc(h.id)+'">К записи об отдыхе</button></div>';
     if(!step?.minimum||step.mark&&step.mark!=='small')return '';
     var small=step.mark==='small',label=small?'Отменить минимум':'Сделал минимум';
     return '<div class="habit-minimum" role="group" aria-label="Запасной шаг · '+esc(g.title)+'">'+
@@ -4909,7 +4945,7 @@ function habitDetail(hb,s){
   for(var i=0;i<7;i++){var k=addDays(mon,i),cell=habitCell(hb,k);h+='<div><small>'+WD[i]+'</small><button class="'+cell.cls+(cell.cls.indexOf('outside')>=0?' skip':'')+(k===t?' t':'')+'"'+(k===base?' aria-current="date"':'')+' data-a="habDay" data-id="'+hb.id+'" data-v="'+k+'"'+(habitCellEditable(hb,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(k)+' · '+cell.label)+'"><span>'+fromKey(k).getDate()+'</span><small aria-hidden="true">'+cell.mark+'</small></button></div>';}
   h+='</div></div>';
   if(base!==t)h+='<div class="habit-week-info"><span role="status">'+esc(fmtDM(base))+' · '+esc(habitCell(hb,base).label)+'</span><button class="btn2" data-a="hwk" data-v="today">Сегодня</button></div>';
-  if(base===t)h+=resumeHabit(hb,window.CYCLE?.dayFocus?.(),true);
+  if(base===t)h+=habitReturnPanel(hb);
   h+=goalOriginView('habit',hb);
   if(ev.days){
     var observed=ev.unknown&&!ev.marked&&!ev.unrecorded?'—':String(ev.marked);
@@ -6827,7 +6863,7 @@ var A={
     var s=UI.sheet,warning=document.getElementById('habit-draft-warning');
     if(s?.type==='habit-edit'&&!s.id&&!taskSaving.has(s)&&warning&&!warning.hidden)closeSheet();
   },
-  habitMinimum:recordHabitMinimum,
+  habitMinimum:recordHabitMinimum,habitRest:recordHabitMinimum,
   habOpen:function(v,id){UI.sheet={type:'habit',id:id,off:0};renderSheet(true);},
   habTap:async function(v,id){var h=findHabit(id),t=T();if(!h)return;if(h.paused||h.finished||h.started_on&&t<h.started_on||!sched(h,t)||!habitMarkKnown(h,t)){A.habOpen(v,id);return;}
     var c=cnt(h,t);
