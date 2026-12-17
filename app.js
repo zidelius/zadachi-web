@@ -351,6 +351,7 @@ function watchDayBoundary(){
   refreshVisibleDay();
   var change=document.querySelector('.day-plan[data-next-time]')?.dataset.nextTime;
   if(change&&change<=nowHM())render();
+  refreshHabitForecast();window.CYCLESTART?.refreshTiming?.();
   // Use local calendar midnight (not 24 hours), also recheck clock/zone changes.
   var now=new Date(),next=fromKey(addDays(keyOf(now),1)).getTime();
   dayBoundaryTimer=setTimeout(watchDayBoundary,Math.max(1,Math.min(60000,next-now.getTime()+25)));
@@ -3682,6 +3683,60 @@ function reminderTimes(values){
 function hasMedicalSchedule(id){
   return !!id&&window.WELL?.plans?.().some(function(p){return p.habit_id===id&&p.kind==='med';});
 }
+// Preview scheduled times, not delivery. Match push habitSlots: a repeat starts
+// at the earliest base time and cannot replace a fixed slot covered by a mark.
+function habitForecast(h,times){
+  if(!times.length||h.finished||h.paused)return '';
+  var plan=h.id&&window.WELL?.plans?.().find(function(p){return p.habit_id===h.id;});
+  if(plan?.kind==='med')return '';
+  var today=T(),clock=nowHM(),start=today,scheduled=reminderTimes(times).filter(function(v){return /^([01]\d|2[0-3]):[0-5]\d$/.test(v);});
+  if(!scheduled.length)return '';
+  [h.started_on,plan?.start_day].forEach(function(d){if(asDay(d)&&d>start)start=d;});
+  var slots=new Map(),interval=Number(h.remind_every);
+  scheduled.forEach(function(time,i){slots.set(time,i);});
+  if(Number.isInteger(interval)&&interval>0&&plan?.kind!=='nudge'){
+    var base=+scheduled[0].slice(0,2)*60+Number(scheduled[0].slice(3));
+    for(var m=base+interval;m<1440;m+=interval){
+      var at=pad(Math.floor(m/60))+':'+pad(m%60);
+      if(!slots.has(at))slots.set(at,-1);
+    }
+  }
+  var allowed=Array.from(slots.keys()).filter(function(time){return !quietMinute(time);}).sort();
+  if(!allowed.length)return 'Нет сигналов вне тихих часов.';
+  for(var i=0;i<=7;i++){
+    var day=addDays(start,i);
+    if(plan?.end_day&&day>plan.end_day)break;
+    if(!sched(h,day))continue;
+    var current=h.id&&day===today;
+    if(current&&!habitMarkKnown(h,day))return 'Отметки за сегодня не загружены. Ближайшее время пока неизвестно.';
+    var count=current?observedHabitCount(h,day):0;
+    if(count>=tgt(h))continue;
+    var next=allowed.find(function(time){
+      return !(day===today&&time<=clock)&&(slots.get(time)<0||count<=slots.get(time));
+    });
+    if(next)return 'По расписанию: '+dayWord(day).toLocaleLowerCase('ru')+' в '+next+(slots.get(next)<0?' · повтор':'')+', если план не выполнен.';
+  }
+  return 'В оставшиеся дни плана сигналов нет.';
+}
+function habitScheduleText(d,editing){
+  var saved=editing&&d.id?findHabit(d.id):null;
+  if(editing&&d.id&&!saved)return '';
+  var value=editing?Object.assign({},saved||{},d,{days:d.dmode==='wk'?[0,1,2,3,4]:d.dmode==='all'?[]:d.days}):d;
+  if(hasMedicalSchedule(d.id))return '';
+  if(editing&&d.dmode==='pick'&&!d.days.length)return 'Выбери дни для расчёта расписания.';
+  return habitForecast(value,editing?d.times||[]:[d.remind].concat(d.remind_at||[]).filter(Boolean));
+}
+function habitScheduleHint(d,editing){
+  var text=habitScheduleText(d,editing);
+  return text?'<p class="gh" id="habit-schedule-hint" role="status">'+esc(text)+'</p>':'';
+}
+function refreshHabitForecast(){
+  var el=document.getElementById('habit-schedule-hint'),s=UI.sheet;
+  if(!el||!s||!['habit','habit-edit'].includes(s.type))return;
+  var editing=s.type==='habit-edit',d=editing?s:findHabit(s.id);
+  var text=d?habitScheduleText(d,editing):'';
+  if(el.textContent!==text)el.textContent=text;
+}
 function habitQuietHint(id,times,editing){
   if(hasMedicalSchedule(id))return '';
   var quiet=times.filter(quietMinute);if(!quiet.length)return '';
@@ -3700,7 +3755,7 @@ function habitForm(d){
   if(d.dmode==='pick')h+=wdChips(d.days,'hday','Какие дни');
   var ht=reminderTimes(d.times||[]),pre=['08:00','09:00','12:00','15:00','20:00','21:00'];
   h+='<div><div class="gl">Напоминать в</div><div class="chips">'+pre.concat(ht.filter(function(x){return pre.indexOf(x)<0;})).sort().map(function(x){var on=ht.indexOf(x)>=0;return '<button class="chip'+(on?' on':'')+'" data-a="htime" data-v="'+esc(x)+'" aria-pressed="'+on+'">'+esc(x)+'</button>';}).join('')+timeField('h_add','','своё: 7:30')+'</div><div class="gh">'+(ht.length?'Можно выбрать несколько времён. После выполнения плана на день следующие сигналы не придут.':'Без напоминаний, пока не выберешь время.')+'</div></div>';
-  h+=habitQuietHint(d.id,ht,true);
+  h+=habitQuietHint(d.id,ht,true)+(ht.length?habitScheduleHint(d,true):'');
   if(ht.length)h+=chips('Повторять, пока не отмечу',[0,15,30,60,120].map(function(x){return[x,x?(x<60?x+' мин':(x/60)+' ч'):'Нет'];}),+d.remind_every||0,'remind_every','Интервал отсчитывается от первого выбранного времени до выполнения плана на день.',customChip('remind_every',+d.remind_every||0,[0,15,30,60,120],'мин'));
   return h;
 }
@@ -3739,7 +3794,7 @@ function habitDetail(hb,s){
       '<div class="stats"><div><b>'+observed+'</b><small>Дней с отметками</small></div><div><b>'+amount+'</b><small>Действий записано</small></div><div><b>'+ev.unknown+'</b><small>Дней с неполными данными</small></div></div>';
   }else h+='<p class="hint">В выбранной неделе пока нет завершённых дней с начала привычки.</p>';
   h+='<div class="fields"><div class="fr">'+I('bell')+'<span>Напоминание</span><b style="font-weight:500">'+(times.length?esc(times.join(', '))+(hb.remind_every?' · повтор от '+esc(times[0])+' каждые '+esc(hb.remind_every)+' мин':''):'нет')+'</b></div><div class="fr">'+I('cal')+'<span>Дни</span><b style="font-weight:500">'+daysText(hb)+'</b></div><div class="fr">'+I('star')+'<span>В день</span><b style="font-weight:500">'+tgt(hb)+' '+plural(tgt(hb),'раз','раза','раз')+'</b></div></div>';
-  return h+(hb.finished?'':habitQuietHint(hb.id,times));
+  return h+(hb.finished?'':habitQuietHint(hb.id,times)+habitScheduleHint(hb,false));
 }
 function listForm(d){
   var h=FORMUI.line('class="fld" id="d-lname" placeholder="Название списка" aria-label="Название списка"',d.name);
@@ -5445,7 +5500,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
     var tasks=myTasks().filter(function(t){return (day===today||t.due_date===day||t.deadline_date===day)&&!hiddenTask(t);});
     return DAYPLAN.build(tasks,day,dayLimits(day));
   },
-  setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
+  habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});
