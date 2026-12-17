@@ -1733,7 +1733,7 @@
   }
   var periodGoal=null,periodLimit=6,periodFilter='',periodDay='';
   function resetPeriodGoals(){
-    periodGoal=null;periodLimit=6;periodFilter='';periodDay='';
+    periodGoal=null;periodLimit=6;periodFilter='';periodDay='';stepReviewOpen=false;stepReviewLimit=5;stepHistory.clear();stepScope='';
   }
   function periodName(){return period==='day'?'сегодня':period==='week'?'неделю':'месяц';}
   // This token stays in site-nav memory; no goal identifier is written to browser history.
@@ -2114,6 +2114,100 @@
     if(totals.full)list.push('обычный шаг: '+totals.full);
     return ' · Проверка по дням — '+list.join(', ');
   }
+  var stepReviewOpen=false,stepReviewLimit=5,stepHistory=new Map(),stepScope='';
+  function stepProgressRows(start){
+    var today=T(),rows=[],seen=new Set(),logs=new Map();
+    X.D.tasks.concat(X.D.archivedTasks||[]).forEach(function(t){
+      if(!t?.id||seen.has(t.id))return;
+      seen.add(t.id);
+      if(!Array.isArray(t.subs)||!t.subs.length||!X.personalStepTask?.(t))return;
+      var counts=new Map();
+      t.subs.forEach(function(s){if(s?.id)counts.set(s.id,(counts.get(s.id)||0)+1);});
+      var steps=t.subs.filter(function(s){return s?.id&&counts.get(s.id)===1&&String(s.t||'').trim();});
+      if(!steps.length||steps.length!==t.subs.length)return;
+      var done=steps.filter(function(s){return s.done===true;});
+      var marked=done.filter(function(s){
+        return typeof s.done_day==='string'&&realDay(s.done_day)&&s.done_day>=start&&s.done_day<=today;
+      }).sort(function(a,b){return b.done_day.localeCompare(a.done_day);});
+      // A scheduled day is not evidence that an older checkbox was ticked that day.
+      if(!marked.length&&(t.done||period!=='day'||t.due_date!==today||!done.length))return;
+      rows.push({task:t,marked:marked,done:done.length,total:steps.length,next:t.done?null:DAYPLAN.firstIncomplete(t),closedDay:null,day:marked[0]?.done_day||''});
+      if(t.done&&t.done_at)logs.set(t.id,rows[rows.length-1]);
+    });
+    if(logs.size)X.D.log.forEach(function(l){
+      var row=logs.get(l.task_id);
+      if(!row||l.user_id!==X.ME||l.task_done_at!==row.task.done_at||!realDay(l.day)||l.day>today)return;
+      if(row.closedDay&&row.closedDay!==l.day){row.closedDay=null;logs.delete(l.task_id);}
+      else row.closedDay=l.day;
+    });
+    return rows.sort(function(a,b){return b.day.localeCompare(a.day)||Number(!a.next)-Number(!b.next);});
+  }
+  function markedHistory(r){
+    if(!r.marked.length)return '<p class="gh">Нет датированных отметок за сегодня.</p>';
+    var id=r.task.id,open=stepHistory.has(id),limit=open?stepHistory.get(id):1;
+    var groups=new Map();
+    r.marked.slice(0,limit).forEach(function(s){
+      if(!groups.has(s.done_day))groups.set(s.done_day,[]);
+      groups.get(s.done_day).push(s);
+    });
+    var h='<p>За период: '+r.marked.length+' · '+E(X.fmtDM(r.day))+' · '+E(r.marked[0].t)+'</p>';
+    if(r.marked.length===1)return h;
+    var toggle='<button type="button" class="link" data-a="grStepHistory" data-v="'+E(id)+'" aria-expanded="'+open+'">'+
+      (open?'Свернуть отметки':'Все отметки · '+r.marked.length)+'</button>';
+    if(!open)return h+toggle;
+    return toggle+'<div data-marked-steps>'+Array.from(groups,function(pair){
+      var day=pair[0],items=pair[1];
+      return '<div class="gh"><b>'+E(X.fmtDM(day))+'</b><ul>'+items.map(function(s){
+        return '<li>'+E(s.t)+'</li>';
+      }).join('')+'</ul>'+button('grCheckinEdit','К итогу за '+E(X.fmtDM(day)),day,'link')+'</div>';
+    }).join('')+(limit<r.marked.length?button('grStepHistoryMore','Ещё '+Math.min(5,r.marked.length-limit),id,'link'):'')+'</div>';
+  }
+  function changeStepHistory(id,el,more){
+    if(!stepReviewOpen||G.saving||!el?.isConnected||!el.closest('[data-step-progress]'))return;
+    var row=stepProgressRows(periodStart(T())).find(function(r){return r.task.id===id;});
+    if(!row||row.marked.length<2){stepHistory.delete(id);X.render();return;}
+    var start=stepHistory.get(id);
+    if(more&&start)stepHistory.set(id,start+5);
+    else if(start)stepHistory.delete(id);
+    else stepHistory.set(id,5);
+    X.render();
+    var box=Array.from(document.querySelectorAll('[data-progress-task]')).find(function(b){return b.dataset.progressTask===id;});
+    var target=more&&box?.querySelectorAll('[data-marked-steps] li')[start];
+    if(target){target.tabIndex=-1;target.scrollIntoView?.({block:'nearest'});}
+    (target||box?.querySelector('[data-a="grStepHistory"]'))?.focus({preventScroll:true});
+  }
+  function stepProgressPanel(start){
+    var rows=stepProgressRows(start);
+    if(!rows.length)return '';
+    var count=rows.reduce(function(n,r){return n+r.marked.length;},0);
+    var closed=rows.filter(function(r){return r.task.done;});
+    var label=count?'Шаги за '+periodName()+(closed.length?' в личных задачах':' в открытых задачах')+' · '+count:'В работе · '+rows.length;
+    var top='<div data-step-progress><button type="button" class="link" data-a="grStepsToggle" aria-expanded="'+stepReviewOpen+'">'+label+'</button>';
+    if(!stepReviewOpen)return top+'</div>';
+    var ready=rows.filter(function(r){return !r.task.done&&!r.next;});
+    var active=rows.filter(function(r){return !!r.next;});
+    var groups={ready:ready,closed:closed,active:active};
+    if(!groups[stepScope]?.length||groups[stepScope].length===rows.length)stepScope='';
+    function chip(key,title){
+      var n=groups[key].length,chosen=stepScope===key;
+      return n&&n<rows.length?'<button class="fchip" type="button" data-a="grStepsReady" data-v="'+key+'" aria-pressed="'+chosen+'">'+
+        (chosen?'✓ ':'')+title+' · '+n+'</button>':'';
+    }
+    var filter=chip('ready','Проверить результат')+chip('closed','Завершены')+(closed.length?chip('active','В работе'):'');
+    if(stepScope)rows=groups[stepScope];
+    var links=new Map();
+    activeGoals().forEach(function(g){taskIds(g,!!closed.length).forEach(function(id){if(!links.has(id))links.set(id,g.title);});});
+    return top+'<p class="growth-note">Личные задачи без повторов. Считаем отметки по их датам, а не по дате закрытия задачи. Общий прогресс может включать более ранние шаги.</p>'+filter+
+      rows.slice(0,stepReviewLimit).map(function(r){
+        var t=r.task,goal=links.get(t.id);
+        return '<div class="growth-card" data-progress-task="'+E(t.id)+'"><b>'+E(t.title)+'</b>'+
+          (goal?'<p class="gh">Цель: '+E(goal)+'</p>':'')+
+          '<p>Всего выполнено: '+r.done+' из '+r.total+'</p>'+
+          markedHistory(r)+
+          (t.done?'<p>Задача завершена'+(r.closedDay?' · '+E(X.fmtDM(r.closedDay)):'')+(t.archived_at?' · в архиве':'')+'</p>':r.next?'<p>Дальше: '+E(r.next.t)+(DAYPLAN.stepMinutes?.(r.next)?' · '+r.next.estimate_min+' мин':'')+'</p>':'<p>Все шаги отмечены. Проверь результат задачи.</p>')+
+          button('grProgressTask',t.archived_at?'Посмотреть в архиве':t.done?'Открыть задачу':r.next?'К следующему шагу':'Проверить результат',t.id)+'</div>';
+      }).join('')+(rows.length>stepReviewLimit?button('grStepsMore','Ещё '+Math.min(5,rows.length-stepReviewLimit),null,'link'):'')+'</div>';
+  }
   function periodFacts(r,source){
     var today=T(),partial=!X.historyKnown('marks',r.start),days=new Set(),habits=[],local=periodDecisions(r.start,today,source);
     X.D.habits.forEach(function(h){
@@ -2145,7 +2239,7 @@
       if(p.capacity!==null&&known>p.capacity)load+=' Не хватает минимум '+(known-p.capacity)+' мин.';
     }
     return '<section class="growth-card"><h2>Регулярность и нагрузка</h2><p>'+note+'</p>'+
-      local.html+habitReviewPanel(habits)+
+      local.html+habitReviewPanel(habits)+stepProgressPanel(r.start)+
       '<p>'+load+'</p><div class="growth-note">Оценки открытых дел и подошедших сроков — не затраченное время.</div>'+(X.reviewPlanActions?.(p)||'')+'</section>';
   }
   var decisionLink=null,completedSteps=new Map();
@@ -3266,6 +3360,33 @@
       if(UI.tab!=='review')return;
       var start=periodLimit;periodLimit+=6;X.render();
       document.querySelectorAll('.period-goals li > [data-a="grPeriodGoal"]')[start]?.focus({preventScroll:true});
+    },
+    grStepHistory:function(id,key,el){changeStepHistory(id,el,false);},
+    grStepHistoryMore:function(id,key,el){changeStepHistory(id,el,true);},
+    grStepsReady:function(v,key,el){
+      if(!stepReviewOpen||!el?.isConnected||!el.closest('[data-step-progress]'))return;
+      if(!['active','ready','closed'].includes(v))return;
+      stepScope=stepScope===v?'':v;X.render();
+      document.querySelector('[data-a="grStepsReady"][data-v="'+v+'"]')?.focus({preventScroll:true});
+    },
+    grStepsToggle:function(){
+      stepReviewOpen=!stepReviewOpen;X.render();
+      document.querySelector('[data-a="grStepsToggle"]')?.focus({preventScroll:true});
+    },
+    grStepsMore:function(){
+      if(!stepReviewOpen)return;
+      var start=stepReviewLimit;stepReviewLimit+=5;X.render();
+      var el=document.querySelectorAll('[data-a="grProgressTask"]')[start];
+      el?.focus({preventScroll:true});el?.scrollIntoView?.({block:'nearest'});
+    },
+    grProgressTask:function(id,key,el){
+      if(!stepReviewOpen||!el?.isConnected||!el.closest('[data-step-progress]'))return;
+      var row=stepProgressRows(periodStart(T())).find(function(r){return r.task.id===id;});
+      if(!row){X.render();return;}
+      if(row.task.archived_at)return A.archiveInspect(id);
+      if(!row.next)return A.grOpenTask(id);
+      if(!X.wide||X.wide())A.go('tasks');
+      A.dayStep(null,id);
     },
     grPeriod:function(v){if(['day','week','month'].includes(v)){if(period!==v){resetDays();resetPeriodGoals();}period=v;X.render();}},
     grOpen:function(){A.go('growth');},grTab:function(v){if(['goals','skills','checkin','review'].indexOf(v)>=0){leaveJournalStep();periodGoal=null;UI.tab=v;if(v==='checkin'&&!UI.checkin)checkinFor(T());X.render();}},
