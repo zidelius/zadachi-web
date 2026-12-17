@@ -306,9 +306,10 @@
     return options.length?stageAction({open:options}):null;
   }
   function actionTiming(t){
-    var minutes=DAYPLAN.minutes(t.estimate_min,1);
+    var minutes=DAYPLAN.minutes(t.estimate_min,1),step=DAYPLAN.stepMinutes?.(DAYPLAN.firstIncomplete(t));
     var plan=t.due_date?'План: '+X.dayWord(t.due_date)+(t.due_time?' в '+t.due_time.slice(0,5):''):'Без даты плана';
-    return plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+(minutes?' · '+minutes+' мин':'');
+    return plan+(t.deadline_date?' · Срок: '+X.dayWord(t.deadline_date):'')+
+      (step?' · шаг: '+step+' мин':'')+(minutes?(step?' · вся задача: ':' · ')+minutes+' мин':'');
   }
   function choiceContext(id){
     if(!sameGrowthUser(X.ME)||G.saving||UI.tab!=='goals')return;

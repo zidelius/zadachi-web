@@ -28,6 +28,14 @@
   function firstIncomplete(t){
     return (t.subs||[]).find(function(s){return !s.done&&String(s.t||'').trim();})||null;
   }
+  // A step can fit now without the entire task fitting. Workload and appointments
+  // always use the task estimate, never the sum of steps.
+  function stepMinutes(step){
+    return typeof step?.estimate_min==='number'?minutes(step.estimate_min,1):null;
+  }
+  function actionMinutes(t){
+    return stepMinutes(firstIncomplete(t))??minutes(t.estimate_min,1);
+  }
   // A missing duration establishes a start only, never an assumed meeting length.
   function toMinutes(s){return Number(s.slice(0,2))*60+Number(s.slice(3,5));}
   function firstOverlap(planned,now){
@@ -103,14 +111,14 @@
     var constrained=windowMin!==null||gap!==null;
     var preferred=next;
     if(capacity===0){next=null;nextReason='rest';}
-    else if(next&&!future(next)&&budget!==null&&(minutes(next.estimate_min,1)>budget||constrained&&minutes(next.estimate_min,1)===null)){
+    else if(next&&!future(next)&&budget!==null&&(actionMinutes(next)>budget||constrained&&actionMinutes(next)===null)){
       // Do not suggest a smaller optional task in place of a hard deadline.
       // If nothing has a known fit, an unestimated step is possible, not a promise.
-      var smaller=chosen||deadline||appointed?null:(ready.find(function(t){var n=minutes(t.estimate_min,1);return n!==null&&n<=budget;})
-        ||ready.find(function(t){return minutes(t.estimate_min,1)===null;}));
+      var smaller=chosen||deadline||appointed?null:(ready.find(function(t){var n=actionMinutes(t);return n!==null&&n<=budget;})
+        ||ready.find(function(t){return actionMinutes(t)===null;}));
       if(smaller) {
         next=smaller;
-        if(constrained&&minutes(next.estimate_min,1)===null)nextReason='review';
+        if(constrained&&actionMinutes(next)===null)nextReason='review';
       }
       else nextReason='review';
     }
@@ -118,8 +126,8 @@
     // Refresh only when the chosen task stops fitting or the displayed budget changes.
     var refreshIn=gap;
     if(gap!==null&&next&&!future(next)){
-      var estimate=minutes(next.estimate_min,1);
-      if(nextReason==='review'||windowMin!==null)refreshIn=Math.max(1,gap-budget+1);
+      var estimate=actionMinutes(next);
+      if(nextReason==='review'||windowMin!==null||stepMinutes(firstIncomplete(next))!==null)refreshIn=Math.max(1,gap-budget+1);
       else if(estimate!==null)refreshIn=Math.min(gap,Math.max(1,gap-estimate+1));
     }
     if(appointed&&(!deadline||chosen))refreshIn=Math.min(refreshIn??MAX_DAY,remaining(appointed));
@@ -127,7 +135,7 @@
     if(overlap)refreshIn=Math.min(refreshIn??MAX_DAY,overlap.until-toMinutes(clock));
     var at=refreshIn===null?null:toMinutes(clock)+refreshIn;
     var refreshAt=at===null||at>=MAX_DAY?null:String(Math.floor(at/60)).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
-    return {alsoDue:next&&alsoDue||null,alsoNow:next&&alsoNow||null,overlap:overlap,pickedToFit:!!next&&next!==preferred&&minutes(next.estimate_min,1)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
+    return {alsoDue:next&&alsoDue||null,alsoNow:next&&alsoNow||null,overlap:overlap,pickedToFit:!!next&&next!==preferred&&actionMinutes(next)!==null,laterDeadline:laterDeadline,refreshAt:refreshAt,timeBound:!!timeBound,upcoming:later[0]||null,future:!!next&&future(next),planned:planned,deadlines:deadlines,carry:carry,next:next,nextReason:nextReason,hasDeadline:due.length>0,
       done:tasks.filter(function(t){return t.done&&t.due_date===day;}).sort(rank),
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
@@ -187,5 +195,5 @@
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {manualChoice:true,minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
+  return {manualChoice:true,stepMinutes:stepMinutes,actionMinutes:actionMinutes,minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
 });
