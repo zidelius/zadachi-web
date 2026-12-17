@@ -67,7 +67,7 @@
       else if(t.deadline_date&&(day===today?t.deadline_date<=today:
         t.deadline_date===day&&(!t.due_date||t.due_date<today||t.due_date>day)))outside.push(t);
     });
-    return {plan:workload(planned,limits),outside:workload(outside,null)};
+    return {plan:workload(planned,limits),outside:workload(outside,null),outsideRows:outside};
   }
   function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
