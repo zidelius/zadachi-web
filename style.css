@@ -1036,9 +1036,11 @@ button[aria-busy="true"]{cursor:progress}
 .cycle-presets{display:flex;gap:6px;max-width:100%;min-width:0;overflow-x:auto;padding-bottom:6px}
 .cycle-presets .chip{flex:none;min-height:44px}
 .cycle-start-fields{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
-.cycle-start-fields label{display:grid;gap:5px;align-content:start;min-width:0}
+.cycle-start-fields label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;align-content:start;min-width:0}
 .cycle-start-fields span{font-size:13px;color:var(--muted)}
-.cycle-start-fields .fld{width:100%;min-width:0}
+.cycle-start-fields .fld,.cycle-advanced .fld{box-sizing:border-box;width:100%;min-width:0}
+#cycle-timing{margin:.5rem 0;overflow-wrap:anywhere;line-height:1.45}
+#cycle-timing b{color:var(--warn)}
 .cycle-week ol{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .cycle-day{font-size:11px;min-width:0;min-height:60px;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--surf);display:flex;flex-direction:column;gap:3px;line-height:1.25;color:var(--muted);overflow-wrap:anywhere}
 .cycle-day time{color:var(--ink);font-size:14px;font-weight:600}

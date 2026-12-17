@@ -75,12 +75,50 @@
     X.toast(ready?'Цикл начат. Обзор — '+X.fmtDM(review)+'.':'Цикл сохранён. Обнови список целей, чтобы увидеть его.');
   }
   function launch(g){return '<button class="'+(g?'btn2':'btn')+'" id="cycle-start-open" type="button" data-a="cycleStartOpen">'+(draft?.pending?'Продолжить сохранение':g?'Создать новый цикл':'Настроить неделю без ИИ')+'</button>';}
+  function timing(){
+    var days=rhythms[draft.rhythm]?.[1],at=draft.remind;
+    if(!days||!at||!X.habitForecast||draft.pending)return '';
+    var quiet=X.quietMinute(at),end=X.SET.quiet?.to;
+    if(quiet){
+      var suggestion=/^([01]\d|2[0-3]):[0-5]\d$/.test(end)&&!X.quietMinute(end);
+      return '<b>Тихие часы: в '+E(at)+' уведомления не будет.</b>'+
+        (suggestion?'<div class="cycle-actions"><button type="button" class="btn2" data-a="cycleAfterQuiet" data-v="'+E(end)+'" data-old="'+E(at)+'">Выбрать '+E(end)+' · конец тихих часов</button></div>':'');
+    }
+    return E(X.habitForecast({days:days,target:1},[at]));
+  }
+  function refreshTiming(){
+    var el=document.getElementById('cycle-timing');
+    if(!el||!draft||owner!==X.ME)return;
+    var html=timing();
+    if(el._timing!==html){el.innerHTML=html;el._timing=html;}
+    el.hidden=!html;
+  }
+  function changeTime(form,value){
+    var field=form.querySelector('#cycle-start-remind');
+    field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.focus({preventScroll:true});
+  }
+  A.cycleAfterQuiet=function(end,id,el){
+    var form=el?.form,old=el?.dataset.old,user=X.ME,current=draft;
+    if(!form?.isConnected||!current||owner!==user||saving||current.pending)return;
+    if(current.remind!==old||!X.quietMinute(old)||end!==X.SET.quiet?.to||X.quietMinute(end)){
+      refreshTiming();X.toast('Время изменилось. Проверь расписание.');return;
+    }
+    changeTime(form,end);
+    X.toast('В черновике выбрано '+end+'.',function(){
+      if(user!==X.ME||current!==draft||saving||draft.pending||current.remind!==end||!sameDraft())return;
+      var active=document.getElementById('cycle-start');
+      if(active?.querySelector('#cycle-start-remind'))changeTime(active,old);
+      else{current.remind=old;persist();}
+    });
+  };
   function starter(g){
     sync();
     if(!open)return g?'<div class="cycle-start-closed">'+launch(g)+'</div>':'';
     if(draft.pending?.localOnly)return localPanel();
     var pinned=window.GROWTH?.pinnedAreas?.()||[];
     var keys=Object.keys(presets).sort(function(a,b){return Number(pinned.includes(presets[b][0]))-Number(pinned.includes(presets[a][0]));});
+    var forecast=timing();
     var lock=saving||draft.pending,dis=lock?' disabled':'',note=draft.pending?(draft.pending.habitId?'Привычка сохранена. Повтор завершит связь с целью без дубля.':'Сохранение уже началось. Повтор использует тот же черновик.'):'Будут созданы цель на неделю и связанная привычка. Время напоминания можно оставить пустым.';
     return '<form class="cycle-starter" id="cycle-start" aria-labelledby="cycle-start-title"><div class="cycle-starter-head"><div><div class="cycle-index">БЫСТРЫЙ СТАРТ</div><h2 id="cycle-start-title" tabindex="-1">Одна цель на неделю</h2></div><button type="button" class="btn2" data-a="cycleStartClose"'+(saving?' disabled':'')+'>Свернуть</button></div>'+
       '<div class="cycle-presets" aria-label="Примеры">'+keys.map(function(k){return '<button type="button" data-a="cyclePreset" data-v="'+k+'" class="chip"'+dis+'>'+E(presets[k][0])+'</button>';}).join('')+'</div>'+
@@ -88,10 +126,11 @@
       '<label for="cycle-start-domain"><span>Направление</span><select id="cycle-start-domain" name="cycle-start-domain" class="fld"'+dis+'>'+keys.map(function(k){return '<option value="'+k+'"'+(k===draft.domain?' selected':'')+'>'+E(presets[k][0])+'</option>';}).join('')+'</select></label></div>'+
       '<details class="cycle-advanced"'+(draft.remind||draft.rhythm!=='daily'?' open':'')+'><summary>Дни, напоминание и запасной шаг · '+E((rhythms[draft.rhythm]||rhythms.daily)[0])+(draft.remind?' · '+E(draft.remind):'')+'</summary><div class="cycle-start-fields">'+
       '<label for="cycle-start-rhythm"><span>Дни</span><select id="cycle-start-rhythm" name="cycle-start-rhythm" class="fld"'+dis+'>'+Object.keys(rhythms).map(function(k){return '<option value="'+k+'"'+(k===draft.rhythm?' selected':'')+'>'+E(rhythms[k][0])+'</option>';}).join('')+'</select></label>'+
-      '<label for="cycle-start-remind"><span>Напоминание (необязательно)</span><input id="cycle-start-remind" name="cycle-start-remind" class="fld" type="time" value="'+E(draft.remind)+'"'+dis+'></label>'+
+      '<label for="cycle-start-remind"><span>Напоминание (необязательно)</span><input id="cycle-start-remind" name="cycle-start-remind" aria-describedby="cycle-timing" class="fld" type="time" value="'+E(draft.remind)+'"'+dis+'></label>'+
       label('cycle-start-minimum','На трудный день (необязательно)',130,draft.minimum,'Например: одна пробная нота',false,dis)+
       '<label for="cycle-start-expected"><span>Сколько дней ожидаешь сделать любой шаг?</span><input id="cycle-start-expected" name="cycle-start-expected" class="fld" type="number" min="1" max="7" placeholder="Необязательно" value="'+E(draft.expected)+'"'+dis+'></label></div>'+
       '<p class="muted">Сигнал помогает вспомнить: это не уведомление. Если указать сигнал, в «Моём цикле» появится проверка на семь дней. Факты по ней хранятся в этом браузере.</p></details>'+
+      '<div id="cycle-timing" class="muted" role="status"'+(forecast?'':' hidden')+'>'+forecast+'</div>'+
       '<p class="muted">'+E(note)+'</p>'+(error?'<p class="err" role="alert">'+E(error)+'</p>':'')+
       '<div class="cycle-actions"><button class="btn" type="submit"'+(saving?' disabled':'')+'>'+E(saving?'Сохраняю…':draft.pending?'Завершить сохранение':'Запустить неделю')+'</button>'+(draft.pending&&!saving?'<button type="button" class="btn2" data-a="cycleStartCancel">Отказаться от черновика</button>':'')+'</div></form>';
   }
@@ -181,10 +220,10 @@
     sync();var k=e.target.name.slice('cycle-start-'.length);
     if(saving||draft.pending||!['aspiration','goal','habit','cue','minimum','expected','domain','rhythm','remind'].includes(k))return;
     draft[k]=e.target.value;persist();
-    if(k==='rhythm'||k==='remind'){var summary=e.target.form.querySelector('.cycle-advanced summary');if(summary)summary.textContent='Дни, напоминание и запасной шаг · '+(rhythms[draft.rhythm]||rhythms.daily)[0]+(draft.remind?' · '+draft.remind:'');}
+    if(k==='rhythm'||k==='remind'){refreshTiming();var summary=e.target.form.querySelector('.cycle-advanced summary');if(summary)summary.textContent='Дни, напоминание и запасной шаг · '+(rhythms[draft.rhythm]||rhythms.daily)[0]+(draft.remind?' · '+draft.remind:'');}
   }
   document.addEventListener('input',input);
   document.addEventListener('change',input);
   document.addEventListener('submit',function(e){if(e.target.id==='cycle-start'){e.preventDefault();save();}});
-  window.CYCLESTART={view:starter,launch:launch,isOpen:function(){sync();return open;}};
+  window.CYCLESTART={refreshTiming:refreshTiming,view:starter,launch:launch,isOpen:function(){sync();return open;}};
 })();
