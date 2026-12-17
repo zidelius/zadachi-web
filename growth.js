@@ -129,7 +129,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){pauseWatch(running);lastWatch=null;watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;habitReview=newHabitReview();pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -1383,6 +1383,45 @@
     p.deadlines.forEach(function(t){var n=window.DAYPLAN.minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
     return {capacity:p.capacity,rest:p.rest,known:known,unknown:unknown};
   }
+  function newHabitReview(){
+    return {query:'',marked:false,limit:10,filteredLimit:10,rows:[]};
+  }
+  var habitReview=newHabitReview();
+  function habitReviewLimit(){
+    return habitReview.query.trim()||habitReview.marked?'filteredLimit':'limit';
+  }
+  function habitReviewResults(){
+    var state=habitReview,q=state.query.trim();
+    var hits=state.rows.filter(function(row){
+      return (!state.marked||row.marked)&&(!q||DAYPLAN.match({title:row.h.name},q));
+    });
+    if(!hits.length)return '<p role="status" class="growth-note">'+(state.marked?'Среди выбранных привычек нет видимых отметок за период.':'По этому названию ничего не найдено.')+'</p>';
+    var shown=hits.slice(0,state[habitReviewLimit()]),left=hits.length-shown.length;
+    return (state.rows.length>10||state.marked||q?'<p role="status" class="growth-note">Показано '+shown.length+' из '+hits.length+'</p>':'')+
+      '<ul>'+shown.map(function(row){
+        var h=row.h,label=E(h.name)+' · '+row.info;
+        return '<li tabindex="-1">'+(h.finished?label:'<button type="button" class="day-goal" data-a="habOpen" data-id="'+E(h.id)+'">'+label+'</button>')+'</li>';
+      }).join('')+'</ul>'+(left?button('grHabitMore','Ещё '+Math.min(left,10)):'');
+  }
+  function habitReviewPanel(rows){
+    var state=habitReview;state.rows=rows;
+    if(!rows.length&&!state.query&&!state.marked)return '';
+    var controls=rows.length>10||state.query||state.marked;
+    return '<details class="period-habits" data-epoch="'+G.epoch+'"'+(periodHabitsOpen?' open':'')+'><summary>По привычкам · '+rows.length+'</summary>'+
+      (controls?'<label><span class="gl">Найти привычку</span><input type="search" class="fld" autocomplete="off" id="gr-habit-search" value="'+E(state.query)+'"></label>'+
+      '<div class="growth-actions"><button type="button" class="fchip'+(state.marked?' on':'')+'" data-a="grHabitMarked" aria-pressed="'+state.marked+'">С отметками</button>'+
+      '<button type="button" class="link" data-a="grHabitReset"'+(state.marked||state.query?'':' hidden')+'>Сбросить</button></div>':'')+
+      '<div id="gr-habit-results">'+habitReviewResults()+'</div><p class="growth-note">Считаются дни с записями. Отсутствие отметки не означает пропуск.</p></details>';
+  }
+  function refreshHabitReview(){
+    var list=document.getElementById('gr-habit-results');
+    if(!list||G.user!==X.ME||UI.tab!=='review')return;
+    var chip=document.querySelector('[data-a="grHabitMarked"]');
+    if(chip){chip.classList.toggle('on',habitReview.marked);chip.setAttribute('aria-pressed',String(habitReview.marked));}
+    var clear=document.querySelector('[data-a="grHabitReset"]');
+    if(clear)clear.hidden=!habitReview.marked&&!habitReview.query;
+    list.innerHTML=habitReviewResults();
+  }
   function periodFacts(r){
     var previous=document.querySelector('.period-habits');
     if(previous&&previous.dataset.epoch===String(G.epoch))periodHabitsOpen=previous.open;
@@ -1398,8 +1437,7 @@
         if(r.start!==today)info+=' · последняя отметка: '+E(X.fmtDM(marked[marked.length-1]));
         if(h.finished)info+=' · в архиве';else if(h.paused)info+=' · на паузе';
       }else if(r.start===today&&!X.sched(h,today))info='Сегодня отдых';
-      var label=E(h.name)+' · '+info;
-      habits.push('<li>'+(h.finished?label:'<button type="button" class="day-goal" data-a="habOpen" data-id="'+E(h.id)+'">'+label+'</button>')+'</li>');
+      habits.push({h:h,info:info,marked:marked.length>0});
     });
     var note=days.size?'Дней с отметками привычек: '+days.size+(partial?' · история неполная':''):
       partial?'История неполная. В загруженных данных отметок нет.':'Нет отметок привычек за период';
@@ -1410,7 +1448,7 @@
         (unknown?' Без оценки: '+unknown+'.':'')+(known>p.capacity?' Не хватает минимум '+(known-p.capacity)+' мин.':'');
     }
     return '<section class="growth-card"><h2>Регулярность и нагрузка</h2><p>'+note+'</p>'+
-      (habits.length?'<details class="period-habits" data-epoch="'+G.epoch+'"'+(periodHabitsOpen?' open':'')+'><summary>По привычкам · '+habits.length+'</summary><ul>'+habits.join('')+'</ul><p class="growth-note">Считаются дни с записями. Отсутствие отметки не означает пропуск.</p></details>':'')+
+      habitReviewPanel(habits)+
       '<p>'+load+'</p><div class="growth-note">Оценки открытых дел и подошедших сроков — не затраченное время.</div></section>';
   }
   var decisionLink=null;
@@ -2052,6 +2090,20 @@
       periodChanged=!periodChanged;periodPast=false;periodLimit=6;X.render();
       document.querySelector('[data-a="grOnlyChanges"]')?.focus({preventScroll:true});
     },
+    grHabitMore:function(){
+      var key=habitReviewLimit(),start=habitReview[key];habitReview[key]+=10;refreshHabitReview();
+      document.querySelectorAll('#gr-habit-results li')[start]?.focus({preventScroll:true});
+    },
+    grHabitMarked:function(){
+      habitReview.marked=!habitReview.marked;habitReview.filteredLimit=10;
+      refreshHabitReview();
+    },
+    grHabitReset:function(){
+      var input=document.getElementById('gr-habit-search');if(!input)return;
+      input.value=habitReview.query='';habitReview.filteredLimit=10;
+      habitReview.marked=false;refreshHabitReview();
+      input.focus({preventScroll:true});
+    },
     grPeriodMore:function(){
       if(UI.tab!=='review')return;
       var start=periodLimit;periodLimit+=6;X.render();
@@ -2306,6 +2358,7 @@
     if(search&&UI.goal){
       var state=pickerState(UI.goal,search);state.query=e.target.value;state.limit=8;updateLinks(search);return;
     }
+    if(e.target.id==='gr-habit-search'){habitReview.query=e.target.value;habitReview.filteredLimit=10;refreshHabitReview();return;}
     if(e.target.id==='gr-day-search'){daysQuery=e.target.value;daysLimit=6;updateDays();return;}
     if(e.target.id==='gr-target-day'&&periodGoal?.target&&e.target.isConnected&&!G.saving){
       var day=periodGoal.target.day=e.target.value;
