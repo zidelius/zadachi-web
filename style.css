@@ -681,6 +681,9 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .habrow{flex-wrap:wrap;align-items:center;row-gap:10px}
 .habrow>.tb{flex:1 1 210px;min-width:0}
 .habrow .tt{align-items:center}
+.habrow.habit-now>.tb{flex:1 1 8rem;min-height:var(--target)}
+.habit-now>.btn2{flex:none;min-width:5rem;min-height:var(--target)}
+.habit-now .tt{overflow-wrap:anywhere;white-space:normal}
 .habdays{
   display:grid;grid-auto-flow:column;grid-auto-columns:minmax(32px,1fr);gap:4px;
   width:100%;min-width:0;flex:1 1 100%;padding:4px;
