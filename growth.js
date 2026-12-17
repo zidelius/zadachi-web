@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){pauseWatch(running);watches=new WeakMap();resetPeriodGoals();entries.clear();entryReceipt=null;measureDrafts.clear();goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -612,7 +612,7 @@
       return s.owner===X.ME&&s.goal_id===id&&s.day===today?sum+Number(s.minutes):sum;
     },0);
     var recorded=minutes?'<p class="growth-note">Сегодня по цели уже записано: '+minutes+' мин</p>':'';
-    if(!d||d.closed)return recorded+'<div class="growth-actions">'+button('grEntryOpen',d?'Продолжить запись':'Записать практику',id)+'</div>';
+    if(!d||d.closed)return recorded+'<div class="growth-actions">'+button('grEntryOpen',d?(watches.get(d)===running?'Идёт отсчёт · открыть':'Продолжить запись'):'Записать практику',id)+'</div>';
     var kind='entry-'+E(id);
     return recorded+'<form class="growth-form" data-entry-goal="'+E(id)+'">'+
       field(kind,'skill_name','Навык',d.skill_name,{attrs:'required maxlength="120" placeholder="Например, вокал"'})+
@@ -624,7 +624,7 @@
   function entryInput(el){
     var form=el.closest?.('[data-entry-goal]');if(!form)return false;
     var id=form.dataset.entryGoal,d=entries.get(id),key=el.dataset.grField?.split(':')[1];
-    if(d&&!d.closed&&!G.saving&&el.isConnected&&sameGrowthUser(X.ME)&&['skill_name','day','minutes','result'].includes(key))d[key]=el.value;
+    if(d&&!d.closed&&!G.saving&&el.isConnected&&sameGrowthUser(X.ME)&&['skill_name','day','minutes','result'].includes(key)){if(d[key]!==el.value){d[key]=el.value;if(key==='minutes'||key==='day')refreshWatches();}}
     return true;
   }
   function measurePanel(g){
@@ -728,12 +728,87 @@
       '<p class="growth-note growth-wide">Сначала проверь прошлую отправку. Если записи ещё нет, приложение повторит её с теми же данными. После подтверждения можно исправить запись или добавить новое занятие.</p>'+
       '<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Проверяю…':'Проверить и при необходимости повторить')+'</button></div></form>';
   }
+  // Timers belong to drafts, never to rows sent to the server.
+  var watches=new WeakMap(),running=null,watchTick=null;
+  function elapsed(w){
+    var delta=w===running?Date.now()-w.start:0;
+    return delta<0?NaN:w.ms+delta;
+  }
+  function pauseWatch(w){
+    if(w&&running===w){w.ms=elapsed(w);running=null;clearTimeout(watchTick);}
+  }
+  function watchTime(ms){
+    var s=Math.floor(ms/1000);
+    return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+  }
+  function tickWatch(){
+    clearTimeout(watchTick);
+    if(!running)return;
+    watchTick=setTimeout(function(){
+      var el=document.querySelector('[data-running-watch]');
+      if(!el||!running)return;
+      var ms=elapsed(running);
+      if(!Number.isFinite(ms)||ms>=241*60000||running.day!==T()){
+        pauseWatch(running);refreshWatches();return;
+      }
+      el.textContent=watchTime(ms);tickWatch();
+    },1000);
+  }
+  function watchControls(d){
+    var w=watches.get(d),today=d.day===T();
+    if(!w)return today&&!d.minutes?button('grWatch','Засечь время','start','chip'):'';
+    today=today&&w.day===d.day;
+    var ms=elapsed(w),n=Math.floor(ms/60000),ok=Number.isFinite(ms)&&n<=240;
+    if(!today||d.minutes||!ok)pauseWatch(w);
+    var live=w===running;
+    var note=!ok?'Проверь время и укажи минуты вручную.':!today?'Секундомер только для сегодняшнего занятия.':d.minutes?
+      'Оставлены введённые минуты. Для замены очисти поле.':live?'Пауза — вручную. При перезагрузке отсчёт пропадёт.':
+      n?'Учитываются только полные минуты.':'Пока меньше минуты.';
+    return '<strong role="timer"'+(live?' data-running-watch':'')+'>'+(ok?watchTime(ms):'—')+'</strong> '+
+      (live?'Идёт отсчёт':'На паузе')+'<div class="growth-actions">'+
+      (live?button('grWatch','Пауза','pause'):((today&&ok&&!d.minutes?
+        button('grWatch','Продолжить','start')+(n?button('grWatch','Вставить '+n+' мин','use','btn'):''):'')+
+        button('grWatch','Сбросить','reset')))+'</div><div class="growth-note">'+note+'</div>';
+  }
+  function refreshWatches(){
+    document.querySelectorAll('[data-practice-watch]').forEach(function(box){
+      var id=box.closest('[data-entry-goal]')?.dataset.entryGoal,d=id?entries.get(id):UI.practice;
+      if(d)box.innerHTML=watchControls(d);
+    });
+    entries.forEach(function(d,id){
+      if(!d.closed)return;
+      var btn=document.getElementById('goal-card-'+id)?.querySelector('[data-a="grEntryOpen"]');
+      if(btn)btn.textContent=watches.get(d)===running?'Идёт отсчёт · открыть':'Продолжить запись';
+    });
+    tickWatch();
+  }
+  function watchAction(action,unused,el){
+    var form=el?.closest('[data-entry-goal],[data-gr-form="practice"]'),id=form?.dataset.entryGoal;
+    var d=id?entries.get(id):UI.practice,w=watches.get(d);
+    if(!form?.isConnected||!d||d.closed||d.id||G.saving||!sameGrowthUser(X.ME)||visiblePracticePending()||id&&!entryGoal(id))return;
+    var input=form.querySelector('input[type="number"]');
+    if(action==='pause')pauseWatch(w);
+    else if(action==='reset'&&w&&w!==running)watches.delete(d);
+    else if(!d.minutes&&!input.value&&d.day===T()&&(!w||w.day===d.day)){
+      if(action==='start'&&w!==running){
+        if(running){pauseWatch(running);X.toast('Предыдущий секундомер на паузе.');}
+        if(!w){w={ms:0,day:d.day};watches.set(d,w);}
+        w.start=Date.now();running=w;
+      }else if(action==='use'&&w&&w!==running){
+        var n=Math.floor(w.ms/60000);
+        if(!(n>=1&&n<=240))return;
+        input.value=d.minutes=String(n);watches.delete(d);input.focus({preventScroll:true});
+      }
+    }
+    refreshWatches();
+  }
   function practiceDuration(d,kind){
     var input=field(kind||'practice','minutes','Сколько минут занимался',d.minutes,{attrs:'type="number" inputmode="numeric" min="1" max="240" step="1" required'});
     if(d.id)return input;
     var amounts=Array.from(new Set([5,15,30,d.sample?.minutes])).filter(function(n){return Number.isInteger(n)&&n>=1&&n<=240;}).sort(function(a,b){return a-b;});
+    var controls=watchControls(d);if(running&&watches.get(d)===running)tickWatch();
     return '<div>'+input+'<div class="growth-actions practice-minutes" role="group" aria-label="Указать фактические минуты">'+
-      amounts.map(function(n){return button('grPracticeMinutes',n+' мин',n,'chip');}).join('')+'</div></div>';
+      amounts.map(function(n){return button('grPracticeMinutes',n+' мин',n,'chip');}).join('')+'</div><div data-practice-watch>'+controls+'</div></div>';
   }
   function sampleNotice(d){
     if(!d.sample)return '';
@@ -1370,7 +1445,7 @@
     return saved;
   }
   function sameGrowthUser(user,epoch){return !!user&&X.ME===user&&G.user===user&&(epoch===undefined||G.epoch===epoch);}
-  function practiceHasInput(d){return d.id||d.skill_name||d.focus||d.result||d.day!==T()||text(d.minutes)!==''||(d.goal_id&&d.goal_id!==d.goal_prefill);}
+  function practiceHasInput(d){return watches.has(d)||d.id||d.skill_name||d.focus||d.result||d.day!==T()||text(d.minutes)!==''||(d.goal_id&&d.goal_id!==d.goal_prefill);}
   function practiceRow(d){
     var min=num(d.minutes);
     if(!d.skill_name.trim()||!Number.isInteger(min)||min<1||min>240||!realDay(d.day)||d.day>T())throw new Error('Нужны навык, прошедшая дата или сегодня и от 1 до 240 фактических минут');
@@ -1824,7 +1899,7 @@
     },
     grEntryClose:function(id){
       var d=entries.get(id);if(!d||G.saving)return;
-      if(!d.minutes&&!d.result&&d.skill_name===d.initialSkill&&d.day===T())entries.delete(id);else d.closed=true;
+      if(!watches.has(d)&&!d.minutes&&!d.result&&d.skill_name===d.initialSkill&&d.day===T())entries.delete(id);else d.closed=true;
       updateGoalList();
       document.getElementById('goal-card-'+id)?.querySelector('[data-a="grEntryOpen"]')?.focus({preventScroll:true});
     },
@@ -1916,22 +1991,23 @@
       var el=document.getElementById('gr-practice-minutes');
       el?.scrollIntoView?.({block:'center'});el?.focus({preventScroll:true});
     },
+    grWatch:watchAction,
     grPracticeMinutes:function(value,unused,el){
       var form=el?.closest('[data-entry-goal]');
       if(form){
         var id=form.dataset.entryGoal,draft=entries.get(id);
         if(!form.isConnected||!draft||draft.closed||!entryGoal(id)||G.saving||!['5','15','30'].includes(value))return;
-        form.querySelector('input[type="number"]').value=draft.minutes=value;return;
+        form.querySelector('input[type="number"]').value=draft.minutes=value;refreshWatches();return;
       }
       var d=UI.practice,el=document.getElementById('gr-practice-minutes'),n=Number(value);
       if(!el||!d||d.id||!Number.isInteger(n)||n<1||n>240||G.saving||visiblePracticePending()||!sameGrowthUser(X.ME))return;
-      el.value=d.minutes=String(n);
+      el.value=d.minutes=String(n);refreshWatches();
     },
     grPracticeDiscardSample:function(){
       var d=UI.practice;
       if(!d?.sample||G.saving||visiblePracticePending()||!sameGrowthUser(X.ME))return;
-      if((d.minutes||d.result||changedFields(d,d.sample.base,Object.keys(d.sample.base)))&&!confirm('Отменить новый ввод по образцу? Прошлое занятие останется в журнале.'))return;
-      UI.practice=d.sample.previous||emptyPractice();X.render();focusEntry('practice');
+      if((watches.has(d)||d.minutes||d.result||changedFields(d,d.sample.base,Object.keys(d.sample.base)))&&!confirm('Отменить новый ввод по образцу? Прошлое занятие останется в журнале.'))return;
+      pauseWatch(watches.get(d));UI.practice=d.sample.previous||emptyPractice();X.render();focusEntry('practice');
     },
     grPracticeMore:function(){practiceLimit+=10;updatePracticeList();},
     grPracticeEdit:function(id){if(G.saving||visiblePracticePending())return;var s=G.sessions.find(function(s){return s.id===id;});if(!s||!startEdit('practice',s))return;UI.practice=Object.assign(emptyPractice(),s,{goal_id:s.goal_id||'',base_practice:Object.assign({},s)});UI.tab='skills';X.render();focusEntry('practice');},
@@ -1985,6 +2061,7 @@
     var key=e.target.getAttribute&&e.target.getAttribute('data-gr-field');if(!key)return;var p=key.split(':');
     if(p[0]==='checkin'){setCheckinField(p[1],e.target.value);return;}
     var d=UI[p[0]];if(d)d[p[1]]=e.target.value;
+    if(key==='practice:minutes'||key==='practice:day')refreshWatches();
   });
   document.addEventListener('toggle',function(e){
     if(e.target.matches?.('.decision-date')&&e.target.isConnected&&decisionLink?.epoch===G.epoch)decisionLink.pickerOpen=e.target.open;
@@ -2026,7 +2103,7 @@
     var key=e.target.getAttribute&&e.target.getAttribute('data-gr-field');if(key){
     var p=key.split(':');if(key==='checkin:day'){if(!G.saving&&realDay(e.target.value)){checkinFor(e.target.value);X.render();}}
     else if(p[0]==='checkin')setCheckinField(p[1],e.target.value);
-    else {var d=UI[p[0]];if(d)d[p[1]]=e.target.value;if(key==='goal:metric')X.render();}}
+    else {var d=UI[p[0]];if(d&&d[p[1]]!==e.target.value){d[p[1]]=e.target.value;if(key==='practice:minutes'||key==='practice:day')refreshWatches();}if(key==='goal:metric')X.render();}}
     var link=e.target.getAttribute?.('data-gr-link');
     if(link&&UI.goal){
       var ids=UI.goal[link]||[],id=e.target.value;

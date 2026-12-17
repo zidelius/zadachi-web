@@ -1291,6 +1291,9 @@ select.fld:not([multiple]):not([size]){
 
 .archive-row .archive-title{white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:left;min-height:44px;font-weight:var(--weight-strong)}
 
+[data-practice-watch]:not(:empty){margin-top:8px}
+[data-practice-watch] button{min-height:44px}
+[data-practice-watch] strong{font-size:1.28rem;font-variant-numeric:tabular-nums}
 .practice-minutes{margin-top:8px;gap:6px}
 .practice-minutes .chip{flex:1 1 auto;padding:7px 10px;min-height:44px}
 
