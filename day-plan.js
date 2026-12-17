@@ -119,6 +119,29 @@
       budget:budget,known:known,unknown:unknown,available:available,rest:rest,capacity:capacity,overload:overload};
   }
   // A move changes the plan only. Do not copy today's budget onto later days.
+  // A budget is evidence for a suggestion, not a promise of free time.
+  function deadlineFit(task,others,day,limits,clock){
+    if(!limits||!minutes(task.estimate_min,1))return null;
+    var start=clock?toMinutes(clock):0,items=others.filter(function(t){return !t.done&&t.id!==task.id;});
+    if(items.some(function(t){
+      return t.due_date!==day&&(t.deadline_date===day||clock&&t.deadline_date&&t.deadline_date<day);
+    }))return null;
+    var plan=items.filter(function(t){return t.due_date===day;}).concat(task);
+    var load=workload(plan,limits);
+    if(load.capacity===null||load.unknown||load.known>load.capacity||load.known+load.rest>MAX_DAY-start)return null;
+    var fixed=plan.filter(function(t){return t.due_time;});
+    if(fixed.some(function(t){
+      return !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(t.due_time)||
+        toMinutes(t.due_time)<start||toMinutes(t.due_time)+Number(t.estimate_min)>MAX_DAY;
+    })||firstOverlap(fixed,0))return null;
+    var cursor=start,gap=0;
+    fixed.sort(function(a,b){return toMinutes(a.due_time)-toMinutes(b.due_time);}).forEach(function(t){
+      var at=toMinutes(t.due_time);gap=Math.max(gap,at-cursor);cursor=at+Number(t.estimate_min);
+    });
+    gap=Math.max(gap,MAX_DAY-cursor);
+    if(plan.some(function(t){return !t.due_time&&Number(t.estimate_min)>gap;}))return null;
+    return {day:day,known:load.known,capacity:load.capacity,rest:load.rest};
+  }
   function moveImpact(task,others,day,limits){
     var siblings=others.filter(function(t){return !t.done&&t.id!==task.id&&t.due_date===day;});
     var moved=Object.assign({},task,{due_date:day});
@@ -140,5 +163,5 @@
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,moveImpact:moveImpact,match:match};
+  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
 });

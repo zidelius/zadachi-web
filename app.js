@@ -1513,7 +1513,7 @@ function refreshDayLimits(){
   var owner=ME,epoch=sessionEpoch;
   loadDayLimits(owner,epoch).then(function(changed){
     if(!changed||!currentSession(owner,epoch))return;
-    if(UI.sheet?.type==='move'&&UI.sheet.compareDays)renderSheet();
+    if(UI.sheet?.type==='move'&&(UI.sheet.compareDays||findTask(UI.sheet.id)?.deadline_date))renderSheet();
     else if(!UI.sheet&&(UI.view==='calendar'||UI.view==='tasks'&&UI.tasksMode==='today'&&UI.filter==='all'))render();
   });
 }
@@ -3772,6 +3772,19 @@ function planPreview(t,day,assistant){
   return '<span class="move-impact"><span>День с этой задачей · '+impact.facts.join(' · ')+'</span>'+
     (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
 }
+function deadlineSuggestion(t,draft){
+  var today=T(),end=t.deadline_date;
+  if(!canEstimate(t)||hiddenTask(t)||t.status==='pending'||PlanBudget.error||PlanBudget.calendarError||
+    !asDay(end)||end<today||end>addDays(today,7)||t.due_date&&t.due_date>=today&&t.due_date<=end)return null;
+  var task=draft?Object.assign({},t,{estimate_min:draft.minutes}):t;
+  if(!DAYPLAN.minutes(task.estimate_min,1))return null;
+  var others=impactOthers(task);
+  for(var day=today;day<=end;day=addDays(day,1)){
+    var fit=DAYPLAN.deadlineFit(task,others,day,dayLimits(day),day===today?nowHM():null);
+    if(fit)return Object.assign(fit,{guard:estimateGuard(t),date:t.due_date,time:t.due_time,end:end,minutes:task.estimate_min});
+  }
+  return null;
+}
 function compareMoveDays(t,choices){
   var today=T(),others=impactOthers(t);
   choices.forEach(function(option){
@@ -3809,6 +3822,19 @@ function moveSheet(t){
       choices=choices.filter(function(choice){return choice[0]!==suggested;});
       choices.unshift([suggested,esc(target.slice(0,4)===T().slice(0,4)?dayWord(target):deadlineDate(target))+' · подходит по оценкам']);
     }
+  }
+  var fit=s.relief?null:deadlineSuggestion(t,draft);
+  s.deadlineFit=fit;
+  if(fit){
+    var key=String(diff(fit.day,T())),found=choices.find(function(c){return c[0]===key;});
+    var label=(found?found[1]:esc(deadlineDate(fit.day)))+' · подходит по оценкам';
+    choices=choices.filter(function(c){return c[0]!==key;});
+    var quiet=taskQuietTimes(Object.assign({},t,{due_date:fit.day}));
+    var rest='На отдых: '+fit.rest+' мин'+(t.due_time?' · начало в '+esc(t.due_time.slice(0,5)):'')+
+      (quiet.length?' · тихие часы, без сигнала в '+esc(quiet.join(', ')):'');
+    if(!expanded)label='<span class="move-impact" data-deadline-fit><b>'+label+'</b><span>С задачей: '+fit.known+' из '+fit.capacity+' мин · '+rest+'</span></span>';
+    else label='<span data-deadline-fit>'+label+' · '+rest+'</span>';
+    choices.unshift([key,label]);
   }
   if(!series&&!expanded&&t.due_date!==T()&&t.due_time&&t.due_time.slice(0,5)<nowHM()){
     var option=choices.find(function(c){return c[0]==='0';});
@@ -4119,6 +4145,9 @@ async function moveTask(id,date,retime){
   var draft=s?.type==='move'&&s.id===id?s.moveEstimate:null;
   if(draft&&(!date||!canEstimateOnMove(t)||!sameValue(draft.guard,estimateGuard(t)))){
     renderSheet();toast('Задача изменилась. Проверь план и оценку.');return;
+  }
+  if(!retime&&s?.type==='move'&&s.id===id&&s.deadlineFit?.day===date&&!sameValue(s.deadlineFit,deadlineSuggestion(t,draft))){
+    renderSheet();toast('План изменился. Проверь предложенный день ещё раз.');return;
   }
   var due=t.due_date||null,time=t.due_time||null;
   if(due===date){if(s&&s.type==='move')closeSheet();return;}
@@ -4592,7 +4621,7 @@ var A={
     }
     if(k==='tpl')applyTpl(s,v);
     else if(k==='datekey'){s.tpl=null;var picked=v==='today'?t:v==='tomorrow'?addDays(t,1):null;if(picked!==s.due_date)s._anchorChanged=true;s.due_date=picked;}
-    else if(k==='move'){moveTask(s.id,v==='none'?null:addDays(t,+v));return;}
+    else if(k==='move'){if(el.isConnected&&s.type==='move'&&!staleDayAction())moveTask(s.id,v==='none'?null:addDays(t,+v));return;}
     else if(k==='hidden')s.hidden=v==='1';
     else if(k==='list_id')s.list_id=v||null;
     else if(['remind_every','remind_times','recur_n','prio','target'].indexOf(k)>=0){s[k]=+v;s.tpl=null;}
