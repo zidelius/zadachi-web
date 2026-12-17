@@ -1269,3 +1269,7 @@ select.fld:not([multiple]):not([size]){
 #cycle-link-search,#cycle-link-kind{box-sizing:border-box;width:100%;min-width:0}
 #cycle-link-results{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 #cycle-link-results .cycle-actions:empty{display:none}
+
+.cycle-practice-card{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;border-block:1px solid var(--line);padding:12px 0}
+.cycle-practice-card p{white-space:pre-line}
+.cycle-practice-result{border-inline-start:3px solid currentColor;padding-inline-start:10px}

@@ -29,12 +29,12 @@
   };
   function sync() {
     if(owner===X.ME)return;
-    linkBrowse=null;owner=X.ME;R=null;busy=false;focusId='';noFocus=false;step=null;stepDrafts.clear();drafts.clear();
+    practiceCard=null;linkBrowse=null;owner=X.ME;R=null;busy=false;focusId='';noFocus=false;step=null;stepDrafts.clear();drafts.clear();
     if(owner)try{focusId=localStorage.getItem('zd-cycle-focus-'+owner)||'';noFocus=focusId==='-';}catch(e){}
   }
   function goals(){return window.GROWTH?GROWTH.data():{goals:[],sessions:[],checkins:[],ok:false,error:''};}
   function selectGoal(id){
-    sync();linkBrowse=null;focusId=id||'-';noFocus=focusId==='-';
+    sync();practiceCard=null;linkBrowse=null;focusId=id||'-';noFocus=focusId==='-';
     try{localStorage.setItem('zd-cycle-focus-'+owner,focusId);}catch(e){}
   }
   function focus(){sync();var all=goals().goals.filter(function(g){return g.status==='active';});return noFocus?null:all.find(function(g){return g.id===focusId;})||(all.length===1?all[0]:null);}
@@ -336,11 +336,48 @@
     out.innerHTML=linkResults();
     (dir==='reset'?document.getElementById('cycle-link-search'):out.querySelector('li button'))?.focus();
   };
+  var practiceCard=null;
+  function weekPractices(g,data,t){
+    var start=X.addDays(t,-7);
+    return g&&data.ok?data.sessions.filter(function(r){
+      return r.owner===X.ME&&r.day>=start&&r.day<t&&r.goal_id===g.id;
+    }):[];
+  }
+  function practicePanel(g,rows){
+    var index=practiceCard&&practiceCard.goal===g?.id?rows.findIndex(function(r){return r.id===practiceCard.id;}):-1;
+    if(index<0)practiceCard=null;
+    if(!rows.length)return '';
+    var s=rows[index];
+    return '<div id="cycle-practice">'+(!s?btn('cyclePracticeShow','Посмотреть занятия',rows[0].id):
+      '<div class="cycle-practice-card"><p class="muted" tabindex="-1" role="status">'+E(X.fmtDM(s.day))+' · '+E(s.minutes)+' мин'+(rows.length>1?' · '+(index+1)+' из '+rows.length:'')+'</p>'+
+      '<b>'+E(s.skill_name)+'</b>'+(s.focus?'<p>'+E(s.focus)+'</p>':'')+
+      (s.result?'<p class="cycle-practice-result"><b>Моя заметка</b><br>'+E(s.result)+'</p>':'')+
+      '<div class="cycle-actions">'+(index?btn('cyclePracticeShow','Новее',rows[index-1].id):'')+
+      (index+1<rows.length?btn('cyclePracticeShow','Раньше',rows[index+1].id):'')+
+      btn('cyclePracticeUse','Новое по образцу',s.id)+btn('cyclePracticeHide','Свернуть занятия')+'</div></div>')+'</div>';
+  }
+  function browsePractice(id,use){
+    var root=document.getElementById('cycle-practice');
+    if(!root)return;
+    var g=focus(),rows=weekPractices(g,goals(),X.T());
+    if(id&&!rows.some(function(r){return r.id===id;})){X.render();return;}
+    if(use){
+      if(!id||practiceCard?.id!==id||practiceCard.goal!==g.id)return;
+      A.appGrowthTab('skills');A.grPracticeSample(id);return;
+    }
+    practiceCard=id?{goal:g.id,id:id}:null;
+    root.outerHTML=practicePanel(g,rows);
+    var target=document.querySelector(id?'#cycle-practice [role="status"]':'#cycle-practice button');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  }
+  A.cyclePracticeShow=function(id){browsePractice(id,false);};
+  A.cyclePracticeHide=function(){browsePractice(null,false);};
+  A.cyclePracticeUse=function(id){browsePractice(id,true);};
   function dashboard(){
     sync();
-    var data=goals(),g=focus(),active=data.goals.filter(function(r){return r.status==='active';}),tasks=refs(g,'task'),habits=refs(g,'habit'),t=X.T(),start=X.addDays(t,-7);
+    var data=goals(),g=focus(),active=data.goals.filter(function(r){return r.status==='active';}),tasks=refs(g,'task'),habits=refs(g,'habit'),t=X.T();
     var selection=cycleHabit(habits,t),primary=selection.primary;
-    var practices=g?data.sessions.filter(function(r){return r.owner===X.ME&&r.day>=start&&r.day<t&&r.goal_id===g.id;}):[];
+    var practices=weekPractices(g,data,t);
     var next=nextAction(g,tasks,habits,t,data,selection);
     var choose=active.length?'<label class="route-pick" for="cycle-goal"><span>Цель в фокусе</span><select id="cycle-goal" class="fld"><option value="-">Без выбранной цели</option>'+active.map(function(a){return '<option value="'+E(a.id)+'"'+(g&&a.id===g.id?' selected':'')+'>'+E(a.title)+'</option>';}).join('')+'</select></label>':'<div class="route-pick"><b>Начни с одной цели</b><span>'+(!data.ok?(data.error?'Не удалось загрузить цели.':'Цели загружаются…'):'Сформулируй результат, который можно проверить.')+'</span></div>';
     var linked=linkedActions(g,habits,tasks);
@@ -352,7 +389,7 @@
       (g&&data.ok&&window.MIND?MIND.view(g):'')+weekStrip(primary,t)+hardDay(selection.next,t)+
       '<div class="cycle-grid">'+stage('01','План','Один результат и один посильный шаг. Проверь, есть ли для него время.',(g&&data.ok?btn('cycleStepOpen','Связать или добавить задачу',g.id):'')+btn('go','Задачи','tasks')+btn('go','Календарь','calendar'))+
       stage('02','Связанные действия',habits.length?'У привычек — отметки за семь завершённых дней.':tasks.length?'Задачи выбранной цели.':'Здесь появятся задачи и привычки цели.',btn('go','Привычки','habits')+ask('habits'),linked)+
-      stage('03','Что получилось',g?'За семь завершённых дней: '+practices.length+' '+X.plural(practices.length,'занятие','занятия','занятий')+' по цели'+(practices.length?' · '+practices.reduce(function(sum,s){return sum+Number(s.minutes);},0)+' мин':'')+'. Состояние записывается отдельно — это контекст, не балл.':'Выбери цель, чтобы видеть только связанную практику. Без фокуса результаты разных целей не смешиваются.',(g?btn('grPracticeForGoal','Записать практику по цели',g.id):btn('appGrowthTab','Записать практику','skills'))+btn('appGrowthTab','Отметить состояние','checkin'))+
+      stage('03','Что получилось',!data.ok?'Данные практики пока недоступны.':g?'За семь завершённых дней: '+practices.length+' '+X.plural(practices.length,'занятие','занятия','занятий')+' по цели'+(practices.length?' · '+practices.reduce(function(sum,s){return sum+Number(s.minutes);},0)+' мин':'')+'. Состояние записывается отдельно — это контекст, не балл.':'Выбери цель, чтобы видеть только связанную практику. Без фокуса результаты разных целей не смешиваются.',(g?btn('grPracticeForGoal','Записать практику по цели',g.id):btn('appGrowthTab','Записать практику','skills'))+btn('appGrowthTab','Отметить состояние','checkin'),practicePanel(g,practices))+
       stage('04','Коррекция','Проверь факты. Реши, что оставить, упростить или заменить.',(g&&data.ok&&window.CYCLEWEEK?'<button id="cycle-review-open" class="btn2" type="button" data-a="cycleReviewOpen" data-v="'+E(g.id)+'">Подвести итог</button>':btn('appGrowthTab','Обзор недели','review'))+ask('review'),g&&g.due_day?'<p class="muted">Ориентир цели: '+E(X.fmtDM(g.due_day))+'</p>':'')+'</div>'+((g&&window.CYCLEWEEK)?CYCLEWEEK.view(g,data):'')+
       '<div class="cycle-tools"><h2>Контекст для плана</h2><div class="cycle-actions">'+['inbox','diary','notes','food','fit','well','support'].map(function(k){return btn('go',X.I(scenes[k][3])+E(scenes[k][0]),k);}).join('')+'</div></div></section>';
   }
