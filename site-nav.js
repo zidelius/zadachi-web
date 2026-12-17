@@ -84,7 +84,7 @@
       u.sheet=s.sheet;
       if(u.sheet&&u.sheet.id){
         var sh=u.sheet;
-        if(['task','task-edit','move','send'].includes(sh.type)&&!X.D.tasks.some(function(t){return t.id===sh.id;}))u.sheet=null;
+        if(['task','task-edit','sub-edit','move','send'].includes(sh.type)&&!X.D.tasks.some(function(t){return t.id===sh.id;}))u.sheet=null;
         if(['habit','habit-edit'].includes(sh.type)&&!X.D.habits.some(function(h){return h.id===sh.id;}))u.sheet=null;
         if(sh.type==='note-share'&&!u.noteId)u.sheet=null;
       }

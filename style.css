@@ -249,6 +249,11 @@ body:has(.fab) .wrap{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px)
 .sbox.on::before{background:var(--acc);border-color:var(--acc)}
 .sbox svg{width:13px;height:13px;stroke-width:2.4}
 .subs .si .x{margin-left:auto;color:var(--muted);width:var(--target);height:var(--target);flex:none;display:flex;align-items:center;justify-content:center}
+.step-edit{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:var(--target);text-align:left;padding-block:6px;line-height:1.4}
+.step-edit span{flex:1;min-width:0;overflow-wrap:anywhere}
+.step-edit small{display:block;color:var(--muted);font-size:var(--text-small);font-weight:var(--weight-strong)}
+.step-edit svg{flex:none;color:var(--muted);width:18px;height:18px}
+.step-options{display:grid;gap:8px;margin-top:12px}
 .subs .si.done span{text-decoration:line-through;color:var(--muted)}
 .inrow{display:flex;gap:8px}
 

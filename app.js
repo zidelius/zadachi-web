@@ -3419,6 +3419,21 @@ async function previewOccurrence(id){
   }catch(e){state.failed=true;}
   finally{state.busy=false;if(nextOccurrence===state)paintOccurrence(id);}
 }
+function substepRows(t,subs){
+  var first=DAYPLAN.firstIncomplete(t),ids=new Set(),duplicates=new Set();
+  subs.forEach(function(s){if(ids.has(s.id))duplicates.add(s.id);ids.add(s.id);});
+  return subs.map(function(s){
+    var valid=typeof s.id==='string'&&s.id&&!duplicates.has(s.id);
+    var attrs=' data-id="'+esc(t.id)+'" data-v="'+esc(s.id)+'" data-rev="'+esc(t.action_revision||'')+'"';
+    var check='<button class="sbox'+(s.done?' on':'')+'" data-a="subChk"'+attrs+' aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'"'+(valid?'':' disabled')+'>'+(s.done?I('check'):'')+'</button>';
+    var text='<span>'+esc(s.t)+'</span>';
+    if(valid&&t.owner===ME&&!t.done&&!t.archived_at){
+      text='<button type="button" class="step-edit" data-a="subEdit"'+attrs+' aria-label="Изменить шаг: '+esc(s.t)+'"><span>'+
+        (s===first&&subs.length>1?'<small>Следующий шаг</small>':'')+esc(s.t)+'</span>'+I('edit')+'</button>';
+    }else if(valid)text+='<button class="x" data-a="subDel"'+attrs+' aria-label="Удалить пункт">'+I('x')+'</button>';
+    return '<div class="si'+(s.done?' done':'')+'">'+check+text+'</div>';
+  }).join('');
+}
 function taskDetail(t){
   var l=listOf(t),rows=[['clock','День выполнения',t.due_date?dayWord(t.due_date)+(t.due_time?', '+t.due_time:''):'Не выбран'],['flag','Крайний срок',t.deadline_date?dayWord(t.deadline_date):'Не задан'],['clock','Оценка времени',t.estimate_min?t.estimate_min+' мин':'Нет оценки'],['bell','Напоминания',taskReminderSummary(t)],['repeat','Повтор',t.recur==='none'?'Не повторять':cap(recurText(t))],['list','Список',l?l.name:'Без списка'],['flag','Приоритет',['Обычный','Важно','Очень важно','Срочно'][t.prio||0]]];
   if(t.owner!==ME)rows.push(['users','От кого',pname(t.owner)]);
@@ -3427,7 +3442,7 @@ function taskDetail(t){
   var h='<div style="display:flex;gap:12px;align-items:flex-start"><button class="chk'+(t.done?' on':'')+'" data-a="chk" data-id="'+t.id+'" aria-label="Выполнено"><span>'+(t.done?I('check'):'')+'</span></button><div style="font-size:21px;font-weight:600;line-height:1.3">'+esc(t.title)+'</div></div>';
   var hf='<div class="fields">'+rows.map(function(r){return '<div class="fr">'+I(r[0])+'<span>'+r[1]+'</span><b style="font-weight:500;text-align:right">'+esc(r[2])+'</b></div>';}).join('')+'</div>';
   var hd='';if(t.details)hd='<div style="white-space:pre-line;line-height:1.5">'+esc(t.details)+'</div>';
-  var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+subs.map(function(s){return '<div class="si'+(s.done?' done':'')+'"><button class="sbox'+(s.done?' on':'')+'" data-a="subChk" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'">'+(s.done?I('check'):'')+'</button><span>'+esc(s.t)+'</span><button class="x" data-a="subDel" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="Удалить пункт">'+I('x')+'</button></div>';}).join('')+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
+  var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+substepRows(t,subs)+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
   h+=hsub+hf+taskForecastView(t,'card')+nextOccurrenceView(t)+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
   var cm=D.comments[t.id];
   h+='<div><div class="gl">Комментарии</div>'+(cm?cm.map(function(c){return '<div class="cmt" style="margin-bottom:10px"><span class="av">'+esc(pname(c.user_id).slice(0,1))+'</span><div><small>'+esc(pname(c.user_id))+' · '+new Date(c.created_at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small><br>'+esc(c.body)+'</div></div>';}).join('')||'<div class="muted" style="font-size:14px;margin-bottom:8px">Пока нет</div>':'<div class="muted" style="font-size:14px">Загружаю…</div>')+'<form class="inrow" data-cform="'+t.id+'">'+FORMUI.line('class="fld" name="c" placeholder="Комментарий" aria-label="Комментарий"',detailDraft(t.id,'comment').text)+'<button class="btn" aria-label="Отправить комментарий">'+I('send')+'</button></form></div>';
@@ -4275,6 +4290,9 @@ function renderSheet(first){
     if(pending){title='Проверить отправку';body='<div data-capture-id="'+esc(pending.record.id)+'"><b>'+esc(pending.record.title)+'</b><p class="gh">Отправленные поля сохранены. Сначала проверь исходную запись; затем её можно уточнить.</p>'+captureButtons(pending)+'</div>';}
     else{title=s.id?'Изменить задачу':'Новая задача';body=taskForm(s);foot='<button class="btn" data-a="saveTask"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Добавить задачу')+'</button>';}
   }
+  else if(s.type==='sub-edit'){
+    title='Подзадача';body=substepForm(s);
+  }
   else if(s.type==='archive-task'){
     var archived=findStoredTask(s.id);
     if(!archived?.archived_at||archived.owner!==ME||(s.fromGoal&&hiddenTask(archived))){UI.sheet=null;return renderSheet();}
@@ -4333,6 +4351,15 @@ function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pendi
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
+  var subInput=root.querySelector('#sub-text');
+  if(subInput){
+    subInput.addEventListener('input',function(){
+      if(!subInput.isConnected||s.busy)return;
+      s.text=subInput.value;updateSubButtons(s);
+    });
+    subInput.form.addEventListener('submit',function(e){e.preventDefault();if(s===UI.sheet)saveSubstep(s,'text');});
+    updateSubButtons(s);
+  }
   var weekDate=root.querySelector('#habit-week-date');
   if(weekDate)weekDate.addEventListener('change',function(){
     if(!weekDate.isConnected)return;
@@ -4467,7 +4494,7 @@ function saveDraft(quiet){
     if(!quiet)toast('Черновик привычки сохранён');
   }catch(e){}
 }
-function userClose(){var s=UI.sheet;if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
+function userClose(){var s=UI.sheet;if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
 function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='none';
   d.due_date=df.date==='today'?t:df.date==='tomorrow'?addDays(t,1):null;
   if(d.due_date&&df.time==='fixed')d.due_time=df.at||'09:00';else if(d.due_date&&df.time==='next'){var hh=new Date().getHours()+1;d.due_time=hh<=23?pad(hh)+':00':null;}else d.due_time=null;
@@ -4640,10 +4667,67 @@ async function setHabitArchived(id,archived,revision){
 
 /* =================== Действия =================== */
 var logoutPending=false;
+function currentSubstep(t,id){
+  var found=(t?.subs||[]).filter(function(s){return s.id===id;});
+  return id&&found.length===1?found[0]:null;
+}
+function substepContext(s){
+  var t=findTask(s.id),step=currentSubstep(t,s.key);
+  if(!step||!currentSession(s.user,s.epoch)||t.owner!==ME||t.done||t.archived_at||
+    s.revision!==(t.action_revision||null)||!sameValue(t.subs,s.original))return null;
+  return {task:t,step:step,next:!step.done&&DAYPLAN.firstIncomplete(t)!==step};
+}
+function substepForm(s){
+  var ctx=substepContext(s);
+  if(!ctx)return '<p role="status">Задача изменилась. Открой шаг заново. Твой текст:</p><p class="gh">'+esc(s.text)+'</p><button class="btn2" data-a="close">К задаче</button>';
+  var hint=ctx.step.done?'Выполненный шаг останется отмеченным.':ctx.next?'Можно поставить этот шаг первым среди незавершённых.':'Это следующий шаг задачи.';
+  if(isShared(listOf(ctx.task))||ctx.task.assignee&&ctx.task.assignee!==ME)hint+=' Изменения будут видны и другим участникам.';
+  return '<form id="sub-editor"><label><span class="gl">Текст шага</span>'+FORMUI.line('class="fld" id="sub-text"'+(s.busy?' disabled':''),s.text)+'</label>'+
+    '<p class="gh">'+hint+'</p><div class="step-options">'+
+    (ctx.next?'<button type="button" class="btn" data-a="subNext">Сделать следующим</button>':'')+
+    '<button type="submit" class="'+(ctx.next?'btn2':'btn')+'">Сохранить текст</button>'+
+    '<button class="link warn" type="button" data-a="subRemove">Удалить пункт</button></div></form>';
+}
+function updateSubButtons(s){
+  var form=document.getElementById('sub-editor');if(!form)return;
+  var text=s.text.trim(),dirty=text!==s.base;
+  var next=form.querySelector('[data-a="subNext"]');
+  if(next){next.textContent=dirty?'Сохранить и сделать следующим':'Сделать следующим';next.disabled=s.busy||!text;}
+  form.querySelector('[type="submit"]').disabled=s.busy||!text||!dirty;
+  form.querySelector('[data-a="subRemove"]').disabled=s.busy;
+}
+function returnFromSubstep(s){
+  if(UI.sheet!==s)return;
+  UI.sheet=s.back&&findTask(s.id)?s.back:null;
+  window.SITENAV?.returning();renderSheet(true);
+  var root=UI.sheet?document.getElementById('sheet'):document.querySelector('.detail');
+  var box=root?.querySelector('.sb');if(box)box.scrollTop=s.scroll;
+  var target=Array.from(root?.querySelectorAll('[data-a="subEdit"]')||[]).find(function(b){return b.dataset.id===s.id&&b.dataset.v===s.key;});
+  target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+}
+async function saveSubstep(s,mode){
+  if(!s||s.type!=='sub-edit'||s!==UI.sheet||s.busy)return;
+  var ctx=substepContext(s);if(!ctx){renderSheet();return;}
+  var t=ctx.task,step=ctx.step,text=s.text.trim(),next=mode==='next';
+  if(mode!=='delete'&&(!text||next&&!ctx.next||!next&&text===s.base))return;
+  var changed=t.subs.map(function(item){return item===step?Object.assign({},item,{t:text}):item;});
+  if(next){
+    // Leave completed items in their original positions.
+    var pending=changed.filter(function(item){return !item.done;}),index=pending.findIndex(function(item){return item.id===s.key;});
+    pending.unshift(pending.splice(index,1)[0]);
+    var i=0;changed=changed.map(function(item){return item.done?item:pending[i++];});
+  }else if(mode==='delete')changed=t.subs.filter(function(item){return item!==step;});
+  s.busy=true;renderSheet();
+  try{
+    if(await writeSubsteps(t,changed,next?'Следующий шаг выбран':mode==='delete'?'Пункт убран':'Текст шага сохранён'))returnFromSubstep(s);
+  }finally{s.busy=false;if(UI.sheet===s)renderSheet();}
+}
 async function markSubstep(t,step){
-  var owner=ME,epoch=sessionEpoch,id=t.id;
   var changed=t.subs.map(function(item){return item===step?Object.assign({},item,{done:!step.done}):item;});
-  var readBack=false;
+  return writeSubsteps(t,changed,step.done?'Отметка подзадачи снята':'Подзадача выполнена','Отметка уже сохранена.');
+}
+async function writeSubsteps(t,changed,message,confirmed){
+  var owner=ME,epoch=sessionEpoch,id=t.id,readBack=false;
   var before=await patchTask(id,{subs:changed},{action_revision:t.action_revision||null},function(row){
     readBack=sameValue(row.subs,changed)&&!row.archived_at&&!!row.done===!!t.done&&row.due_date===t.due_date;
     return readBack;
@@ -4652,12 +4736,13 @@ async function markSubstep(t,step){
   var current=findTask(id);
   if(!current||!sameValue(current.subs,changed))return;
   // A read confirms the state, not which device wrote it. Never undo someone else's edit.
-  if(readBack){toast('Отметка уже сохранена.');return;}
+  if(readBack){toast(confirmed||'Изменение уже сохранено.');return true;}
   var revision=current.action_revision||null;
-  toast(step.done?'Отметка подзадачи снята':'Подзадача выполнена',function(){
+  toast(message,function(){
     if(!currentSession(owner,epoch))return;
     return patchTask(id,{subs:before.subs},{action_revision:revision});
   });
+  return true;
 }
 var A={
   toLogin:function(){authScreen('login');},toReset:function(){authScreen('reset');},
@@ -4954,18 +5039,26 @@ var A={
     if(!step||step.id!==v||el&&(!el.isConnected||el.dataset.rev!==(t.action_revision||'')))return;
     return markSubstep(t,step);
   },
-  subChk:function(v,id){
-    var t=findTask(id),step=t&&(t.subs||[]).find(function(item){return item.id===v;});
-    if(step)return markSubstep(t,step);
+  subEdit:function(v,id,el){
+    var t=findTask(id),step=currentSubstep(t,v);
+    if(!step||!el?.isConnected||t.owner!==ME||t.done||t.archived_at||el.dataset.rev!==(t.action_revision||''))return;
+    if(UI.sheet&&(UI.sheet.type!=='task'||UI.sheet.id!==id))return;
+    UI.sheet={type:'sub-edit',id:id,key:v,text:String(step.t||''),base:String(step.t||''),user:ME,epoch:sessionEpoch,
+      revision:t.action_revision||null,original:t.subs.map(function(x){return Object.assign({},x);}),
+      scroll:el.closest('.sb')?.scrollTop||0,back:UI.sheet,busy:false};
+    renderSheet(true);
   },
-  subDel:async function(v,id){
-    var t=findTask(id);if(!t||!(t.subs||[]).some(function(s){return s.id===v;}))return;
-    var kept=t.subs.filter(function(s){return s.id!==v;});
-    var before=await patchTask(id,{subs:kept},{action_revision:t.action_revision||null});
-    if(!before)return;
-    var current=findTask(id);if(!current||!sameValue(current.subs,kept))return;
-    var revision=current.action_revision||null;
-    toast('Пункт убран',function(){return patchTask(id,{subs:before.subs},{action_revision:revision});});
+  subNext:function(){return saveSubstep(UI.sheet,'next');},
+  subRemove:function(){return saveSubstep(UI.sheet,'delete');},
+  subChk:function(v,id,el,event){
+    var t=findTask(id),step=currentSubstep(t,v);
+    if(!step||event?.detail>1||el&&(!el.isConnected||el.dataset.rev!==(t.action_revision||'')))return;
+    return markSubstep(t,step);
+  },
+  subDel:function(v,id,el){
+    var t=findTask(id),step=currentSubstep(t,v);
+    if(!step||el&&(!el.isConnected||el.dataset.rev!==(t.action_revision||'')))return;
+    return writeSubsteps(t,t.subs.filter(function(item){return item!==step;}),'Пункт убран');
   },
   planDeadline:function(){
     var s=UI.sheet;
