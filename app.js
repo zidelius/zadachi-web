@@ -1528,14 +1528,19 @@ function resumeHabit(h,goal,detail){
 function recordHabitMinimum(v,id){
   var s=UI.sheet;
   if(s?.type!=='habit'||s.id!==id||habitWeekDay(s,T())!==T()||staleDayAction())return;
-  var h=findHabit(id),goal=window.CYCLE?.dayFocus?.(),step=habitReturnState(h,goal)?.step;
+  return applyHabitMinimum(v,findHabit(id),window.CYCLE?.dayFocus?.(),function(){
+    return document.querySelector('#sheet [data-a="habitMinimum"]');
+  });
+}
+function applyHabitMinimum(v,h,goal,focusButton){
+  var step=habitReturnState(h,goal)?.step;
   try{
     if(!step||JSON.stringify(step)!==v||!window.MIND?.changeMinimum?.(goal,h,v)){
       render();toast('Данные изменились. Проверь запись за сегодня.');return;
     }
   }catch(e){toast('Не удалось изменить запись на этом устройстве. Попробуй ещё раз.');return;}
   render();
-  document.querySelector('#sheet [data-a="habitMinimum"]')?.focus({preventScroll:true});
+  focusButton()?.focus({preventScroll:true});
   toast(step.mark?'Отметка минимума убрана.':'Минимум записан в недельную проверку.');
 }
 function scheduledFirst(habits,day){
@@ -2828,20 +2833,50 @@ function habitsView(){
   var hs=listedHabits();
   if(!hs.length)return h+'<div class="empty">Привычек пока нет. Нажми «Новая».</div>';
   if(hs.length>10||UI.habitQuery)h+='<div class="search">'+I('search')+FORMUI.line('id="habit-q" role="searchbox" placeholder="Найти привычку" aria-label="Найти привычку"',UI.habitQuery)+clearSearchButton('habit-q',UI.habitQuery)+'</div>';
-  if(hs.length>3||UI.habitPending)h+='<button type="button" class="fchip'+(UI.habitPending?' on':'')+'" data-a="habitPending" aria-pressed="'+UI.habitPending+'">Осталось сегодня'+(UI.habitPending?' · снять фильтр':'')+'</button>';
+  if(hs.length>3||UI.habitPending||hs.some(function(h){return pendingHabit(h,T());}))h+='<button type="button" class="fchip'+(UI.habitPending?' on':'')+'" data-a="habitPending" aria-pressed="'+UI.habitPending+'">Осталось сегодня'+(UI.habitPending?' · снять фильтр':'')+'</button>';
   return h+'<div id="habit-results">'+habitResults()+'</div>';
 }
 function listedHabits(){
   return D.habits.filter(function(x){return x.owner===ME&&!x.finished;});
 }
-function pendingHabitRow(h,day){
+function minimumGoals(){
+  var data=window.GROWTH?.data();
+  return data?.ok?data.goals.filter(function(g){return g.owner===ME&&g.status==='active'&&g.link_habit_ids?.length;}):[];
+}
+function pendingMinimum(h,goals){
+  return goals.map(function(g){
+    if(!g.link_habit_ids.includes(h.id))return '';
+    var step=habitReturnState(h,g)?.step;
+    if(!step?.minimum||step.mark&&step.mark!=='small')return '';
+    var small=step.mark==='small',label=small?'Отменить минимум':'Сделал минимум';
+    return '<div class="habit-minimum" role="group" aria-label="Запасной шаг · '+esc(g.title)+'">'+
+      '<div class="growth-note">Недельная проверка · '+esc(g.title)+'</div>'+
+      '<div>'+(small?'Минимум отмечен: ':'Если мало сил: ')+'<b>'+esc(step.minimum)+'</b></div>'+
+      '<div class="growth-note">Только на этом устройстве. Счётчик привычки не изменится.</div>'+
+      '<button type="button" class="btn2" data-a="pendingMinimum" data-id="'+esc(h.id)+'" data-goal="'+esc(g.id)+
+      '" data-v="'+esc(JSON.stringify(step))+'" aria-label="'+label+': '+esc(step.minimum)+'">'+label+'</button></div>';
+  }).join('');
+}
+function recordPendingMinimum(v,id,el,event){
+  if(UI.view!=='habits'||!UI.habitPending||UI.sheet||!el?.isConnected||!el.closest('#habit-results')||
+     el.closest('[data-habit-row]')?.dataset.habitRow!==id||event?.detail>1||staleDayAction())return;
+  var goal=minimumGoals().find(function(g){return g.id===el.dataset.goal;});
+  var h=findHabit(id);
+  if(!goal||!h||!pendingHabit(h,T())){render();toast('Данные изменились. Проверь список.');return;}
+  return applyHabitMinimum(v,h,goal,function(){
+    return Array.from(document.querySelectorAll('#habit-results [data-a="pendingMinimum"]')).find(function(b){
+      return b.dataset.id===id&&b.dataset.goal===goal.id;
+    });
+  });
+}
+function pendingHabitRow(h,day,goals){
   var state=habitToday(h,day),name=esc(h.name),id=esc(h.id);
   var label=tgt(h)>1?'+1':'Готово';
   return '<div class="task habrow habit-now" data-habit-row="'+id+'">'+
     '<button type="button" class="tb" data-a="habOpen" data-id="'+id+'">'+
     '<span class="tt">'+name+'</span><span class="meta">'+esc(state.linked)+'</span></button>'+
     (state.known?'<button type="button" class="btn2" data-a="habitAddToday" data-id="'+id+'" data-v="'+day+'" data-count="'+state.count+'" data-target="'+tgt(h)+'" aria-label="'+
-      label+' · '+name+' · сегодня '+state.count+' из '+tgt(h)+'">'+label+'</button>':'')+'</div>';
+      label+' · '+name+' · сегодня '+state.count+' из '+tgt(h)+'">'+label+'</button>':'')+pendingMinimum(h,goals)+'</div>';
 }
 function addPendingHabit(day,id,el,event){
   if(UI.view!=='habits'||!UI.habitPending||!el?.isConnected||!el.closest('#habit-results')||
@@ -2866,7 +2901,8 @@ function habitResults(){
   var hs=rows.slice(0,UI.habitLimit);
   if(UI.habitQuery||UI.habitPending||rows.length>10)h+='<p class="hint" role="status">Показано '+hs.length+' из '+rows.length+'</p>';
   if(UI.habitPending){
-    h+=hs.map(function(x){return pendingHabitRow(x,t);}).join('');
+    var goals=minimumGoals();
+    h+=hs.map(function(x){return pendingHabitRow(x,t,goals);}).join('');
   }else{
     h+='<button class="habit-help" data-a="habitLegend" aria-expanded="'+UI.habitLegend+'">'+(UI.habitLegend?'Скрыть пояснения':'Что значат отметки?')+'</button>';
     if(UI.habitLegend)h+='<p class="hint">Сводка за 7 завершённых дней. ✓ — есть отметка, ◐ — часть сегодняшнего плана, · — без отметки, ? — неполные данные, — вне плана сегодня или до начала.</p>';
@@ -5412,6 +5448,7 @@ var A={
   go:function(v){UI.view=v;if(v==='tasks'){UI.filter='all';UI.tasksMode='today';UI.taskQuery='';}UI.sel=null;render();try{window.scrollTo(0,0);}catch(e){}},
   habitHelp:function(){UI.habitHelp=!UI.habitHelp;render();},
   habitLegend:function(){UI.habitLegend=!UI.habitLegend;render();},
+  pendingMinimum:recordPendingMinimum,
   habitAddToday:addPendingHabit,
   habitMore:function(){if(UI.view==='habits'){UI.habitLimit+=10;render();}},
   habitPending:function(){if(UI.view==='habits'){UI.habitPending=!UI.habitPending;UI.habitLimit=10;render();}},
