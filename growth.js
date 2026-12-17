@@ -1943,7 +1943,7 @@
   function focusedPeriodGoal(){
     var g=G.goals.find(function(item){return item.id===periodGoal.id&&item.owner===X.ME;});
     var source=periodGoal.source;
-    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':(source.kind==='habitReturn'||source.kind==='habitRing')?'К отметке привычки':source.kind==='habit'?'К привычке':source.kind==='inbox'?'К разбору входящих':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
+    var back=source?button('grSourceBack',source.kind==='entry'?'К журналу практики':(source.kind==='practice'||source.kind==='today')?'К плану на сегодня':(source.kind==='habitReturn'||source.kind==='habitRing')?'К отметке привычки':source.kind==='habit'?'К привычке':source.kind==='carry'?'К прошлым планам':source.kind==='inbox'?'К разбору входящих':'К задаче'):button('grPeriodBack','К итогам за '+periodName());
     return '<div class="growth-actions">'+back+'</div>'+
       (g?goalCard(g):'<p role="status">Цель больше недоступна.</p>');
   }
@@ -3543,13 +3543,19 @@
         fallback?.focus({preventScroll:true});fallback?.scrollIntoView?.({block:'nearest'});return;
       }
       var target=Array.from(document.querySelectorAll('[data-a="sourceGoal"],[data-a="todayGoal"]')).find(function(el){
-        return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id;
+        return el.dataset.id===source.id&&el.dataset.kind===source.kind&&el.dataset.v===id&&
+          (source.kind!=='carry'||!!el.closest('#carry-results')===source.filtered);
       });
       if(source.kind==='habitRing'){
         var panel=target?.closest('[data-ring-goals]');if(panel)panel.open=true;
         if(!target)target=Array.from(document.querySelectorAll('.habits .nm')).find(function(b){return b.dataset.id===source.id;})||document.getElementById('today-habit-q');
       }
       if(!target&&source.kind==='habitReturn')target=document.querySelector('[data-return-mark],#today-habit-results [aria-pressed="true"],#habit-results [data-a="habitReturn"],#today-habit-q,#habit-q');
+      if(!target&&source.kind==='carry'){
+        var root=document.querySelector(source.filtered?'#carry-results':'.day-review:not([data-found])');
+        target=root?.querySelector('h2,[data-a="carryClose"],[data-a="carryStart"]')||document.getElementById('carry-q')||
+          document.querySelector('[data-day-fold="carry"] summary,#day-focus');
+      }
       if(!target&&source.kind==='inbox')target=document.querySelector('#inbox-results .day-review h2,#inbox-results [data-a="carryClose"],#inbox-results [data-a="carryStart"]')||document.getElementById('qin');
       if(target){
         var fold=target.closest('details');if(fold)fold.open=true;
