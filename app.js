@@ -3047,10 +3047,7 @@ function assistantView(){
       var when=t.due_date?(asDay(t.due_date)?dayWord(t.due_date)+(t.due_time?' в '+t.due_time:''):'Некорректная дата'):'без плана';
       h+='<div class="prop as-proposal">'+(m.plan_title&&window.PLANBOT?PLANBOT.check(mi,'task',ti,t):'')+'<div style="flex:1 1 150px;min-width:0"><b>'+esc(t.title)+'</b><div class="meta"><span>'+esc(when)+'</span>'+(t.list?'<span>'+esc(asList(t.list)?t.list:'Без списка: нужного личного списка нет')+'</span>':'')+(t.recur&&t.recur!=='none'?'<span>'+I('repeat')+esc(recurText({recur:t.recur,recur_n:2,recur_days:[]}))+'</span>':'')+'</div>'+asSignalView(m,t,mi,ti)+'</div>'+(t._added?'<span class="badge">добавлено</span>':'<button class="btn2" data-a="asAdd" data-v="'+mi+':'+ti+'"'+(AS_TASK_ADDING.has(t)||window.PLANBOT&&PLANBOT.busy(m)?' disabled':'')+'>'+I('plus')+'Добавить</button>')+'</div>';
     });
-    (m.moves||[]).forEach(function(mv,vi){var tk=findTask(mv.task_id);if(!tk||tk.owner!==ME)return;
-      var stamp=mv.due_date===null?'снять день плана':asDay(mv.due_date)?'на '+dayWord(mv.due_date).toLowerCase():'некорректная дата';
-      var stale=mv._stale||!mv._before||tk.done||!asMatchesDate(tk,mv._before),needsEditor=tk.recur&&tk.recur!=='none'||mv.due_date===null&&(tk.remind_at||[]).length;
-      h+='<div class="prop"><div style="flex:1;min-width:0"><b>'+esc(tk.title)+'</b><div class="meta"><span>'+I('move')+esc(stamp)+'</span>'+(mv.reason?'<span>'+esc(mv.reason)+'</span>':'')+'</div>'+(!stale&&!needsEditor&&!mv._done&&mv.due_date!==tk.due_date?planPreview(tk,mv.due_date,true):'')+'</div>'+(mv._done?'<span class="badge">перенесено</span>':needsEditor?'<span class="badge">Измени расписание в задаче</span>':stale?'<span class="badge">Нужно новое предложение</span>':'<button class="btn2" data-a="asMove" data-v="'+mi+':'+vi+'"'+(AS_TASK_MOVING.has(tk.id)?' disabled':'')+'>Перенести</button>')+'</div>';});
+    (m.moves||[]).forEach(function(mv,vi){h+=asMoveView(mv,mi,vi);});
     if(window.HEALTH)h+=HEALTH.asCards(m,mi);
     if(m.plan_title&&window.PLANBOT)h+=PLANBOT.planFooter(m,mi);
     else if(open>1)h+='<button class="btn2" style="margin-top:8px" data-a="asAddAll" data-v="'+mi+'">Добавить все ('+open+')</button>';if(window.CYCLE)h+=CYCLE.footer(m,mi);
@@ -3146,11 +3143,38 @@ function asDay(v){
   if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
   var stamp=new Date(v+'T00:00:00Z');return !Number.isNaN(stamp.getTime())&&stamp.toISOString().slice(0,10)===v;
 }
+function asMoveView(mv,mi,vi){
+  var t=findTask(mv.task_id);if(!t||t.owner!==ME)return '';
+  var day=mv.due_date,valid=day===null||asDay(day);
+  var stale=mv._stale||!mv._before||t.done||!asMatchesDate(t,mv._before);
+  var editor=t.recur&&t.recur!=='none'||day===null&&(t.remind_at||[]).length;
+  var same=day===(t.due_date||null);
+  var badge=mv._undone?'Перенос отменён':mv._done?(mv._observed?'План подтверждён':'Перенесено'):
+    editor?'Измени расписание в задаче':stale?'Нужно новое предложение':!valid?'Проверь дату':same?'Уже в плане':'';
+  var from=mv._before?.due_date,stamp=day===null?'Снять день плана':valid?dayWord(day):'Некорректная дата';
+  if(asDay(from))stamp=dayWord(from)+' → '+stamp;
+  var notice='';
+  if(!badge){
+    if(day===null&&t.due_time)notice='Время '+t.due_time.slice(0,5)+' и сигнал по плану будут сняты.';
+    if(day&&t.due_time)notice=taskForecast(Object.assign({},t,{due_date:day}));
+    if(asDay(t.deadline_date)&&(!day||day<=t.deadline_date))notice+=(notice?' ':'')+'Срок не изменится: '+deadlineDate(t.deadline_date)+'.';
+  }
+  var manual=!mv._done&&!editor&&!t.done&&mineVisible(t)&&!hiddenTask(t)&&
+    (stale||!valid||day&&t.deadline_date&&day>t.deadline_date);
+  return '<div class="prop as-proposal"><div style="flex:1 1 150px;min-width:0"><b>'+esc(t.title)+'</b>'+
+    '<div class="meta"><span>'+I('move')+esc(stamp)+'</span>'+(mv.reason?'<span>'+esc(mv.reason)+'</span>':'')+'</div>'+
+    (notice?'<div class="gh">'+esc(notice)+'</div>':'')+(!badge?planPreview(t,day,true):'')+'</div>'+
+    (badge?'<span class="badge">'+esc(badge)+'</span>':'<button class="btn2" data-a="asMove" data-v="'+mi+':'+vi+'"'+
+      (AS_TASK_MOVING.has(t.id)?' disabled':'')+'>'+(day===null?'Снять с плана':'Перенести')+'</button>')+
+    (manual?'<button class="btn2" data-a="moveOpen" data-id="'+esc(t.id)+'"'+(AS_TASK_MOVING.has(t.id)?' disabled':'')+'>Выбрать день вручную</button>':'')+'</div>';
+}
 function asTaskDate(t){
-  return{due_date:t.due_date||null,due_time:t.due_time||null,recur:t.recur||'none'};
+  return{due_date:t.due_date||null,due_time:t.due_time||null,recur:t.recur||'none',
+    deadline_date:t.deadline_date||null,action_revision:t.action_revision||null};
 }
 function asMatchesDate(task,before){
   var current=asTaskDate(task);
+  if(current.action_revision&&!before.action_revision)return false;
   return Object.keys(before).every(function(k){return current[k]===before[k];});
 }
 function asMoves(rows,baseline){
@@ -3207,35 +3231,53 @@ async function asMoveTask(v){
     toast('Измени расписание и напоминания в карточке задачи.');return;
   }
   if(mv.due_date!==null&&!asDay(mv.due_date)){toast('Некорректная дата. Попроси исправить предложение.');return;}
-  var f={due_date:mv.due_date};
+  var epoch=sessionEpoch,f={due_date:mv.due_date};
   if(f.due_date===null)f.due_time=null;
-  function applied(row){return row&&!row.done&&Object.keys(f).every(function(k){return asTaskDate(row)[k]===f[k];});}
-  function expected(row){return row&&!row.done&&asMatchesDate(row,mv._before);}
-  function stale(){mv._stale=true;asSave();toast('Задача уже изменилась. Попроси новое предложение.');}
+  function active(){return currentSession(user,epoch);}
+  function applied(row){return row&&row.owner===user&&!row.done&&!row.archived_at&&(row.recur||'none')==='none'&&
+    Object.keys(f).every(function(k){return asTaskDate(row)[k]===f[k];});}
+  function stale(row){
+    if(row)asCacheTask(row);
+    mv._stale=true;asSave();
+    toast('Задача уже изменилась.'+(row?.deadline_date?' Срок: '+deadlineDate(row.deadline_date)+'.':'')+' Проверь план ещё раз.');
+  }
+  if(!asMatchesDate(local,mv._before)){stale();render();return;}
   AS_TASK_MOVING.add(id);render();
   try{
     var remote=await asReadTask(id,user);
-    if(remote&&(remote.archived_at||(remote.recur||'none')!=='none'||mv.due_date===null&&(remote.remind_at||[]).length)){
-      asCacheTask(remote);stale();return;
+    if(!active()||AS.msgs[+p[0]]!==m)return;
+    if(!remote||remote.done||remote.archived_at||!asMatchesDate(remote,mv._before)||
+      (remote.recur||'none')!=='none'||mv.due_date===null&&(remote.remind_at||[]).length){stale(remote);return;}
+    if(applied(remote)){asCacheTask(remote);mv._done=mv._observed=true;asSave();toast('План уже совпадает.');return;}
+    var restore={due_date:remote.due_date||null};
+    if(f.due_date===null)restore.due_time=remote.due_time||null;
+    var edit,saved;
+    try{edit=await writeTaskPlan(remote,f,user);}
+    catch(error){
+      if(!active())return;
+      saved=await asReadTask(id,user);
+      if(!applied(saved))throw error;
     }
-    if(!applied(remote)){
-      if(!expected(remote)){if(remote)asCacheTask(remote);stale();return;}
-      var saved;
-      try{
-        asSameUser(user);
-        var edit=await writeTaskPlan(remote,f,user);
-        if(edit)saved=edit.task;
-      }
-      catch(e){remote=await asReadTask(id,user);if(!applied(remote))throw e;saved=remote;}
-      asSameUser(user);
-      if(!saved){remote=await asReadTask(id,user);if(!applied(remote)){if(remote)asCacheTask(remote);stale();return;}saved=remote;}
-      remote=saved;
+    if(!active())return;
+    if(edit){
+      saved=edit.task;
+      if(!applied(saved)||saved.action_revision!==edit.applied_revision){stale(saved);return;}
+    }else if(!saved){
+      var latest=await asReadTask(id,user);
+      if(active())stale(latest);return;
     }
-    asSameUser(user);
-    if(!applied(remote))throw new Error('Не удалось подтвердить новый срок.');
-    asCacheTask(remote);mv._done=true;asSave();toast('Перенесено');
-  }catch(e){if(ME===user)err(e);}
-  finally{AS_TASK_MOVING.delete(id);if(ME===user)render();}
+    asCacheTask(saved);mv._done=true;mv._observed=!edit;asSave();
+    var message=mv._observed?'После проверки план совпадает.':f.due_date?'План: '+dayWord(f.due_date):'День плана снят';
+    if(saved.deadline_date)message+=(f.due_date&&f.due_date>saved.deadline_date?' · позже срока ':' · срок ')+deadlineDate(saved.deadline_date);
+    var rev=saved.action_revision;
+    toast(message,edit&&rev?async function(){
+      if(!active())return;
+      var guard={action_revision:rev,due_date:saved.due_date||null,due_time:saved.due_time||null,done:false};
+      if(!await patchTask(id,restore,guard)||!active())return;
+      mv._undone=true;asSave();render();toast('Прежний план восстановлен.');
+    }:null);
+  }catch(e){if(active())err(e);}
+  finally{AS_TASK_MOVING.delete(id);if(active())render();}
 }
 
 /* каркас */
