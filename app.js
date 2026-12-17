@@ -1519,22 +1519,35 @@ function refreshDayLimits(){
 }
 window.addEventListener('focus',refreshDayLimits);
 window.addEventListener('storage',function(e){if(ME&&(e.key==='zadachi-day-plan:'+ME||e.key==='zadachi-calendar-plans:'+ME))refreshDayLimits();});
-async function updateDayLimits(s,limits){
+async function updateDayLimits(s,limits,undoing){
   var owner=ME,epoch=sessionEpoch,state=PlanBudget;
   if(state.busy||!appReady())return;
   if(typeof TASKCAPTURE.updatePlan!=='function'||s.calendarBudget&&typeof TASKCAPTURE.updateCalendarPlan!=='function'){toast('Обнови страницу, чтобы сохранить время. Минуты в форме не изменились.');return;}
-  state.busy=true;state.readVersion++;renderSheet();
+  state.busy=true;state.readVersion++;if(!undoing)renderSheet();
   try{
     var result=s.calendarBudget?await TASKCAPTURE.updateCalendarPlan(owner,s.targetDay,limits,s.priorPlan):
       await TASKCAPTURE.updatePlan(owner,limits,s.priorPlan);
     if(!currentSession(owner,epoch))return;
     if(s.calendarBudget){state.calendar=result.plan;state.calendarError=false;}
     else{state.saved=result.plan;state.error=false;}
-    if(UI.sheet===s){
-      if(result.applied)closeSheet();
+    if(undoing){
+      toast(result.applied?'Вернул прежние настройки времени.':'Время уже изменилось. Оставил новые настройки.');
+    }else if(UI.sheet===s){
+      if(result.applied){
+        closeSheet();
+        var before=s.priorPlan;
+        if(JSON.stringify(before)!==JSON.stringify(limits)){
+          var reverse={openedDay:s.openedDay,targetDay:s.targetDay,calendarBudget:s.calendarBudget,priorPlan:limits};
+          toast(limits?'Время на день сохранено.':'Настройка времени снята.',function(){
+            if(!currentSession(owner,epoch))return;
+            if(reverse.openedDay!==T()){toast('Начался новый день. Настройки не изменены.');return;}
+            return updateDayLimits(reverse,before,true);
+          });
+        }
+      }
       else{s.priorPlan=s.calendarBudget?result.plan[s.targetDay]||null:result.plan;s.planConflict=true;}
     }
-  }catch(e){if(currentSession(owner,epoch))toast('Не удалось сохранить время. Введённые минуты остались в форме.');}
+  }catch(e){if(currentSession(owner,epoch))toast(undoing?'Не удалось отменить изменение времени. Проверь настройки дня.':'Не удалось сохранить время. Введённые минуты остались в форме.');}
   finally{
     state.busy=false;
     if(currentSession(owner,epoch)){
@@ -1551,13 +1564,61 @@ function openDayLimits(day){
     available:saved?.available,rest:saved?.rest};
   renderSheet(true);
 }
+function budgetDraft(s){
+  var available=DAYPLAN.minutes(s.available,0);
+  var rest=s.rest==null||s.rest===''?0:DAYPLAN.minutes(s.rest,0);
+  if(available===null||rest===null||rest>available)return null;
+  return {day:s.targetDay,available:available,rest:rest};
+}
+function previousBudget(s){
+  if(PlanBudget.error||PlanBudget.calendarError||s.planConflict||s.openedDay!==T())return null;
+  var blank=s.available==null||s.available==='',emptyRest=s.rest==null||s.rest==='';
+  if(!emptyRest||!blank&&!budgetDraft(s))return null;
+  for(var i=1;i<=7;i++){
+    var prior=dayLimits(addDays(s.targetDay,-i));
+    if(prior&&(blank||+prior.rest>0&&+prior.rest<=+s.available)){
+      return {day:prior.day,available:blank?+prior.available:null,rest:+prior.rest};
+    }
+  }
+  return null;
+}
+function budgetHint(s){
+  if(s.openedDay!==T())return '<p class="gh">Начался новый день. Открой настройку времени снова.</p>';
+  var sample=previousBudget(s),limits=budgetDraft(s),html='';
+  if(sample){
+    var label=sample.available===null?'Взять резерв':'Взять время';
+    html='<button type="button" class="btn2" data-a="budgetSample" data-v="'+sample.day+'" data-values="'+
+      esc(JSON.stringify(sample))+'"'+(PlanBudget.busy?' disabled':'')+'>'+label+' за '+esc(fmtDM(sample.day))+' · '+
+      (sample.available===null?'':sample.available+' мин, отдых ')+sample.rest+' мин</button>';
+  }
+  if(!limits){
+    if((s.available==null||s.available==='')&&(s.rest==null||s.rest===''))return html;
+    return html+'<p class="gh" role="status">'+(s.available==null||s.available===''?'Укажи общее время, включая отдых.':
+      DAYPLAN.minutes(s.available,0)!==null&&DAYPLAN.minutes(s.rest,0)!==null?'Резерв больше доступного времени.':'Укажи целые минуты от 0 до 1440.')+'</p>';
+  }
+  var load=DAYPLAN.budgetPreview(myTasks().filter(function(t){return !hiddenTask(t);}),s.targetDay,T(),limits);
+  var p=load.plan,d=load.outside,extra=d.known+d.unknown>0;
+  var lines=['<b>На задачи: '+p.capacity+' мин · отдых: '+p.rest+' мин</b>'];
+  function amount(work){
+    return (work.known?'по оценкам '+work.known+' мин':'')+(work.unknown?(work.known?' · ':'')+'без оценки: '+work.unknown:'');
+  }
+  lines.push('<span>'+(p.known||p.unknown?'В плане: '+amount(p):'Открытых дел в плане нет.')+'</span>');
+  if(extra)lines.push('<span>Сроки вне плана: '+amount(d)+'</span>');
+  var excess=p.known+d.known-p.capacity;
+  if(d.known&&p.known>p.capacity)lines.push('<span>На сам план не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин.</span>');
+  if(excess>0)lines.push('<b>'+(d.known?'Если добавить дела со сроком, не хватит ':'Не хватает ')+(p.unknown||d.unknown?'минимум ':'')+excess+' мин</b>');
+  else if(p.unknown||d.unknown)lines.push('<span>Для полного расчёта нужны оценки.</span>');
+  else if(p.known||d.known)lines.push('<span>'+(extra?'С учётом сроков: ':'')+(excess===0?'всё время на задачи распределено.':'остаток по оценкам '+(-excess)+' мин')+'</span>');
+  return html+'<div class="sum" role="status" tabindex="-1">'+lines.join('')+'</div>';
+}
 function dayLimitsForm(s){
   var d=PlanBudget.busy?' disabled':'',saved=dayLimits(s.targetDay);
   var hint=s.targetDay===T()?'Укажи оставшееся время на сегодня, включая резерв на отдых.':'Сколько времени будет в этот день, включая отдых? Резерв вычтем из времени на задачи.';
   return '<p class="gh">'+hint+' Время не уменьшается автоматически. Настройка только на этом устройстве.</p>'
     +(s.planConflict?'<p role="status" class="gh"><b>Время изменилось в другой вкладке.</b> '+(saved?'Сейчас указано '+esc(saved.available)+' мин, резерв '+esc(saved.rest)+' мин.':'Сейчас время не указано.')+' Твой ввод остался в форме. Сохрани его, только если хочешь заменить эти значения.</p>':'')
     +'<label><span class="gl">Доступно минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-available" value="'+esc(s.available==null?'':s.available)+'" inputmode="numeric"'+d+'></label>'
-    +'<label><span class="gl">Оставить в резерве, минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-rest" value="'+esc(s.rest==null?'':s.rest)+'" inputmode="numeric"'+d+'></label>';
+    +'<label><span class="gl">Оставить в резерве, минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-rest" value="'+esc(s.rest==null?'':s.rest)+'" inputmode="numeric"'+d+'></label>'+
+    '<div id="budget-preview">'+budgetHint(s)+'</div>';
 }
 function reliefEligible(t,focusIds){
   return canEstimate(t)&&!t.assignee&&!hiddenTask(t)&&t.status!=='pending'&&!focusIds.includes(t.id)&&
@@ -3945,7 +4006,7 @@ function bindSheet(){
   });
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
-  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var count=root.querySelector('#past-count');
   if(count)count.addEventListener('input',function(){
     if(s.busy)return;
@@ -4369,12 +4430,22 @@ var A={
   calendarBudget:function(day){
     if(UI.view==='calendar'&&UI.cal==='day'&&day===UI.calDay&&asDay(day)&&day>=T())openDayLimits(day);
   },
+  budgetSample:function(day,id,el){
+    var s=UI.sheet;if(s?.type!=='day-limits'||PlanBudget.busy||!el.isConnected)return;
+    var sample=previousBudget(s);
+    if(!sample||day!==sample.day||JSON.stringify(sample)!==el.dataset.values){
+      renderSheet();toast('Время изменилось. Проверь значения ещё раз.');return;
+    }
+    if(sample.available!==null)s.available=sample.available;
+    s.rest=sample.rest;renderSheet();
+    document.querySelector('#budget-preview [role="status"]')?.focus({preventScroll:true});
+  },
   saveDayLimits:function(){
     var s=UI.sheet;if(!s||s.type!=='day-limits')return;
     if(s.openedDay!==T()){closeSheet();render();toast('Начался новый день. Открой настройки времени снова.');return;}
-    var available=DAYPLAN.minutes(s.available,0),rest=DAYPLAN.minutes(s.rest,0);
-    if(available===null||(rest===null&&s.rest)||rest>available){toast('Укажи минуты от 0 до 1440. Резерв не должен превышать доступное время.');return;}
-    return updateDayLimits(s,{day:s.targetDay,available:available,rest:rest||0});
+    var limits=budgetDraft(s);
+    if(!limits){toast('Укажи минуты от 0 до 1440. Резерв не должен превышать доступное время.');return;}
+    return updateDayLimits(s,limits);
   },
   clearDayLimits:function(){
     var s=UI.sheet;if(!s||s.type!=='day-limits')return;

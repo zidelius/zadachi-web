@@ -1281,3 +1281,7 @@ select.fld:not([multiple]):not([size]){
 .hweek button[aria-current="date"]{outline:2px solid var(--ink);outline-offset:1px}
 .habit-week-info{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:var(--text-small)}
 .habit-week-info button{flex-shrink:0}
+
+#budget-preview{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#budget-preview:empty{display:none}
+#budget-preview .btn2{white-space:normal;min-height:44px;padding-block:8px}

@@ -59,6 +59,16 @@
     planned.forEach(function(t){var n=minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
     return {known:known,unknown:unknown,available:available,rest:rest,capacity:capacity};
   }
+  function budgetPreview(tasks,day,today,limits){
+    var planned=[],outside=[];
+    tasks.forEach(function(t){
+      if(t.done||t.archived_at)return;
+      if(t.due_date===day)planned.push(t);
+      else if(t.deadline_date&&(day===today?t.deadline_date<=today:
+        t.deadline_date===day&&(!t.due_date||t.due_date<today||t.due_date>day)))outside.push(t);
+    });
+    return {plan:workload(planned,limits),outside:workload(outside,null)};
+  }
   function build(tasks,day,limits,focusIds,nowMinutes,stageIds,clock){
     var focus=new Set(focusIds||[]),stage=new Set(stageIds||[]);
     var rank=function(a,b){return compare(a,b,day,focus,stage);};
@@ -163,5 +173,5 @@
     var text=norm([t.title,t.details].concat((t.subs||[]).map(function(s){return s.t;})).join(' '));
     return norm(query).trim().split(/\s+/).every(function(word){return text.includes(word);});
   }
-  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
+  return {minutes:minutes,priority:priority,firstIncomplete:firstIncomplete,build:build,budgetPreview:budgetPreview,moveImpact:moveImpact,deadlineFit:deadlineFit,match:match};
 });
