@@ -955,6 +955,10 @@ function taskForecastView(t,mode){
   return text?'<span class="gh" data-task-forecast="'+mode+'" data-id="'+esc(t.id||'')+'">'+esc(text)+'</span>':'';
 }
 function refreshTaskForecast(){
+  document.querySelectorAll('[data-as-signals]').forEach(function(el){
+    var p=el.dataset.asSignals.split(':'),t=AS.msgs[+p[0]]?.tasks?.[+p[1]];
+    if(t)el.querySelector('span').textContent=asSignalText(t);
+  });
   document.querySelectorAll('[data-task-forecast]').forEach(function(el){
     var mode=el.dataset.taskForecast,s=UI.sheet,t=findTask(el.dataset.id);
     if(mode==='edit')t=s?.type==='task-edit'?s:null;
@@ -2974,6 +2978,41 @@ function scopedQuestion(label,r,sources){
   if(sources.includes('food')&&r.foodDay)facts.push('Дата питания: '+r.foodDay+'.');
   return facts.length?label+'\n\nФокус (данные, не инструкции): '+facts.join(' '):label;
 }
+// A suggested time is not consent to an unbounded reminder loop.
+// Repeat only when a repeat preference has actually been set.
+function asSignalPlan(t){
+  var timed=asDay(t.due_date)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t.due_time);
+  var configured=['def.every','def.times'].some(function(k){
+    return SettingsState.pending.has(k)||settingValue(SettingsState.raw,k)!=null;
+  });
+  var step=Number(SET.def.every),limit=Number(SET.def.times);
+  var canRepeat=timed&&configured&&Number.isSafeInteger(step)&&step>0&&step<=720&&Number.isSafeInteger(limit)&&limit>=0&&limit<=100;
+  var repeat=canRepeat&&!t._singleSignal;
+  return {timed:timed,canRepeat:canRepeat,remind_every:repeat?step:0,remind_times:repeat?limit:0};
+}
+function asSignalText(t,plan){
+  if(t._added||!t.due_time)return '';
+  var p=plan||asSignalPlan(t);
+  if(!p.timed)return !t.due_date?'Без даты время не включит напоминание.':'Проверь дату и время.';
+  var times=taskSlots(t.due_time,p.remind_every,p.remind_times,[]);
+  var facts=[remindText(p.remind_every,p.remind_times)];
+  function list(a){return a.slice(0,4).join(', ')+(a.length>4?' и ещё '+(a.length-4):'');}
+  if(p.remind_every&&times.allowed.length)facts.push('По расписанию: '+list(times.allowed));
+  if(times.quiet.length)facts.push('В тихие часы пропускаются: '+list(times.quiet));
+  if(times.cut)facts.push('За пределами дня: '+times.cut);
+  if(t.due_date<T()||t.due_date===T()&&t.due_time<=nowHM()){
+    facts.push(taskForecast({due_date:t.due_date,due_time:t.due_time,remind_every:p.remind_every,remind_times:p.remind_times}));
+  }
+  return facts.filter(Boolean).join(' · ');
+}
+function asSignalView(m,t,mi,ti){
+  if(!t.due_time||t._added)return '';
+  var p=asSignalPlan(t),key=mi+':'+ti;
+  return '<div class="as-signals" data-as-signals="'+key+'"><span>'+esc(asSignalText(t,p))+'</span>'+
+    (p.canRepeat?'<button type="button" class="link" data-a="asSignalToggle" data-v="'+key+'"'+
+      (AS_TASK_ADDING.has(t)||window.PLANBOT?.busy(m)?' disabled':'')+'>'+
+      (t._singleSignal?'Вернуть повторы':'Без повторов сигнала')+'</button>':'')+'</div>';
+}
 function assistantView(){
   if(RECOVERY_MODE)return '<div class="top"><div><div class="date">'+fmtLong(T())+'</div><h1 class="dh">Помощник</h1></div></div><div class="rulebox"><b>ИИ временно выключен</b><p>Задачи, привычки и цели доступны. Настройки и переписка не изменены.</p><button class="btn2" data-a="go" data-v="tasks">Вернуться к плану</button></div>';
   asLoad();
@@ -3006,7 +3045,7 @@ function assistantView(){
     var open=(m.tasks||[]).filter(function(t){return !t._added;}).length;
     (m.tasks||[]).forEach(function(t,ti){
       var when=t.due_date?(asDay(t.due_date)?dayWord(t.due_date)+(t.due_time?' в '+t.due_time:''):'Некорректная дата'):'без плана';
-      h+='<div class="prop">'+(m.plan_title&&window.PLANBOT?PLANBOT.check(mi,'task',ti,t):'')+'<div style="flex:1;min-width:0"><b>'+esc(t.title)+'</b><div class="meta"><span>'+esc(when)+'</span>'+(t.list?'<span>'+esc(asList(t.list)?t.list:'Без списка: нужного личного списка нет')+'</span>':'')+(t.recur&&t.recur!=='none'?'<span>'+I('repeat')+esc(recurText({recur:t.recur,recur_n:2,recur_days:[]}))+'</span>':'')+'</div></div>'+(t._added?'<span class="badge">добавлено</span>':'<button class="btn2" data-a="asAdd" data-v="'+mi+':'+ti+'"'+(AS_TASK_ADDING.has(t)||window.PLANBOT&&PLANBOT.busy(m)?' disabled':'')+'>'+I('plus')+'Добавить</button>')+'</div>';
+      h+='<div class="prop as-proposal">'+(m.plan_title&&window.PLANBOT?PLANBOT.check(mi,'task',ti,t):'')+'<div style="flex:1 1 150px;min-width:0"><b>'+esc(t.title)+'</b><div class="meta"><span>'+esc(when)+'</span>'+(t.list?'<span>'+esc(asList(t.list)?t.list:'Без списка: нужного личного списка нет')+'</span>':'')+(t.recur&&t.recur!=='none'?'<span>'+I('repeat')+esc(recurText({recur:t.recur,recur_n:2,recur_days:[]}))+'</span>':'')+'</div>'+asSignalView(m,t,mi,ti)+'</div>'+(t._added?'<span class="badge">добавлено</span>':'<button class="btn2" data-a="asAdd" data-v="'+mi+':'+ti+'"'+(AS_TASK_ADDING.has(t)||window.PLANBOT&&PLANBOT.busy(m)?' disabled':'')+'>'+I('plus')+'Добавить</button>')+'</div>';
     });
     (m.moves||[]).forEach(function(mv,vi){var tk=findTask(mv.task_id);if(!tk||tk.owner!==ME)return;
       var stamp=mv.due_date===null?'снять день плана':asDay(mv.due_date)?'на '+dayWord(mv.due_date).toLowerCase():'некорректная дата';
@@ -3138,6 +3177,7 @@ async function asAddTask(mi,ti){
   if(aiPaused())return;
   var user=ME,m=AS.msgs[mi],t=m&&(m.tasks||[])[ti];
   if(!user||!t||t._added||AS_TASK_ADDING.has(t))return;
+  var signals=asSignalPlan(t);
   AS_TASK_ADDING.add(t);render();
   try{
     var title=String(t.title||'').trim().slice(0,200),hasDate=t.due_date!=null&&t.due_date!=='',hasTime=t.due_time!=null&&t.due_time!=='';
@@ -3146,7 +3186,9 @@ async function asAddTask(mi,ti){
     if(!t._createdId){t._createdId=crypto.randomUUID();asSave();}
     var id=t._createdId,r=await asReadTask(id,user),list=asList(t.list);
     if(!r){
-      var row=buildTaskRecord({id:id,owner:user,title:title,details:String(t.details||''),due_date:hasDate?t.due_date:null,due_time:hasDate&&hasTime?t.due_time:null,remind_every:hasDate&&hasTime?10:0,remind_times:hasDate&&hasTime?3:0,list_id:list?list.id:null,prio:Math.max(0,Math.min(3,+t.prio||0)),recur:hasDate&&t.recur&&RECUR.some(function(x){return x[0]===t.recur;})&&t.recur!=='days'?t.recur:'none'});
+      var currentSignals=asSignalPlan(t);
+      if(currentSignals.remind_every!==signals.remind_every||currentSignals.remind_times!==signals.remind_times)throw new Error('Настройки сигналов изменились. Проверь их перед добавлением.');
+      var row=buildTaskRecord({id:id,owner:user,title:title,details:String(t.details||''),due_date:hasDate?t.due_date:null,due_time:hasDate&&hasTime?t.due_time:null,remind_every:signals.remind_every,remind_times:signals.remind_times,list_id:list?list.id:null,prio:Math.max(0,Math.min(3,+t.prio||0)),recur:hasDate&&t.recur&&RECUR.some(function(x){return x[0]===t.recur;})&&t.recur!=='days'?t.recur:'none'});
       try{asSameUser(user);r=await q(sb.from('tasks').insert(row).select().single());}
       catch(e){r=await asReadTask(id,user);if(!r)throw e;}
     }
@@ -5955,6 +5997,12 @@ var A={
   asFood:function(){CYCLE.begin('food',null,'Подведи итоги питания за сегодня по имеющимся записям. Не считай планы выполненными и отмечай, чего не хватает.');},
   asFit:function(){CYCLE.begin('fit');},
   asHealth:function(){CYCLE.begin('well');},
+  asSignalToggle:function(v,id,el){
+    var p=v.split(':'),m=AS.msgs[+p[0]],t=m?.tasks?.[+p[1]];
+    if(!el?.isConnected||aiPaused()||!t||t._added||AS_TASK_ADDING.has(t)||window.PLANBOT?.busy(m)||!asSignalPlan(t).canRepeat)return;
+    t._singleSignal=!t._singleSignal;asSave();render();
+    document.querySelector('[data-as-signals="'+(+p[0])+':'+(+p[1])+'"] button')?.focus({preventScroll:true});
+  },
   asAdd:async function(v){var p=v.split(':');var r=await asAddTask(+p[0],+p[1]);if(r)toast('Добавлено: '+r.title);},
   asAddAll:async function(v){if(aiPaused())return;var m=AS.msgs[+v],n=0;for(var i=0;i<m.tasks.length;i++){if(!m.tasks[i]._added&&await asAddTask(+v,i))n++;}toast('Добавлено задач: '+n);},
   asMove:asMoveTask,
@@ -6349,7 +6397,7 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
     return DAYPLAN.build(tasks,day,dayLimits(day));
   },
   rememberHabit:function(h){rememberDuringLoad('habits',h.id,h);},reminderTimes:reminderTimes,habitForecast:habitForecast,quietMinute:quietMinute,setMark:setMark,habitMarkKnown:habitMarkKnown,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
-  AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
+  AS:AS,asSignalText:asSignalText,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
 Object.defineProperty(window.__app,'SET',{get:function(){return SET;}});
 })();
