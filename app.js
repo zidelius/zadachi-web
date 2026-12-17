@@ -4487,7 +4487,7 @@ function refreshHabitMatches(s){
 function habitForm(d){
   var h=d._draft&&!d.id?'<div class="sum"><span>Черновик привычки восстановлен</span><button class="link" data-a="habitDraftClear">Начать заново</button></div>':'';
   h+=FORMUI.line('class="fld" id="d-name" placeholder="Название привычки" aria-label="Название"',d.name);
-  if(!d.id)h+='<div id="habit-draft-warning" hidden><p class="gh" role="alert"></p><button type="button" class="link" data-a="habitDraftLeave">Закрыть без сохранения изменений</button></div><div id="habit-matches"></div>';
+  if(!d.id)h+='<div id="habit-draft-warning" hidden><p class="gh" role="alert"></p><div id="habit-draft-versions"></div><button type="button" class="link" data-a="habitDraftLeave">Закрыть без сохранения изменений</button></div><div id="habit-matches"></div>';
   h+='<div><div class="gl">Значок</div><div class="icons">'+HICONS.map(function(n){return '<button class="'+(n===d.icon?'on':'')+'" data-a="set" data-k="icon" data-v="'+n+'" aria-label="Значок '+n+'">'+I(n)+'</button>';}).join('')+'</div></div>';
   h+='<div><div class="gl">Цвет</div>'+colorChips(d.color,'color',COLORS)+'</div>';
   h+=chips('Сколько раз в день',[1,2,3,4,5,8,10].map(function(x){return[x,x+' '+plural(x,'раз','раза','раз')];}),d.target,'target','',customChip('target',d.target,[1,2,3,4,5,8,10],'раз'));
@@ -5239,9 +5239,70 @@ function habitDraftWarning(s,message){
   if(box){
     box.hidden=!message;
     box.querySelector('p').textContent=message||'';
+    box.querySelector('#habit-draft-versions').innerHTML='';
   }
   return !message;
 }
+function habitDraftSummary(d){
+  var days=d.dmode==='wk'?'по будням':d.dmode==='pick'?(d.days.length?daysText(d):'дни не выбраны'):'каждый день';
+  var times=reminderTimes(d.times),interval=Number(d.remind_every);
+  return '<b>'+esc(d.name.trim()||'Без названия')+'</b> · '+esc(days)+' · '+tgt(d)+' в день · '+
+    (times.length?esc(times.join(', '))+(interval>0?' · повтор через '+interval+' мин':''):'без напоминаний');
+}
+function habitDraftConflict(s,raw){
+  var other;
+  try{other=JSON.parse(raw);}catch(e){}
+  if(!other||other.type!=='habit-edit'||other.id||typeof other.name!=='string'||
+     !Array.isArray(other.days)||!Array.isArray(other.times)||!other.times.every(function(v){return typeof v==='string';})){
+    return habitDraftWarning(s,raw===null?'Черновика на устройстве больше нет. Проверь, не создана ли уже привычка.':'Не удалось сравнить черновики. Эта версия не записана.');
+  }
+  habitDraftWarning(s,'На устройстве другой черновик. Выбери версию. Привычка не будет создана.');
+  var box=document.getElementById('habit-draft-versions');
+  if(!box||UI.sheet!==s)return false;
+  var base=habitDraftBases.get(s);
+  base.compared=raw;
+  box.innerHTML='<div>В этой форме: '+habitDraftSummary(s)+'</div><div>На устройстве: '+habitDraftSummary(other)+'</div>'+
+    '<button type="button" class="btn2" data-a="habitVersion" data-v="stored">Открыть сохранённую версию</button>'+
+    (other._newId||s._newId?'<p class="gh">Возможна незавершённая отправка. Проверь список привычек перед повтором.</p>':
+      habitDraftText(s)===base.empty?'':'<button type="button" class="btn2" data-a="habitVersion" data-v="mine">Заменить черновик моей версией</button>');
+  return false;
+}
+function chooseHabitVersion(v,id,el){
+  var s=UI.sheet,base=habitDraftBases.get(s),owner=ME,epoch=sessionEpoch;
+  if(!base||base.owner!==owner||s.id||taskSaving.has(s)||!el?.isConnected||!el.closest('#habit-draft-versions')||
+     !base.compared||!['mine','stored'].includes(v))return;
+  var key=draftKey('habit-edit'),before=base.compared,oldBase=base.raw,mine=habitDraftText(s);
+  try{
+    var raw=localStorage.getItem(key);
+    if(raw!==before){
+      if(raw===oldBase)habitDraftWarning(s,'');else habitDraftConflict(s,raw);
+      toast('Черновик изменился ещё раз. Проверь его.');return;
+    }
+    if(v==='mine'){
+      if(s._newId||JSON.parse(before)._newId||mine===base.empty)return;
+      localStorage.setItem(key,mine);base.raw=mine;habitDraftWarning(s,'');
+    }else startHabit();
+    var chosen=UI.sheet,after=habitDraftText(chosen),expected=v==='mine'?mine:before;
+    toast(v==='mine'?'Твоя версия сохранена на устройстве.':'Открыт сохранённый черновик.',function(){
+      if(!currentSession(owner,epoch))return;
+      try{
+        if(UI.sheet!==chosen||taskSaving.has(chosen)||habitDraftText(chosen)!==after||localStorage.getItem(key)!==expected){
+          toast('Версия изменилась. Отмена недоступна.');return;
+        }
+        if(v==='mine')localStorage.setItem(key,before);
+      }catch(e){toast('Не удалось отменить выбор. Проверь хранилище устройства.');return;}
+      base.raw=oldBase;UI.sheet=s;renderSheet(true);
+    });
+  }catch(e){toast('Не удалось выбрать версию. Проверь хранилище устройства.');}
+}
+window.addEventListener('storage',function(e){
+  var s=UI.sheet,base=habitDraftBases.get(s);
+  if(!base||base.owner!==ME||s.id||taskSaving.has(s)||base.unreadable||e.key!==null&&e.key!==draftKey('habit-edit'))return;
+  try{
+    var raw=localStorage.getItem(draftKey('habit-edit'));
+    if(raw!==base.raw)habitDraftConflict(s,raw);else habitDraftWarning(s,'');
+  }catch(err){habitDraftWarning(s,'Не удалось проверить сохранённую версию.');}
+});
 function storeHabitDraft(s,mode){
   var base=habitDraftBases.get(s);
   if(!base||base.owner!==ME||s.id||taskSaving.has(s))return false;
@@ -5252,7 +5313,7 @@ function storeHabitDraft(s,mode){
       return mode==='submit';
     }
     if(raw!==base.raw){
-      return habitDraftWarning(s,'Черновик изменился или недоступен. Эта версия не записана. Чтобы увидеть сохранённую, закрой форму и открой её снова.');
+      return habitDraftConflict(s,raw);
     }
     var empty=text===base.empty&&!s._newId;
     if(mode==='clear'||empty){
@@ -5414,8 +5475,9 @@ async function saveHabit(confirmation){
   }
   var tms=reminderTimes(s.times||[]),editing=!!s.id;
   var f={name:s.name.trim(),icon:s.icon,color:s.color,target:+s.target||1,days:days,remind:tms[0]||null,remind_at:tms.slice(1),remind_every:tms.length?(+s.remind_every||0):0};
-  var id=s.id||s._newId||(s._newId=crypto.randomUUID());
+  var hadId=!!s._newId,id=s.id||s._newId||(s._newId=crypto.randomUUID());
   if(!editing&&!storeHabitDraft(s,'submit')){
+    if(!hadId){delete s._newId;storeHabitDraft(s,'auto');}
     document.getElementById('habit-draft-warning')?.scrollIntoView?.({block:'center'});
     toast('Проверь черновик. Привычка не отправлена.');return false;
   }
@@ -6201,6 +6263,7 @@ var A={
     var s=UI.sheet;
     if(s?.type==='habit-edit'&&!s.id&&storeHabitDraft(s,'clear'))startHabit();
   },
+  habitVersion:chooseHabitVersion,
   habitDraftLeave:function(){
     var s=UI.sheet,warning=document.getElementById('habit-draft-warning');
     if(s?.type==='habit-edit'&&!s.id&&!taskSaving.has(s)&&warning&&!warning.hidden)closeSheet();
