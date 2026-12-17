@@ -43,18 +43,26 @@
     }catch(e){throw Error('Не удалось прочитать историю проверок. Чтобы не потерять записи, запуск приостановлен.');}
     return {raw:raw,rows:rows};
   }
-  function create(id,value){
+  function create(id,value,week){
     if(!own(id))throw Error('Цель больше недоступна. Выбери её снова.');
-    var previous=history(id),start=X.T();
-    if(previous.rows.some(function(row){var prior=normal(row);return prior&&!finished(prior,start);}))throw Error('Текущая неделя ещё не завершилась.');
+    var previous=history(id),today=X.T(),start=week===undefined?today:week;
+    if(!validDay(start)||start>today||X.addDays(start,6)<today)throw Error('Исходная неделя недоступна. Начни новую проверку.');
     var p=normal(Object.assign({},value,{id:X.uid(),start:start,log:{}}));
     if(!p)throw Error('Укажи узнаваемый сигнал и конкретное действие.');
     if(p.habit&&!habits(own(id)).some(function(h){return h.id===p.habit;}))throw Error('Связанная привычка больше недоступна. Выбери другой вариант.');
     if(value.expected!==null&&value.expected!==undefined&&!forecasts(p))throw Error('Ожидание должно быть от 1 до '+opportunity(p)+' дней либо пустым.');
+    if(week!==undefined&&previous.rows.length){
+      var saved=normal(previous.rows[0]);
+      // A retry can follow a successful write and a failed draft cleanup.
+      if(saved&&!saved.stop&&saved.start===start&&saved.habit===p.habit&&saved.cue===p.cue&&saved.action===p.action&&
+        saved.minimum===p.minimum&&saved.expected===p.expected&&saved.days.join(',')===p.days.join(','))return saved;
+      throw Error('У цели уже есть другая проверка. Её записи оставлены без изменений.');
+    }
+    if(previous.rows.some(function(row){var prior=normal(row);return prior&&!finished(prior,today);}))throw Error('Текущая неделя ещё не завершилась.');
     var k=key(id),latest;
     try{latest=localStorage.getItem(k);}catch(e){throw Error('Не удалось проверить историю. Изменения не сохранены.');}
-    if(latest!==previous.raw||start!==X.T())throw Error('День или история изменились. Проверь данные и повтори запуск.');
-    try{localStorage.setItem(k,JSON.stringify([p].concat(previous.rows)));}catch(e){throw Error('Хранилище браузера недоступно. Изменения не сохранены.');}
+    if(latest!==previous.raw||today!==X.T())throw Error('День или история изменились. Проверь данные и повтори запуск.');
+    try{localStorage.setItem(k,JSON.stringify([p].concat(previous.rows)));}catch(e){throw Error(week!==undefined?'Проверка не записана: хранилище устройства недоступно.':'Хранилище браузера недоступно. Изменения не сохранены.');}
     return p;
   }
   // Drafts stay in this tab, separate from the saved weekly observations.
@@ -340,6 +348,9 @@
   window.MIND={clearSession:function(){drafts.clear();selected=null;},minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
+  },startWeek:function(id,record,week){
+    if(!validDay(week)||!record.habit)throw Error('Проверь дату начала и связь с привычкой.');
+    return create(id,record,week);
   },seed:function(g,record){
     if(!g||!record.cue||!own(g.id)||all(g.id).length)return false;
     try{create(g.id,record);return true;}catch(e){return false;}
