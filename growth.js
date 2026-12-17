@@ -127,7 +127,7 @@
     return held[kind]?'<div class="growth-note growth-wide">После сохранения или отмены вернём черновик. До перезагрузки он остаётся здесь.</div>':'';
   }
   function emptyCheckin(day){return{day:day||T(),sleep_hours:'',energy:'',stress:'',win:'',obstacle:'',next_step:''};}
-  function resetUser(user){goalChoices.clear();actionPickers.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
+  function resetUser(user){goalChoices.clear();actionPickers.clear();pastLinks.clear();resetDays();daysOpen=false;compareOpen=false;compareHabit='';revealGoal();practiceSearch='';practiceLimit=10;held={};decisionLink=null;period='week';journal=null;historyPanel=null;G.epoch++;G.goals=[];G.sessions=[];G.checkins=[];G.ok=false;G.error='';G.loading=null;G.saving=false;G.practicePending=null;G.goalPending=null;G.user=user;areaFilter='';areasOpen=false;balanceOpen=false;periodHabitsOpen=false;pins=user?readPins():[];UI.goal=emptyGoal();UI.practice=emptyPractice();UI.checkin=emptyCheckin();UI.checkinDirty={};UI.checkinDrafts={};UI.checkinConflict=null;UI.checkinPhase='';UI.tab='goals';UI.showArchived=false;}
   function ownRows(rows,user){return(rows||[]).filter(function(r){return r&&r.owner===user;});}
   function readPages(table,user,epoch,scope,max){
     return X.readOwnedPages(table,user,scope,max,function(){return sameGrowthUser(user,epoch);});
@@ -449,19 +449,40 @@
       field('goal','due_day','Ориентир по сроку — необязательно',d.due_day,{attrs:'type="date" min="'+d.started_on+'"'})+
       area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear',d.id?'Отменить редактирование':'Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
   }
+  var pastLinks=new Map();
+  function linkedTask(t){
+    return button(t.archived_at?'archiveInspect':'grOpenTask',E(t.title)+(t.archived_at?' · в архиве':t.done?' · выполнено':' · задача'),t.id,'chip');
+  }
+  function linkedHistory(g,items){
+    if(items.length<=3)return items.length?'<div class="growth-links chips">'+items.map(linkedTask).join('')+'</div>':'';
+    var limit=pastLinks.get(g.id)||0;
+    var left=items.length-limit;
+    return '<div class="linked-history"><button class="btn2" data-a="grPastLinks" data-v="'+E(g.id)+'" aria-expanded="'+!!limit+'">'+
+      (limit?'Скрыть':'Показать')+' выполненные и архивные · '+items.length+'</button>'+
+      (limit?'<div class="growth-links chips">'+items.slice(0,limit).map(linkedTask).join('')+'</div>'+
+        (left>0?button('grPastMore','Ещё '+Math.min(left,6),g.id):''):'')+'</div>';
+  }
   function goalLinks(g){
     var rows=projectStages(g),current=rows.find(function(s){return s.open.length;});
     var options=goalActions(g,current),action=selectedAction(g,current,options);
-    var stages=projectSummary(rows,current,stageActionButton(action,g,current,options)),h='';
-    var shownIds=new Set(options.map(function(t){return t.id;}));
-    (g.link_task_ids||[]).forEach(function(id){if(shownIds.has(id))return;var t=X.findStoredTask(id);if(t&&t.owner===X.ME&&!X.hiddenTask(t))h+=t.archived_at?button('go',E(t.title)+' · в архиве','archive','chip'):button('grOpenTask',E(t.title)+(t.done?' · выполнено':' · задача'),id,'chip');});
-    (g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+E(X.habitToday?.(habit,T()).linked||'Открыть привычку'),id,'chip');});
+    var stages=projectSummary(rows,current,stageActionButton(action,g,current,options)),h='',past=[];
+    var shownIds=new Set(options.map(function(t){return t.id;})),remaining=new Set(g.link_task_ids||[]);
+    shownIds.forEach(function(id){remaining.delete(id);});
+    var byId=new Map();
+    if(remaining.size>8)X.D.archivedTasks.concat(X.D.tasks).forEach(function(t){if(remaining.has(t.id))byId.set(t.id,t);});
+    remaining.forEach(function(id){
+      var t=remaining.size>8?byId.get(id):X.findStoredTask(id);
+      if(!t||t.owner!==X.ME||X.hiddenTask(t))return;
+      if(t.done||t.archived_at)past.push(t);else h+=linkedTask(t);
+    });
+    new Set(g.link_habit_ids||[]).forEach(function(id){var habit=X.D.habits.find(function(v){return v.id===id&&v.owner===X.ME;});if(habit)h+=button('grOpenHabit',E(habit.name)+' · '+E(X.habitToday?.(habit,T()).linked||'Открыть привычку'),id,'chip');});
     var links=stages+(h?'<div class="growth-links chips" aria-label="Связанные действия">'+h+'</div>':'');
+    var pastHtml=linkedHistory(g,past);
     if(g.status==='active'&&g.owner===X.ME&&window.CYCLE?.goalStepView){
       var form=CYCLE.goalStepView(g);
-      if(form||!action)return links+(form||button('cycleStepOpen','Добавить следующий шаг',g.id,'btn'));
+      if(form||!action)return links+(form||button('cycleStepOpen','Добавить следующий шаг',g.id,'btn'))+pastHtml;
     }
-    return links||'<div class="growth-note">Нет доступных связанных действий.</div>';
+    return (links+pastHtml)||'<div class="growth-note">Нет доступных связанных действий.</div>';
   }
   // Load on demand, independently of the main goals query (older servers still work).
   var historyPanel=null;
@@ -1439,6 +1460,15 @@
       pickerState(UI.goal,key).limit+=8;updateLinks(key);
       var next=Array.from(list.querySelectorAll('input')).find(function(input){return !before.has(input.value);});
       next?.focus({preventScroll:true});
+    },
+    grPastLinks:function(id){
+      if(pastLinks.has(id))pastLinks.delete(id);else pastLinks.set(id,6);
+      updateGoalList();document.getElementById('goal-card-'+id)?.querySelector('[data-a="grPastLinks"]')?.focus({preventScroll:true});
+    },
+    grPastMore:function(id){
+      var before=pastLinks.get(id);if(!before)return;
+      pastLinks.set(id,before+6);updateGoalList();
+      document.getElementById('goal-card-'+id)?.querySelectorAll('.linked-history .chip')[before]?.focus();
     },
     grGoalsMore:function(){goalLimit+=6;updateGoalList();},
     grPracticeMore:function(){practiceLimit+=10;updatePracticeList();},
