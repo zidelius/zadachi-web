@@ -166,7 +166,7 @@
     if(task){
       var date=/^\d{4}-\d{2}-\d{2}$/.test(t.due_date)?X.dayWord(t.due_date):t.due_date?'проверь дату':'без плана';
       label={title:t.title,detail:'Задача · '+date+(t.due_date&&t.due_time?' · '+t.due_time:'')+
-        (t.due_date&&t.recur&&t.recur!=='none'?' · с повтором':'')};
+        (t.due_date&&t.recur&&t.recur!=='none'?' · задача повторяется':'')+(t.due_time?' · '+X.asSignalText(t):'')};
     }else label=HEALTH.planLabel(t);
     return '<label><input type="checkbox" data-pb-review="'+mi+':'+r.key+'"'+(t._excluded?'':' checked')+(busy?' disabled':'')+'>'+
       '<span>'+esc(label.title)+'<small>'+esc(label.detail)+'</small></span></label>';
