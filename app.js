@@ -4808,7 +4808,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','grDecision','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
@@ -4914,7 +4914,11 @@ window.__app={readOwnedPages:readOwnedPages,intentTaskId:intentTaskId,A:A,UI:UI,
   navClock:function(){return TP;},restoreClock:function(s){TP=s;tpRender();},
   wide:wide,shortPlanAvailable:shortPlanAvailable,
   personalPlanTask:function(t){return !!t&&t.owner===ME&&(!t.list_id||!!listOf(t)&&!isShared(listOf(t)))&&!hiddenTask(t)&&mineVisible(t)&&!t.done;},
-  planForReview:function(){return DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits());},
+  planForReview:function(day){
+    var today=T();day=day||today;
+    var tasks=myTasks().filter(function(t){return (day===today||t.due_date===day||t.deadline_date===day)&&!hiddenTask(t);});
+    return DAYPLAN.build(tasks,day,dayLimits(day));
+  },
   setMark:setMark,tgt:tgt,sched:sched,cnt:cnt,habitToday:habitToday,habitCell:habitCell,historyKnown:historyKnown,habitEvidence:habitEvidence,diaryFacts:diaryFacts,COLORS:COLORS,WD:WD,askAssistant:askAssistant,
   AS:AS,asSave:asSave,asLoad:asLoad,closeNote:closeNote,asAddTask:asAddTask,createTask:createTask,patchTask:patchTask,completeTask:completeTask,reopenTask:reopenTask,archiveTask:function(id){return setTaskArchived(id,true);},findTask:findTask,findStoredTask:findStoredTask,hiddenTask:hiddenTask,saveSettings:saveSettings,aiWaitRemaining:aiWaitRemaining,aiSetWait:aiSetWait,aiWaitText:aiWaitText};
 Object.defineProperty(window.__app,'ME',{get:function(){return ME;}});
