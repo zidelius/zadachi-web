@@ -716,6 +716,29 @@
       '<div class="growth-note">По дате записи. Минуты практики не измеряют уровень навыка.</div>'+
       button('grTab','К целям и истории','goals')+'</section>';
   }
+  function decisionLoad(day){
+    var p=X.planForReview?.(day);
+    if(!p)return {full:false,note:''};
+    var outside=p.deadlines.filter(function(t){return t.deadline_date===day;}).length;
+    var full=p.capacity!==null&&p.known>=p.capacity;
+    var facts=[];
+    if(p.capacity!==null){
+      facts.push('на дела '+p.capacity+' мин');
+      if(p.rest)facts.push('отдых '+p.rest+' мин');
+    }
+    if(p.known)facts.push('в плане по оценкам '+p.known+' мин');
+    if(p.unknown)facts.push('без оценки: '+p.unknown);
+    if(outside)facts.push('сроков вне плана: '+outside);
+    return {full:full,note:facts.join(' · ')+(full?'. По плану нет свободного времени.':'')};
+  }
+  function decisionDateChoice(source){
+    var date=decisionLink?.date;
+    if(!date)return '';
+    if(!realDay(date)||date<=X.addDays(T(),1))return '<p>Выбери дату, начиная с '+E(X.fmtDM(X.addDays(T(),2)))+'.</p>';
+    var load=decisionLoad(date);
+    return '<p class="growth-note">'+E(load.note||'На этот день время не задано.')+'</p>'+
+      (load.full?'':button('grDecision','Добавить на '+E(X.fmtDM(date)+(date.slice(0,4)!==T().slice(0,4)?' '+date.slice(0,4):'')),source+':pick:'+date));
+  }
   function remainingPlan(){
     var p=X.planForReview?.();
     if(!p||p.capacity===null)return null;
@@ -775,12 +798,16 @@
         (A.dayStep?button('grDecisionStep',window.DAYPLAN?.firstIncomplete?.(t)?'К первой незакрытой подзадаче':'Добавить маленький шаг',t.id):'')+'</div>');
     if(!decisionLink.id)return result+(decisionLink.error?'Не удалось проверить связь.':'Проверяю связь…');
     if(c.next_step.trim().length>160)return result+'<p>Сократи шаг до 160 знаков, чтобы добавить его как задачу.</p>'+(inline?'':button('grCheckinEdit','Изменить шаг',day));
-    var p=remainingPlan(),full=p&&p.known>=p.capacity;
+    var p=remainingPlan(),full=p&&p.known>=p.capacity,tomorrow=decisionLoad(X.addDays(T(),1));
+    var picker='<details class="day-fold decision-date"'+(decisionLink.pickerOpen?' open':'')+'><summary>Другой день</summary>'+
+      '<label><span class="gl">День выполнения</span><input type="date" class="fld" style="box-sizing:border-box;width:100%;min-width:0" id="gr-decision-date" min="'+X.addDays(T(),2)+'" value="'+E(decisionLink.date||'')+'"></label>'+
+      '<div id="gr-decision-choice" aria-live="polite">'+decisionDateChoice(day)+'</div></details>';
     return result+(full&&inline?'<p class="growth-note">На сегодня свободного времени по плану не осталось.</p>':'')+
+      (tomorrow.note?'<p class="growth-note">Завтра: '+E(tomorrow.note)+'</p>':'')+
       '<div class="growth-actions" role="group" aria-label="Создать задачу из шага">'+
       (full?'':button('grDecision','Добавить этот шаг на сегодня',day+':today'))+
       button('grDecision','Создать задачу без даты',day+':inbox')+
-      button('grDecision','На завтра',day+':tomorrow')+'</div>';
+      (tomorrow.full?'':button('grDecision','На завтра',day+':tomorrow'))+'</div>'+picker;
   }
   var reviewTitle='Обзор целей и восстановления';
   var reviewDetails='Открыть «Цели → Итоги». Проверить факты, нагрузку и выбрать один посильный следующий шаг.';
@@ -1217,17 +1244,20 @@
     },
     grDecision:async function(value){
       if(UI.tab==='checkin'&&!savedCheckinToday())return;
-      var [day,mode]=value.split(':');
-      if(!['today','inbox','tomorrow'].includes(mode))return;
-      var plan=remainingPlan();
-      if(mode==='today'&&plan&&plan.known>=plan.capacity){X.render();return;}
+      var [day,mode,picked]=value.split(':');
+      if(!['today','inbox','tomorrow','pick'].includes(mode))return;
+      if(mode==='pick'&&(!realDay(picked)||picked!==decisionLink?.date||picked<=X.addDays(T(),1)))return;
+      var date=mode==='today'?T():mode==='tomorrow'?X.addDays(T(),1):mode==='pick'?picked:null;
+      var plan=mode==='today'?remainingPlan():null;
+      if((plan&&plan.known>=plan.capacity)||(date&&date!==T()&&decisionLoad(date).full)){
+        X.render();X.toast('По плану день уже заполнен. Выбери другой день или оставь шаг без даты.');return;
+      }
       var user=G.user,epoch=G.epoch;
       if(G.saving||!sameGrowthUser(user,epoch)||!G.ok||decisionLink?.day!==day||decisionLink.epoch!==epoch||day>T())return;
       var c=G.checkins.find(function(row){return row.day===day&&row.owner===user;});
       var title=text(c?.next_step).trim();if(!title||title.length>160)return;
       G.saving=true;X.render();
       try{
-        var date=mode==='today'?T():mode==='tomorrow'?X.addDays(T(),1):null;
         var saved=await X.createTask({title:title,due_date:date,due_time:null,recur:'none'},{key:decisionKey(day)});
         if(saved&&sameGrowthUser(user,epoch))X.toast(saved.done?'Шаг уже выполнен':saved.archived_at?'Шаг уже в архиве':
           (saved.due_date||null)!==date?'Шаг уже сохранён. Прежний план не изменён.':'Шаг связан с задачей');
@@ -1390,6 +1420,7 @@
     var d=UI[p[0]];if(d)d[p[1]]=e.target.value;
   });
   document.addEventListener('toggle',function(e){
+    if(e.target.matches?.('.decision-date')&&e.target.isConnected&&decisionLink?.epoch===G.epoch)decisionLink.pickerOpen=e.target.open;
     if(e.target.matches?.('.review-days')&&e.target.isConnected)rememberDays();
     if(e.target.matches?.('.period-compare')&&e.target.isConnected)compareOpen=e.target.open;
     if(e.target.matches?.('.period-habits')&&e.target.isConnected)periodHabitsOpen=e.target.open;
@@ -1397,6 +1428,13 @@
     if(e.target.matches?.('.area-pins')&&e.target.isConnected)areasOpen=e.target.open;
   },true);
   document.addEventListener('change',function(e){
+    if(e.target.id==='gr-decision-date'){
+      var choice=document.getElementById('gr-decision-choice');
+      if(!choice||!e.target.isConnected||decisionLink?.epoch!==G.epoch||G.user!==X.ME)return;
+      decisionLink.date=e.target.value;decisionLink.pickerOpen=true;
+      choice.innerHTML=decisionDateChoice(decisionLink.day);
+      return;
+    }
     if(e.target.id==='gr-day-obstacles'){daysObstacles=e.target.checked;daysLimit=6;updateDays();return;}
     if(e.target.hasAttribute?.('data-goal-choice')){
       var id=e.target.dataset.goalChoice,value=e.target.value;
