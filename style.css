@@ -212,6 +212,7 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .bnav button.on{color:var(--ink);font-weight:var(--weight-strong)}
 .bnav .cnt{position:relative}
 .bnav .cnt em{position:absolute;top:-4px;right:-8px;font-style:normal;font-size:.625rem;font-weight:700;background:var(--acc);color:var(--on-acc);border-radius:8px;padding:0 5px;line-height:15px}
+@media(max-width:380px){.bnav .cnt em{right:0;top:-6px}}
 .fab{position:fixed;right:max(18px,calc(50vw - 342px));bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:21;width:56px;height:56px;border-radius:50%;background:var(--acc);color:var(--on-acc);display:grid;place-items:center;box-shadow:var(--shadow)}
 .fab svg.i{width:26px;height:26px;stroke-width:2}
 body:has(.fab) .wrap{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
@@ -640,7 +641,7 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .period-picker [aria-pressed=true]{background:var(--acc);color:var(--on-acc);text-decoration:underline;text-underline-offset:4px}
 .period-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:12px;margin:14px 0;overflow-wrap:anywhere}
 .review-days label{display:block;margin:10px 0;font-size:var(--text-label)}
-.review-days input[type=search]{box-sizing:border-box;width:100%;min-width:0}
+.period-habits input[type=search],.review-days input[type=search]{box-sizing:border-box;width:100%;min-width:0}
 .review-days .growth-card{overflow-wrap:anywhere}
 #gr-day-results>.btn2{margin:10px 6px 0 0}
 .period-compare{margin-bottom:14px;min-width:0;overflow-wrap:anywhere;font-size:var(--text-label)}
@@ -652,6 +653,7 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .period-compare select{display:block;box-sizing:border-box;width:100%;min-width:0;text-overflow:ellipsis}
 .period-grid ul{list-style:none;padding:0;margin:0}
 .period-grid li+li{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.period-habits button[hidden]{display:none}
 .period-grid summary{cursor:pointer;min-height:44px;align-content:center}
 .goal-history{margin:12px 0;padding:12px;border-radius:12px;background:var(--bg);overflow-wrap:anywhere;font-size:var(--text-label)}
 .goal-history ol{list-style:none;padding:0;margin:0}
