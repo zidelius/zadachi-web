@@ -1376,12 +1376,12 @@
     return '<p class="growth-note">'+E(load.note||'На этот день время не задано.')+'</p>'+
       (load.full?'':button('grDecision','Добавить на '+E(X.fmtDM(date)+(date.slice(0,4)!==T().slice(0,4)?' '+date.slice(0,4):'')),source+':pick:'+date));
   }
-  function remainingPlan(){
+  function remainingPlan(includeUnset){
     var p=X.planForReview?.();
-    if(!p||p.capacity===null)return null;
+    if(!p||p.capacity===null&&!includeUnset)return null;
     var known=p.known,unknown=p.unknown;
     p.deadlines.forEach(function(t){var n=window.DAYPLAN.minutes(t.estimate_min,1);if(n===null)unknown++;else known+=n;});
-    return {capacity:p.capacity,rest:p.rest,known:known,unknown:unknown};
+    return {capacity:p.capacity,rest:p.rest,known:known,unknown:unknown,plan:p};
   }
   function newHabitReview(){
     return {query:'',marked:false,limit:10,filteredLimit:10,rows:[]};
@@ -1441,15 +1441,17 @@
     });
     var note=days.size?'Дней с отметками привычек: '+days.size+(partial?' · история неполная':''):
       partial?'История неполная. В загруженных данных отметок нет.':'Нет отметок привычек за период';
-    var p=remainingPlan(),load='Время на сегодня не задано.';
+    var p=remainingPlan(true),load='Время на сегодня не задано.';
     if(p){
       var known=p.known,unknown=p.unknown;
-      load='На задачи сегодня: '+p.capacity+' мин · резерв: '+p.rest+' мин. По оценкам осталось '+known+' мин.'+
-        (unknown?' Без оценки: '+unknown+'.':'')+(known>p.capacity?' Не хватает минимум '+(known-p.capacity)+' мин.':'');
+      if(p.capacity!==null)load='На задачи сегодня: '+p.capacity+' мин · резерв: '+p.rest+' мин.';
+      if(known||!unknown)load+=' По оценкам осталось '+known+' мин.';
+      if(unknown)load+=' Без оценки: '+unknown+'.';
+      if(p.capacity!==null&&known>p.capacity)load+=' Не хватает минимум '+(known-p.capacity)+' мин.';
     }
     return '<section class="growth-card"><h2>Регулярность и нагрузка</h2><p>'+note+'</p>'+
       habitReviewPanel(habits)+
-      '<p>'+load+'</p><div class="growth-note">Оценки открытых дел и подошедших сроков — не затраченное время.</div></section>';
+      '<p>'+load+'</p><div class="growth-note">Оценки открытых дел и подошедших сроков — не затраченное время.</div>'+(X.reviewPlanActions?.(p)||'')+'</section>';
   }
   var decisionLink=null;
   function decisionKey(day){return 'checkin-step:'+day;}
