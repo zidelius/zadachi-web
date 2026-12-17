@@ -1018,7 +1018,8 @@ function cnt(h,d){return (D.marks[h.id]||{})[d]||0;}
 function hDone(h,d){return cnt(h,d)>=tgt(h);}
 function sched(h,d){return !h.days||!h.days.length||h.days.indexOf(dow(d))>=0;}
 function observedHabitCount(h,day){var n=Number(cnt(h,day));return Number.isFinite(n)&&n>0?n:0;}
-function habitsHistoryKnown(day){return day>=addDays(T(),-400)&&historyKnown('marks',day);}
+function habitHistoryStart(today){return addDays(today,-400);}
+function habitsHistoryKnown(day){return day>=habitHistoryStart(T())&&historyKnown('marks',day);}
 function habitMarkKnown(h,day){return Object.prototype.hasOwnProperty.call(D.marks[h.id]||{},day)||habitsHistoryKnown(day);}
 // Historical settings are not versioned. Count the recorded facts, never
 // judge them using today's target, weekdays or pause setting.
@@ -3362,17 +3363,33 @@ function habitForm(d){
   if(ht.length)h+=chips('Повторять, пока не отмечу',[0,15,30,60,120].map(function(x){return[x,x?(x<60?x+' мин':(x/60)+' ч'):'Нет'];}),+d.remind_every||0,'remind_every','Интервал отсчитывается от первого выбранного времени до выполнения плана на день.',customChip('remind_every',+d.remind_every||0,[0,15,30,60,120],'мин'));
   return h;
 }
-function habitDetail(hb,off){
-  var t=T(),base=addDays(t,off),mon=addDays(base,-dow(base));
+function habitWeekDay(s,t){
+  var day=s.historyDay;
+  if(!asDay(day)||day>=t)return t;
+  return day<habitHistoryStart(t)?habitHistoryStart(t):day;
+}
+function showHabitWeek(s,day){
+  if(UI.sheet!==s||s?.type!=='habit'||!asDay(day)||day>T()||day<habitHistoryStart(T()))return;
+  s.historyDay=day===T()?null:day;
+  renderSheet();
+}
+function habitDetail(hb,s){
+  var t=T(),base=habitWeekDay(s,t),mon=addDays(base,-dow(base)),first=habitHistoryStart(t);
+  var off=diff(mon,addDays(t,-dow(t)));
+  s.off=off;
   var state=habitToday(hb,t),c=state.count,known=state.known,disabled=state.plus?'':' disabled';
   var amount=known?(state.status?String(c):c+'/'+tgt(hb)):'?';
   var done=!state.status&&c>=tgt(hb);
   var times=reminderTimes([hb.remind].concat(hb.remind_at||[]));
   var sub=habitCell(hb,t).label,ev=habitEvidence(hb,mon,addDays(mon,6));
-  var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+(state.minus?'':' disabled')+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+amount+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
-  h+='<div style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'"><div class="calnav" style="margin:0 0 10px"><button class="iconbtn" data-a="hwk" data-v="-7" aria-label="Прошлая неделя">'+I('left')+'</button><b>'+fmt(addDays(mon,3),{month:'long'})+'</b><button class="iconbtn" data-a="hwk" data-v="7" aria-label="Следующая неделя"'+(off>=0?' disabled style="opacity:.3"':'')+'>'+I('right')+'</button></div><div class="hweek">';
-  for(var i=0;i<7;i++){var k=addDays(mon,i),cell=habitCell(hb,k);h+='<div><small>'+WD[i]+'</small><button class="'+cell.cls+(cell.cls.indexOf('outside')>=0?' skip':'')+(k===t?' t':'')+'" data-a="habDay" data-id="'+hb.id+'" data-v="'+k+'"'+(habitCellEditable(hb,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(k)+' · '+cell.label)+'"><span>'+fromKey(k).getDate()+'</span><small aria-hidden="true">'+cell.mark+'</small></button></div>';}
+  var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':(base!==t?'<div class="muted">Счётчик за сегодня</div>':'')+'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+(state.minus?'':' disabled')+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+amount+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
+  h+='<div style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'"><div class="habit-week-nav">'+
+    '<button class="iconbtn" data-a="hwk" data-v="-7" aria-label="Прошлая неделя"'+(mon<=first?' disabled':'')+'>'+I('left')+'</button>'+
+    '<label><span>Неделя по дате</span><input id="habit-week-date" class="fld" type="date" min="'+first+'" max="'+t+'" value="'+base+'"></label>'+
+    '<button class="iconbtn" data-a="hwk" data-v="7" aria-label="Следующая неделя"'+(off>=0?' disabled':'')+'>'+I('right')+'</button></div><div class="hweek">';
+  for(var i=0;i<7;i++){var k=addDays(mon,i),cell=habitCell(hb,k);h+='<div><small>'+WD[i]+'</small><button class="'+cell.cls+(cell.cls.indexOf('outside')>=0?' skip':'')+(k===t?' t':'')+'"'+(k===base?' aria-current="date"':'')+' data-a="habDay" data-id="'+hb.id+'" data-v="'+k+'"'+(habitCellEditable(hb,cell)?'':' disabled')+' aria-label="'+esc(fmtLong(k)+' · '+cell.label)+'"><span>'+fromKey(k).getDate()+'</span><small aria-hidden="true">'+cell.mark+'</small></button></div>';}
   h+='</div></div>';
+  if(base!==t)h+='<div class="habit-week-info"><span role="status">'+esc(fmtDM(base))+' · '+esc(habitCell(hb,base).label)+'</span><button class="btn2" data-a="hwk" data-v="today">Сегодня</button></div>';
   if(!off)h+=resumeHabit(hb,window.CYCLE?.dayFocus?.());
   if(ev.days){
     var observed=ev.unknown&&!ev.marked&&!ev.unrecorded?'—':String(ev.marked);
@@ -3671,7 +3688,7 @@ function renderSheet(first){
       (s.count>1?'<button class="link" data-a="countDelta" data-v="clear">Выбрать 0</button>':'');
     foot='<button class="btn" data-a="savePastCount"'+(s.count===null||s.count===s.before||s.busy?' disabled':'')+'>'+(s.busy?'Сохраняю…':s.count===null?'Введи число от 0 до '+s.max:s.count?'Сохранить: '+s.count:'Снять отметку')+'</button>';
   }
-  else if(s.type==='habit'){var hb=findHabit(s.id);if(!hb){UI.sheet=null;return renderSheet();}title='Привычка';body=habitDetail(hb,s.off||0);
+  else if(s.type==='habit'){var hb=findHabit(s.id);if(!hb){UI.sheet=null;return renderSheet();}title='Привычка';body=habitDetail(hb,s);
     foot=hb.finished?'<button class="btn2" data-a="restoreHabit" data-id="'+hb.id+'">Вернуть из архива</button>':'<div class="row2"><button class="btn2" data-a="habPause" data-id="'+hb.id+'">'+(hb.paused?'Продолжить':'Пауза')+'</button><button class="btn2" data-a="habEdit" data-id="'+hb.id+'">Изменить</button><button class="btn2" data-a="habFinish" data-id="'+hb.id+'">В архив</button></div>';}
   else if(s.type==='lists'){title='Списки';body=listsSheet();foot='<button class="btn" data-a="listNew">'+I('plus')+'Новый список</button>';}
   else if(s.type==='list-edit'){title=s.id?'Список':'Новый список';body=listForm(s);foot='<button class="btn" data-a="saveList">'+(s.id?'Сохранить':'Создать список')+'</button>'+(s.id&&s.owner===ME?'<button class="btn2 warn" data-a="delList">Удалить список</button>':'')+(s.id&&s.owner!==ME?'<button class="btn2 warn" data-a="leaveList">Выйти из общего списка</button>':'');}
@@ -3696,6 +3713,12 @@ function renderSheet(first){
 function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача';}
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
+  var weekDate=root.querySelector('#habit-week-date');
+  if(weekDate)weekDate.addEventListener('change',function(){
+    if(!weekDate.isConnected)return;
+    if(!weekDate.value||!weekDate.validity.valid){weekDate.value=habitWeekDay(s,T());return;}
+    showHabitWeek(s,weekDate.value);
+  });
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
   [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-deadline')refreshDeadline(root,s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
@@ -4445,7 +4468,14 @@ var A={
     if(await setMark(h,v,after,old)===null)return;
     toast((old?'Отметка снята':'Записано: 1')+' · '+fmtDM(v),function(){if(ME===owner)return setMark(h,v,old,after);});
   },
-  hwk:function(v){var n=(UI.sheet.off||0)+(+v);if(n>0)return;UI.sheet.off=n;renderSheet();},
+  hwk:function(v){
+    var s=UI.sheet,t=T(),first=habitHistoryStart(t);
+    if(s?.type!=='habit'||!['today','7','-7'].includes(v))return;
+    var base=habitWeekDay(s,t),mon=addDays(base,-dow(base));
+    if((v==='7'&&addDays(mon,7)>t)||(v==='-7'&&mon<=first))return;
+    var day=v==='today'?t:addDays(base,Number(v));
+    showHabitWeek(s,day>t?t:day<first?first:day);
+  },
   habPause:async function(v,id){
     var h=findHabit(id),owner=ME;if(!h||h.finished)return;var pause=!h.paused;
     try{var row=await q(sb.from('habits').update({paused:pause}).eq('id',id).select().single());if(ME!==owner)return;

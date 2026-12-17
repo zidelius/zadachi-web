@@ -1273,3 +1273,11 @@ select.fld:not([multiple]):not([size]){
 .cycle-practice-card{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;border-block:1px solid var(--line);padding:12px 0}
 .cycle-practice-card p{white-space:pre-line}
 .cycle-practice-result{border-inline-start:3px solid currentColor;padding-inline-start:10px}
+
+.habit-week-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:8px;margin-bottom:12px}
+.habit-week-nav label{min-width:0;text-align:center;font-size:var(--text-small);color:var(--muted)}
+.habit-week-nav input.fld{box-sizing:border-box;min-width:0;width:100%;margin-top:4px;padding-inline:6px;text-align:center;color:var(--ink)}
+.habit-week-nav button:disabled{opacity:.35}
+.hweek button[aria-current="date"]{outline:2px solid var(--ink);outline-offset:1px}
+.habit-week-info{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:var(--text-small)}
+.habit-week-info button{flex-shrink:0}
