@@ -4270,22 +4270,28 @@ function showPlanChoice(){
   var panel=document.getElementById('drop-plan');
   if(panel){panel.focus({preventScroll:true});panel.scrollIntoView?.({block:'center'});}
 }
+function parseTimedStep(value,done){
+  var match=/\s\[([1-9]\d{0,3})\s*мин\]$/i.exec(value);
+  if(match&&match.index>0&&Number(match[1])<=1440)return {t:value.slice(0,match.index).trim(),done:done,estimate_min:Number(match[1])};
+  return {t:value,done:done};
+}
 function taskStepLines(text){
   return String(text||'').split(/\r?\n/).map(function(line){
     var value=line.trim().replace(/^(?:[-*•]|\d{1,3}[.)])\s+/,'');
     var box=/^\[([ xх])\]\s+(.+)$/i.exec(value);
-    return {t:box?box[2].trim():value,done:!!box&&box[1]!==' '};
+    return parseTimedStep(box?box[2].trim():value,!!box&&box[1]!==' ');
   }).filter(function(step){return step.t;});
 }
 function stepCount(d){
   var rows=taskStepLines(d._stepText),done=rows.filter(function(row){return row.done;}).length;
-  return rows.length?'Шагов: '+rows.length+' · уже выполнено: '+done:'Каждая непустая строка станет подзадачей.';
+  var timed=rows.filter(function(row){return row.estimate_min;}).length;
+  return rows.length?'Шагов: '+rows.length+' · уже выполнено: '+done+(timed?' · с оценкой: '+timed:''):'Каждая непустая строка станет подзадачей.';
 }
 function stepListForm(d){
   var opened=d._stepText!==undefined;
   return '<div class="step-list">'+(opened?
     '<label><span class="gl">Подзадачи · по одной на строку</span><textarea class="fld" rows="3" id="d-steps" placeholder="Подключить микрофон&#10;Записать припев">'+esc(d._stepText)+'</textarea></label>'+
-    '<p class="gh" id="step-count" role="status">'+stepCount(d)+'</p>':
+    '<div class="gh">Время по желанию: Настроить звук [5 мин]</div><p class="gh" id="step-count" role="status">'+stepCount(d)+'</p>':
     '<button type="button" class="link" data-a="stepListOpen">+ Добавить шаги</button>')+
     '<button type="button" class="link" data-a="stepListMove" hidden></button></div>';
 }
@@ -5050,7 +5056,7 @@ async function saveCardEntry(task,kind,entry,text,owner){
 function stepLines(text){
   return text.split(/\r\n?|\n/).map(function(line){
     return line.trim().replace(/^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[ \]\s+)?/,'').trim();
-  }).filter(Boolean);
+  }).filter(Boolean).map(function(value){return parseTimedStep(value,false);});
 }
 function canBatchSteps(t){return !!t&&t.owner===ME&&!t.done&&!t.archived_at;}
 function stepInput(t){
@@ -5075,12 +5081,12 @@ function showStepMode(form,multi){
   if(!multi){box.innerHTML='';return;}
   var t=findTask(form.dataset.subform),lines=stepLines(input.value),n=lines.length;
   var known=new Set((t?.subs||[]).map(function(s){return s.t;})),duplicates=0;
-  lines.forEach(function(line){if(known.has(line))duplicates++;known.add(line);});
+  lines.forEach(function(line){if(known.has(line.t))duplicates++;known.add(line.t);});
   var valid=canBatchSteps(t);
   box.innerHTML='<div class="gh" role="status">'+(!valid?'Задача недоступна для добавления шагов.':
-    'Каждая строка — новый шаг в конце списка.'+(duplicates?' Совпадений: '+duplicates+'. Повторы останутся.':'')+
+    'Каждая строка — новый шаг. Время по желанию: Настроить звук [5 мин].'+(duplicates?' Совпадений: '+duplicates+'. Повторы останутся.':'')+
     (isShared(listOf(t))||t.assignee&&t.assignee!==ME?' Шаги будут видны и другим участникам.':''))+'</div>'+
-    (n?'<ol>'+lines.map(function(line){return '<li>'+esc(line)+'</li>';}).join('')+'</ol>':'')+
+    (n?'<ol>'+lines.map(function(line){return '<li>'+esc(line.t)+(line.estimate_min?' · '+line.estimate_min+' мин':'')+'</li>';}).join('')+'</ol>':'')+
     '<button type="submit" class="btn"'+(!n||!valid?' disabled':'')+'>Добавить шаги'+(n?' · '+n:'')+'</button>';
 }
 function bindStepMode(form,input,id){
@@ -5106,10 +5112,10 @@ async function saveStepList(t,form,text,draft){
     ids=lines.map(function(){return crypto.randomUUID();});
     draft.ids=ids;saveDetailDraft(t.id,'sub',draft);
   }
-  var rows=lines.map(function(line,i){return {id:ids[i],t:line,done:false};});
+  var rows=lines.map(function(line,i){return Object.assign({id:ids[i]},line);});
   // A retry after a lost response must not recreate any part of the list.
-  var existing=new Map(before.map(function(step){return [step.id,step.t];}));
-  if(rows.every(function(row){return existing.get(row.id)===row.t;})){toast('Эти шаги уже сохранены.');return true;}
+  var existing=new Map(before.map(function(step){return [step.id,step];}));
+  if(rows.every(function(row){var found=existing.get(row.id);return found&&found.t===row.t&&found.estimate_min===row.estimate_min;})){toast('Эти шаги уже сохранены.');return true;}
   if(rows.some(function(row){return existing.has(row.id);})){
     toast('Часть списка уже изменилась. Сверь пункты перед повтором.');return false;
   }
