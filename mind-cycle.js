@@ -185,6 +185,28 @@
     }
     return c;
   }
+  // Local observations are not habit counter entries. Keep their source and actual date.
+  function periodRecords(from,to){
+    var data=window.GROWTH?.data(),today=X.T(),out={rows:[],partial:false};
+    if(!X.ME||!data?.ok||!validDay(from)||!validDay(to)||from>to)return out;
+    var mine=new Set(X.D.habits.filter(function(h){return h.owner===X.ME;}).map(function(h){return h.id;}));
+    data.goals.forEach(function(g){
+      if(g.owner!==X.ME||!g.link_habit_ids?.some(function(id){return mine.has(id);}))return;
+      try{
+        var rows=JSON.parse(localStorage.getItem(key(g.id))||'[]');
+        if(!Array.isArray(rows)){out.partial=true;return;}
+        rows.forEach(function(raw){
+          var p=normal(raw);
+          if(!p){out.partial=true;return;}
+          if(!mine.has(p.habit)||!g.link_habit_ids.includes(p.habit)||p.start>to||last(p)<from)return;
+          Object.keys(p.log).forEach(function(day){
+            if(typeof p.log[day]==='string'&&day>=from&&day<=to&&day<=today)out.rows.push({goal:g.id,habit:p.habit,day:day,mark:p.log[day],step:p.log[day]==='small'?p.minimum:p.action});
+          });
+        });
+      }catch(e){out.partial=true;}
+    });
+    return out;
+  }
   function facts(id,from,to){
     var t=X.T();
     return all(id).filter(function(p){return p.start<=to&&last(p)>=from;}).slice(0,3).map(function(p){
@@ -393,7 +415,7 @@
     });
     return !!result&&!result.unchanged;
   }
-  window.MIND={clearSession:function(){drafts.clear();selected=null;},habitSetup:habitSetup,saveHabitSetup:saveHabitSetup,minimumState:minimumState,changeMinimum:changeMinimum,changeRest:changeRest,priorObservation:priorObservation,view:view,facts:facts,exportData:function(){
+  window.MIND={clearSession:function(){drafts.clear();selected=null;},habitSetup:habitSetup,saveHabitSetup:saveHabitSetup,minimumState:minimumState,changeMinimum:changeMinimum,changeRest:changeRest,priorObservation:priorObservation,view:view,facts:facts,periodRecords:periodRecords,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },startWeek:function(id,record,week){
