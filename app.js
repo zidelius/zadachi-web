@@ -2555,6 +2555,9 @@ function todayView(){
       out+='<p class="gh day-step-time"><b>Шаг: '+stepMin+' мин</b> · '+(n?'вся задача: '+n+' мин':'вся задача не оценена')+'. '+
         (!p.future&&p.budget!=null?'Доступно '+budgetText+' мин'+(p.timeBound?' до следующего дела':'')+'. ':'')+fitHint+
         (n&&stepMin>n?' Оценка шага больше оценки задачи. Проверь время.':'')+'</p>';
+      if(quickStep&&p.budget!=null&&stepMin>p.budget&&canBatchSteps(p.next)){
+        out+='<button type="button" class="link" data-a="daySplit" data-id="'+esc(p.next.id)+'" data-v="'+esc(sub.id)+'" data-rev="'+esc(p.next.action_revision||'')+'">Разбить шаг на части</button>';
+      }
     }else{
       if(p.pickedToFit&&!nowMin)out+='<p class="gh day-fit">'+(p.timeBound?'До '+esc(p.upcoming.due_time.slice(0,5)):'В доступное время')+' по оценке поместится '+(sub?'вся задача':'это дело')+' — '+n+' мин.</p>';
       if(nowMin&&p.budget!=null&&!review&&!p.future)out+='<p class="gh">Сейчас до '+budgetText+' мин'+(p.timeBound?' до следующего дела':p.budget<nowMin?' с учётом резерва':'')+'. '+(urgent?'Сначала дело со сроком.':'На дело — '+n+' мин по оценке.')+'</p>';
@@ -5091,7 +5094,7 @@ function renderSheet(first){
     else{title=s.id?'Изменить задачу':'Новая задача';body=taskForm(s);foot='<button class="btn" data-a="saveTask"'+(taskSaving.has(s)?' disabled':'')+'>'+(s.id?'Сохранить':'Добавить задачу')+'</button>';}
   }
   else if(s.type==='sub-edit'){
-    title='Подзадача';body=substepForm(s);
+    title=s.split?'Разбить шаг':'Подзадача';body=substepForm(s);
   }
   else if(s.type==='archive-task'){
     var archived=findStoredTask(s.id);
@@ -5154,6 +5157,14 @@ function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pendi
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
+  var parts=root.querySelector('#sub-parts');
+  if(parts){
+    parts.addEventListener('input',function(){
+      if(parts.isConnected&&!s.busy){s.parts=parts.value;updateParts(s,parts.form);}
+    });
+    parts.form.addEventListener('submit',function(e){e.preventDefault();saveParts(s);});
+    updateParts(s,parts.form);
+  }
   var subInput=root.querySelector('#sub-text');
   if(subInput){
     subInput.addEventListener('input',function(){
@@ -5743,16 +5754,45 @@ function substepContext(s){
     s.revision!==(t.action_revision||null)||!sameValue(t.subs,s.original))return null;
   return {task:t,step:step,next:!step.done&&DAYPLAN.firstIncomplete(t)!==step};
 }
+function updateParts(s,form){
+  var rows=stepLines(s.parts),total=0,unknown=0;
+  rows.forEach(function(r){if(r.estimate_min)total+=r.estimate_min;else unknown++;});
+  form.querySelector('[role="status"]').textContent=rows.length<2?'Нужно хотя бы две непустые строки.':
+    'Шагов: '+rows.length+(total?' · по оценкам: '+total+' мин':'')+(unknown?' · без оценки: '+unknown:'')+'.';
+  form.querySelector('[type="submit"]').disabled=s.busy||rows.length<2;
+}
+async function saveParts(s){
+  if(UI.sheet!==s||!s.split||s.busy)return;
+  var ctx=substepContext(s),rows=stepLines(s.parts);
+  if(!ctx||ctx.step.done){renderSheet();return;}
+  if(rows.length<2)return;
+  var changed=ctx.task.subs.slice(),first=Object.assign({},ctx.step,rows[0]);
+  if(!rows[0].estimate_min)delete first.estimate_min;
+  var rest=rows.slice(1).map(function(r){return Object.assign({id:crypto.randomUUID()},r);});
+  var at=changed.indexOf(ctx.step);
+  changed=changed.slice(0,at).concat(first,rest,changed.slice(at+1));
+  s.busy=true;renderSheet();
+  try{
+    if(await writeSubsteps(ctx.task,changed,'Шаг разделён на части: '+rows.length))returnFromSubstep(s);
+  }finally{s.busy=false;if(UI.sheet===s)renderSheet();}
+}
 function substepForm(s){
   var ctx=substepContext(s);
-  if(!ctx)return '<p role="status">Задача изменилась. Открой шаг заново. Твой текст:</p><p class="gh">'+esc(s.text)+(s.minutes?' · '+esc(s.minutes)+' мин':'')+'</p><button class="btn2" data-a="close">К задаче</button>';
+  if(!ctx)return '<p role="status">Задача изменилась. Открой шаг заново. Твой текст:</p><p class="gh">'+(s.split?'<textarea class="fld" readonly aria-label="Твои шаги">'+esc(s.parts)+'</textarea>':esc(s.text)+(s.minutes?' · '+esc(s.minutes)+' мин':''))+'</p><button class="btn2" data-a="close">К задаче</button>';
   var hint=ctx.step.done?'Выполненный шаг останется отмеченным.':ctx.next?'Можно поставить этот шаг первым среди незавершённых.':'Это следующий шаг задачи.';
   if(isShared(listOf(ctx.task))||ctx.task.assignee&&ctx.task.assignee!==ME)hint+=' Изменения будут видны и другим участникам.';
+  if(s.split)return '<form id="sub-split"><p class="day-next"><b>'+esc(s.base)+'</b>'+(s.originalMinutes?' · '+s.originalMinutes+' мин':'')+'</p>'+
+    '<p class="gh">Вместо этого шага появятся новые. '+hint+'</p>'+
+    '<label><span class="gl">По одному действию на строку</span><textarea rows="5" class="fld" id="sub-parts"'+(s.busy?' disabled':'')+'>'+esc(s.parts)+'</textarea></label>'+
+    '<p class="gh">Время укажи заново, например: Открыть проект [5 мин]. Оценка всей задачи не изменится.</p>'+
+    '<p class="gh" role="status"></p><div class="step-options"><button type="submit" class="btn">Заменить шаг</button>'+
+    '<button type="button" class="link" data-a="subUnsplit"'+(s.busy?' disabled':'')+'>К исходному шагу</button></div></form>';
   return '<form id="sub-editor"><label><span class="gl">Текст шага</span>'+FORMUI.line('class="fld" id="sub-text"'+(s.busy?' disabled':''),s.text)+'</label>'+
     '<label><span class="gl">Время шага, минут · необязательно</span><input id="sub-minutes" class="fld" inputmode="numeric" autocomplete="off" aria-describedby="sub-time-hint" value="'+esc(s.minutes)+'"'+(s.busy?' disabled':'')+'></label>'+
     '<p id="sub-time-hint" class="gh" role="status"></p><p class="gh">'+hint+'</p><div class="step-options">'+
     (ctx.next?'<button type="button" class="btn" data-a="subNext">Сделать следующим</button>':'')+
     '<button type="submit" class="'+(ctx.next?'btn2':'btn')+'">Сохранить шаг</button>'+
+    (!ctx.step.done?'<button type="button" class="link" data-a="subSplit">Разбить шаг на части</button>':'')+
     '<button class="link warn" type="button" data-a="subRemove">Удалить пункт</button></div></form>';
 }
 function stepDuration(s){
@@ -5770,6 +5810,8 @@ function updateSubButtons(s){
   var next=form.querySelector('[data-a="subNext"]');
   if(next){next.textContent=dirty?'Сохранить и сделать следующим':'Сделать следующим';next.disabled=s.busy||!text||duration===false;}
   form.querySelector('[type="submit"]').disabled=s.busy||!text||!dirty||duration===false;
+  var split=form.querySelector('[data-a="subSplit"]');
+  if(split)split.disabled=s.busy||text!==s.base.trim()||duration!==s.originalMinutes;
   form.querySelector('[data-a="subRemove"]').disabled=s.busy;
 }
 function returnFromSubstep(s){
@@ -6252,14 +6294,28 @@ var A={
     box.innerHTML=substepRows(t,t.subs);
     box.querySelector('.step-fold').focus({preventScroll:true});
   },
-  subEdit:function(v,id,el){
+  daySplit:function(v,id,el){
+    if(UI.sheet||DAYPLAN.firstIncomplete(findTask(id)||{})?.id!==v)return;
+    A.subEdit(v,id,el,true);
+  },
+  subSplit:function(){
+    var s=UI.sheet;if(s?.type!=='sub-edit'||s.busy||s.split)return;
+    var ctx=substepContext(s);if(!ctx||ctx.step.done){renderSheet();return;}
+    if(s.text.trim()!==s.base.trim()||stepDuration(s)!==s.originalMinutes)return;
+    s.split=true;renderSheet(true);
+  },
+  subUnsplit:function(){
+    var s=UI.sheet;if(s?.type!=='sub-edit'||s.busy||!s.split)return;
+    s.split=false;renderSheet(true);
+  },
+  subEdit:function(v,id,el,split){
     var t=findTask(id),step=currentSubstep(t,v);
     if(!step||!el?.isConnected||t.owner!==ME||t.done||t.archived_at||el.dataset.rev!==(t.action_revision||''))return;
     if(UI.sheet&&(UI.sheet.type!=='task'||UI.sheet.id!==id))return;
     var duration=DAYPLAN.stepMinutes?.(step)??null;
     UI.sheet={type:'sub-edit',id:id,key:v,minutes:String(duration??''),originalMinutes:duration,text:String(step.t||''),base:String(step.t||''),user:ME,epoch:sessionEpoch,
       revision:t.action_revision||null,original:t.subs.map(function(x){return Object.assign({},x);}),
-      scroll:el.closest('.sb')?.scrollTop||0,back:UI.sheet,busy:false};
+      split:split===true&&!step.done,parts:String(step.t||''),scroll:el.closest('.sb')?.scrollTop||0,back:UI.sheet,busy:false};
     renderSheet(true);
   },
   subNext:function(){return saveSubstep(UI.sheet,'next');},
@@ -6970,7 +7026,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','grActionDone','grHabitPlus','grDecision','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','daySplit','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','grActionDone','grHabitPlus','grDecision','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
