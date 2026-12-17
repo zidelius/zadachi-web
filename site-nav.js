@@ -8,7 +8,7 @@
   function tabs(view){
     if((view==='food'||view==='fit')&&window.HEALTH)return HEALTH.navState(view);
     if(view==='well'&&window.WELL)return WELL.navState();
-    if(view==='growth'&&window.GROWTH)return GROWTH.tab();
+    if(view==='growth'&&window.GROWTH)return GROWTH.navState?GROWTH.navState():GROWTH.tab();
     return null;
   }
   function viewKey(s){return JSON.stringify([s.view,s.filter,s.tasksMode,s.calendar,s.tabs,s.chat&&s.chat.id]);}
