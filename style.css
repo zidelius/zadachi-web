@@ -89,6 +89,10 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .dot{width:9px;height:9px;border-radius:50%;background:var(--c,#8C8A84);flex-shrink:0;display:inline-block}
 
 /* привычки */
+#relief-q{min-width:0;width:100%;box-sizing:border-box}
+#relief-results{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#relief-results .relief-pick{display:grid;gap:4px;text-align:left;justify-content:stretch;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.relief-pick span{font-size:var(--text-small);font-weight:400}
 .habit-tools{display:flex;align-items:center;margin-top:16px;gap:8px}
 .habit-tools .search{margin:0;min-width:0;flex:1;gap:6px;padding:0 8px}
 .habit-tools .btn2{flex:none;min-height:var(--target);padding-inline:10px}
