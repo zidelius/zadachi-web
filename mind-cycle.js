@@ -1,7 +1,7 @@
 /* Личный эксперимент на семь дней. Не изменяет привычки, цели или напоминания. */
 (function(){
   'use strict';
-  var X=window.__app,A=X.A,E=X.esc,editing=null,issue='',selected=null;
+  var X=window.__app,A=X.A,E=X.esc,selected=null;
   var labels={full:'Обычный шаг',small:'Облегчённый шаг',rest:'Осознанно не делал'};
   var weekdays=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
   var validDay=function(s){return typeof s==='string'&&/^20\d\d-\d\d-\d\d$/.test(s)&&!isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;};
@@ -31,22 +31,66 @@
     if(!own(id)&&!(includeInactive&&X.ME&&window.GROWTH&&GROWTH.data().goals.some(function(g){return g.owner===X.ME&&g.id===id;})))return [];
     try{
       var data=JSON.parse(localStorage.getItem(key(id))||'[]');
-      return Array.isArray(data)?data.map(normal).filter(Boolean).slice(0,10):[];
+      return Array.isArray(data)?data.map(normal).filter(Boolean):[];
     }catch(e){return [];}
   }
-  function write(id,data){
-    if(!own(id))throw Error('Цель больше недоступна. Выбери её снова.');
-    try{localStorage.setItem(key(id),JSON.stringify(data.slice(0,10)));}catch(e){throw Error('Хранилище браузера недоступно. Изменения не сохранены.');}
+  function history(id){
+    var raw,rows;
+    try{
+      raw=localStorage.getItem(key(id));
+      rows=raw===null?[]:JSON.parse(raw);
+      if(!Array.isArray(rows)||rows.length&&!normal(rows[0]))throw Error();
+    }catch(e){throw Error('Не удалось прочитать историю проверок. Чтобы не потерять записи, запуск приостановлен.');}
+    return {raw:raw,rows:rows};
   }
   function create(id,value){
-    var data=all(id),start=X.T();
-    if(data[0]&&!finished(data[0],start))throw Error('Текущая неделя ещё не завершилась.');
+    if(!own(id))throw Error('Цель больше недоступна. Выбери её снова.');
+    var previous=history(id),start=X.T();
+    if(previous.rows.some(function(row){var prior=normal(row);return prior&&!finished(prior,start);}))throw Error('Текущая неделя ещё не завершилась.');
     var p=normal(Object.assign({},value,{id:X.uid(),start:start,log:{}}));
     if(!p)throw Error('Укажи узнаваемый сигнал и конкретное действие.');
     if(p.habit&&!habits(own(id)).some(function(h){return h.id===p.habit;}))throw Error('Связанная привычка больше недоступна. Выбери другой вариант.');
     if(value.expected!==null&&value.expected!==undefined&&!forecasts(p))throw Error('Ожидание должно быть от 1 до '+opportunity(p)+' дней либо пустым.');
-    write(id,[p].concat(data));return p;
+    var k=key(id),latest;
+    try{latest=localStorage.getItem(k);}catch(e){throw Error('Не удалось проверить историю. Изменения не сохранены.');}
+    if(latest!==previous.raw||start!==X.T())throw Error('День или история изменились. Проверь данные и повтори запуск.');
+    try{localStorage.setItem(k,JSON.stringify([p].concat(previous.rows)));}catch(e){throw Error('Хранилище браузера недоступно. Изменения не сохранены.');}
+    return p;
   }
+  // Drafts stay in this tab, separate from the saved weekly observations.
+  var drafts=new Map();
+  function draftKey(id){return 'zd-week-draft-v1:'+X.ME+':'+id;}
+  function draft(id){
+    var k=draftKey(id);
+    if(drafts.has(k))return drafts.get(k);
+    var d=null;
+    try{
+      var v=JSON.parse(sessionStorage.getItem(k)||'null');
+      if(v&&['cue','action','minimum','reason','habit'].every(function(field){return typeof v[field]==='string';})&&
+        Array.isArray(v.days)&&(v.expected===null||Number.isFinite(v.expected))){
+        d={value:{cue:v.cue,action:v.action,minimum:v.minimum,reason:v.reason,habit:v.habit,expected:v.expected,days:asDays(v.days)},dirty:true};
+      }
+    }catch(e){}
+    drafts.set(k,d);return d;
+  }
+  function rememberDraft(id,d){
+    var k=draftKey(id);
+    drafts.set(k,d);
+    try{
+      if(d&&d.dirty)sessionStorage.setItem(k,JSON.stringify(d.value));else sessionStorage.removeItem(k);
+      if(d)d.volatile=false;
+    }catch(e){if(d)d.volatile=true;}
+  }
+  function hideDraft(id){
+    var d=draft(id);
+    if(!d)return;
+    d.open=false;d.issue='';
+    if(!d.dirty)drafts.set(draftKey(id),null);
+  }
+  function draftStatus(d){
+    return d.volatile?'Черновик доступен только до обновления страницы.':'Черновик останется в этой вкладке при смене цели.';
+  }
+  function continueLabel(d,label){return d?.dirty?'Продолжить черновик':label;}
   function habits(g){return (g&&g.link_habit_ids||[]).map(function(id){return X.D.habits.find(function(h){return h.id===id&&h.owner===X.ME&&!h.paused&&!h.finished;});}).filter(Boolean);}
   function draftFor(g,p){
     var hs=habits(g),h=hs[0];
@@ -86,20 +130,26 @@
   }
   function view(g){
     if(!g||!own(g.id))return '';
-    var now=X.T(),p=all(g.id)[0],closed=p&&finished(p,now),ed=editing&&editing.user===X.ME&&editing.goal===g.id?editing.value:null,hs=habits(g);
+    var now=X.T(),p=null,problem='',dft=draft(g.id),hs=habits(g);
+    try{p=normal(history(g.id).rows[0]);}catch(e){problem=e.message;}
+    var closed=p&&finished(p,now),ed=dft?.open&&(!p||closed)?dft.value:null;
+    var notice=problem?'<p class="err" role="alert">'+E(problem)+'</p>'+button('Проверить ещё раз','mindRetry',g.id):'';
+    if(problem&&!ed)return card(notice);
+    var unavailable=ed?.habit&&!hs.some(function(h){return h.id===ed.habit;});
     if(ed){
       return card('<p class="muted">Выбирай событие или время, которое реально заметишь, и одно действие. Эта проверка не меняет расписание привычки и не создаёт напоминаний.</p>'+
         '<form id="mind-form" data-goal="'+E(g.id)+'"><div class="cycle-start-fields">'+
         field('cue','Если / когда…',100,ed.cue,'После завтрака',true)+field('action','…то я сделаю',130,ed.action,'Две минуты распевки',true)+
         field('minimum','На трудный день (необязательно)',130,ed.minimum,'Мягко распеться на одной ноте',false)+
-        '<label for="mind-expected"><span>Ожидаю дней с любым шагом</span><input type="number" id="mind-expected" class="fld" name="expected" inputmode="numeric" min="1" max="7" placeholder="Необязательно" value="'+(ed.expected||'')+'"></label></div>'+
-        '<details class="cycle-advanced"'+(ed.reason||ed.days.length?' open':'')+'><summary>Дни, привычка и предположение</summary><div class="mind-days" aria-label="Дни проверки">'+weekdays.map(function(label,i){return '<label><input type="checkbox" name="day" value="'+i+'"'+(ed.days.includes(i)?' checked':'')+'> '+label+'</label>';}).join('')+'</div><p class="muted">Если ничего не выбрать, проверка идёт ежедневно.</p>'+
-        (hs.length?'<label for="mind-habit"><span>Связанная привычка</span><select class="fld" id="mind-habit" name="habit"><option value="">Без привязки</option>'+hs.map(function(h){return '<option value="'+E(h.id)+'"'+(h.id===ed.habit?' selected':'')+'>'+E(h.name)+'</option>';}).join('')+'</select></label>':'')+
+        '<label for="mind-expected"><span>Ожидаю дней с любым шагом</span><input type="number" id="mind-expected" class="fld" name="expected" inputmode="numeric" min="1" max="7" placeholder="Необязательно" value="'+(ed.expected??'')+'"></label></div>'+
+        '<details class="cycle-advanced"'+(unavailable||(dft.expanded??(ed.reason||ed.days.length))?' open':'')+'><summary>Дни, привычка и предположение</summary><div class="mind-days" aria-label="Дни проверки">'+weekdays.map(function(label,i){return '<label><input type="checkbox" name="day" value="'+i+'"'+(ed.days.includes(i)?' checked':'')+'> '+label+'</label>';}).join('')+'</div><p class="muted">Если ничего не выбрать, проверка идёт ежедневно.</p>'+
+        (hs.length||unavailable?'<label for="mind-habit"><span>Связанная привычка</span><select class="fld" id="mind-habit" name="habit"><option value="">Без привязки</option>'+(unavailable?'<option value="'+E(ed.habit)+'" selected>Привычка недоступна — выбери другую</option>':'')+hs.map(function(h){return '<option value="'+E(h.id)+'"'+(h.id===ed.habit?' selected':'')+'>'+E(h.name)+'</option>';}).join('')+'</select></label>':'')+
         field('reason','Что должно упростить шаг? (необязательно)',180,ed.reason,'Например: подготовленный с вечера микрофон',false)+'</details>'+
-        (issue?'<p class="err" role="alert">'+E(issue)+'</p>':'')+
-        '<div class="cycle-actions"><button class="btn" type="submit">Запустить проверку</button>'+button('Не сейчас','mindClose',g.id)+'</div></form>');
+        (notice||(dft.issue?'<p class="err" role="alert">'+E(dft.issue)+'</p>':''))+
+        '<p class="muted" data-draft-status>'+draftStatus(dft)+'</p>'+
+        '<div class="cycle-actions"><button class="btn" type="submit"'+(problem||unavailable?' disabled':'')+'>Запустить проверку</button>'+button('Свернуть','mindClose',g.id)+button('Сбросить','mindReset',g.id,'link')+'</div></form>');
     }
-    if(!p)return card('<p>Запиши правило «если — то» и облегчённый вариант. Через неделю сравни ожидание с записями, а не с идеальным расписанием.</p><div class="cycle-actions">'+button('Составить проверку','mindEdit',g.id,'btn2')+'</div>');
+    if(!p)return card('<p>Запиши правило «если — то» и облегчённый вариант. Через неделю сравни ожидание с записями, а не с идеальным расписанием.</p><div class="cycle-actions">'+button(continueLabel(dft,'Составить проверку'),'mindEdit',g.id,'btn2')+'</div>');
     var date=selected&&selected.user===X.ME&&selected.goal===g.id&&selected.id===p.id&&selected.today===now&&inRange(p,selected.day)&&selected.day<=now&&scheduled(p,selected.day)?selected.day:!closed&&scheduled(p,now)?now:'';
     var days=[],available=false;
     for(var i=0;i<7;i++){
@@ -115,9 +165,9 @@
       '<div class="cycle-week mind-week" data-experiment="'+E(p.id)+'" data-goal="'+E(g.id)+'" data-today="'+E(now)+'"><ol aria-label="Дни проверки">'+days.join('')+'</ol></div>'+
       (!closed&&available?markPanel(g,p,date,now):'')+
       '<p class="muted">За завершённые дни: обычный шаг — '+s.full+', минимум — '+s.small+', без действия — '+s.rest+', без записи — '+s.empty+'. Отсутствие записи не означает пропуск.</p>'+
-      (closed?'<div class="cycle-actions">'+button('Подвести итог проверки','mindReview',g.id)+button('Проверить новый вариант','mindEdit',g.id)+'</div>':
+      (closed?'<div class="cycle-actions">'+button('Подвести итог проверки','mindReview',g.id)+button(continueLabel(dft,'Проверить новый вариант'),'mindEdit',g.id)+'</div>':
         '<details class="cycle-advanced"><summary>Сигнал или распорядок изменились?</summary><p>Можно остановить эту проверку и с новым сигналом начать другую. Записи останутся, привычка не изменится.</p>'+button('Поставить проверку на паузу','mindPause',g.id)+'</details>')+
-      (issue?'<p class="err" role="alert">'+E(issue)+'</p>':'')+
+      (!closed&&dft?.dirty?'<p class="muted">Черновик следующей проверки сохранён в этой вкладке.</p>':'')+
       '<p class="muted">План и эти отметки хранятся в этом браузере, отдельно от привычек. Итог можно сохранить в личные заметки.</p>');
   }
   function counts(p,from,to,today){
@@ -144,9 +194,26 @@
   A.mindJump=function(){A.go('cycle');focus();};
   A.mindEdit=function(id){
     var g=own(id),p=all(id)[0];if(!g||p&&!finished(p,X.T()))return;
-    editing={user:X.ME,goal:id,value:draftFor(g,p)};issue='';X.render();focus();
+    var d=draft(id)||{value:draftFor(g,p)};
+    d.open=true;d.issue='';drafts.set(draftKey(id),d);X.render();focus();
   };
-  A.mindClose=function(){editing=null;issue='';X.render();focus();};
+  A.mindClose=function(id){
+    id=id||document.getElementById('mind-form')?.dataset.goal;
+    if(!own(id))return;
+    hideDraft(id);X.render();focus();
+  };
+  A.mindReset=function(id){
+    var d=draft(id),g=own(id),user=X.ME;
+    if(!g||!d?.open)return;
+    var reset={value:draftFor(g,all(id)[0]),open:true};
+    rememberDraft(id,reset);X.render();focus();
+    if(d.dirty)X.toast('Черновик сброшен.',function(){
+      if(X.ME!==user||!own(id))return;
+      if(draft(id)!==reset||reset.dirty){X.toast('Уже есть новые изменения. Оставил их.');return;}
+      rememberDraft(id,d);X.render();
+    });
+  };
+  A.mindRetry=function(){X.render();focus();};
   function focusRecord(){
     var el=document.getElementById('mind-current');
     if(el){el.focus({preventScroll:true});el.scrollIntoView?.({block:'nearest'});}
@@ -157,7 +224,7 @@
   A.mindDay=function(d,id,el){
     var week=el?.closest('[data-experiment]'),goal=week?.dataset.goal,now=X.T(),p=goal&&all(goal)[0];
     if(!p||week.dataset.experiment!==p.id||week.dataset.today!==now||finished(p,now)||!inRange(p,d)||d>now||!scheduled(p,d))return staleRecord();
-    selected={user:X.ME,goal:goal,id:p.id,day:d,today:now};issue='';X.render();focusRecord();
+    selected={user:X.ME,goal:goal,id:p.id,day:d,today:now};X.render();focusRecord();
   };
   // Only modify the displayed observation. Keep unknown fields and other days intact.
   function writeObservation(id,d,today,check){
@@ -187,7 +254,7 @@
       });
       if(!result)return staleRecord();
       if(result.unchanged)return;
-      issue='';X.render();focusRecord();
+      X.render();focusRecord();
       X.toast(X.fmtDM(d)+' · '+(labels[type]||'Запись убрана'),function(){
         if(user!==X.ME)return;
         try{
@@ -211,7 +278,7 @@
       if(X.T()!==now||localStorage.getItem(k)!==raw)return staleRecord();
       rows[0].stop=now;
       var after=JSON.stringify(rows);
-      localStorage.setItem(k,after);issue='';X.render();focus();
+      localStorage.setItem(k,after);X.render();focus();
       X.toast('Проверка на паузе. Привычка не изменилась.',function(){
         if(user!==X.ME)return;
         try{
@@ -224,18 +291,34 @@
   A.mindReview=function(id){var p=all(id)[0],now=X.T();if(p&&finished(p,now))A.cycleReviewOpen(id,last(p)<now?last(p):X.addDays(now,-1));};
   function formValues(f){
     var val=new FormData(f),expected=val.get('expected');
-    return {cue:val.get('cue'),action:val.get('action'),minimum:val.get('minimum'),reason:val.get('reason'),habit:val.get('habit'),expected:expected===''?null:Number(expected),days:val.getAll('day').map(Number)};
+    return {cue:val.get('cue'),action:val.get('action'),minimum:val.get('minimum'),reason:val.get('reason'),habit:val.get('habit')||'',expected:expected===''?null:Number(expected),days:val.getAll('day').map(Number)};
   }
-  document.addEventListener('input',function(e){
+  function saveInput(e){
     var f=e.target.form;
-    if(f&&f.id==='mind-form'&&editing&&editing.user===X.ME&&editing.goal===f.dataset.goal) editing.value=formValues(f);
-  });
+    if(!f||f.id!=='mind-form'||!f.isConnected||!own(f.dataset.goal))return;
+    var id=f.dataset.goal,d=draft(id);
+    if(!d?.open)return;
+    d.value=formValues(f);d.dirty=true;
+    d.expanded=f.querySelector('details').open;
+    rememberDraft(id,d);
+    if(e.target.id==='mind-habit'&&!f.querySelector('[data-a="mindRetry"]')){
+      f.querySelector('[type="submit"]').disabled=!!d.value.habit&&!habits(own(id)).some(function(h){return h.id===d.value.habit;});
+    }
+    f.querySelector('[data-draft-status]').textContent=draftStatus(d);
+  }
+  document.addEventListener('input',saveInput);
+  document.addEventListener('change',saveInput);
   document.addEventListener('submit',function(e){
     var f=e.target;if(f.id!=='mind-form')return;e.preventDefault();
-    var k=f.dataset.goal;
-    if(!editing||editing.user!==X.ME||editing.goal!==k||!own(k))return;
+    var k=f.dataset.goal,d=draft(k);
+    if(!f.isConnected||!d?.open||!own(k))return;
     var data=formValues(f);
-    try{create(k,data);editing=null;issue='';X.toast('Проверка началась. Записывай только то, что произошло.');}catch(e){editing.value=data;issue=e.message;}
+    try{
+      create(k,data);rememberDraft(k,null);selected=null;
+      X.toast('Проверка началась. Записывай только то, что произошло.');
+    }catch(e){
+      d.value=data;d.dirty=true;d.issue=e.message;rememberDraft(k,d);
+    }
     X.render();focus();
   });
   // A small step belongs to the experiment, never to the habit counter.
@@ -254,7 +337,7 @@
     });
     return !!result&&!result.unchanged;
   }
-  window.MIND={minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
+  window.MIND={clearSession:function(){drafts.clear();selected=null;},minimumState:minimumState,changeMinimum:changeMinimum,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },seed:function(g,record){

@@ -2951,7 +2951,7 @@ function render(){
   var ae=document.activeElement,step=focusedSubstep(app),keep=null;
   // A route change may already have selected a different assistant draft.
   if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.closest('#app')&&(ae.id!=='asin'||ae.value===AS.draft)){
-    var fm=ae.form;keep={id:ae.id,cf:fm&&fm.getAttribute('data-cform'),sf:fm&&fm.getAttribute('data-subform'),v:ae.value,pos:ae.selectionStart};
+    var fm=ae.form;keep={id:ae.id,weekGoal:fm?.id==='mind-form'?fm.dataset.goal:null,cf:fm&&fm.getAttribute('data-cform'),sf:fm&&fm.getAttribute('data-subform'),v:ae.value,pos:ae.selectionStart};
   }
   var detail='';
   if(pc&&wide()&&(UI.sel||UI.view==='tasks'||UI.view==='inbox')){var t=UI.sel&&findTask(UI.sel);detail=t?'<aside class="detail" aria-label="Задача">'+detailHead(t)+'<div class="sb">'+taskDetail(t)+'</div><div class="sf">'+taskActions(t)+'</div></aside>':'<aside class="detail empty">Выбери задачу, чтобы увидеть подробности</aside>';}
@@ -2968,6 +2968,8 @@ function render(){
   }
   bindMain();
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
+    // A rerender can replace an active field with the same id in another goal.
+    if(keep.weekGoal&&(el?.form?.dataset.goal!==keep.weekGoal||el.value!==keep.v))el=null;
     if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-day-q'||el.id==='planned-q'||el.id==='deadlines-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
   if(step)focusCardStep(app,step.task,step.sub,true);
   FORMUI.fitAll(app);
@@ -5398,6 +5400,7 @@ async function start2(){
 function hidePreviousSession(){
   nextOccurrence=null;sessionEpoch++;readyEpoch=-1;ME=null;unsubscribe();
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;displayedDay=null;
+  window.MIND?.clearSession?.();
   window.GROWTH?.clearSession?.();
   window.PLANBOT?.clearSession?.();
   clearPasswordFlow();if(window.SITENAV)SITENAV.stop();
