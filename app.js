@@ -351,7 +351,7 @@ function watchDayBoundary(){
   refreshVisibleDay();
   var change=document.querySelector('.day-plan[data-next-time]')?.dataset.nextTime;
   if(change&&change<=nowHM())render();
-  refreshHabitForecast();window.CYCLESTART?.refreshTiming?.();
+  refreshTaskForecast();refreshHabitForecast();window.CYCLESTART?.refreshTiming?.();
   // Use local calendar midnight (not 24 hours), also recheck clock/zone changes.
   var now=new Date(),next=fromKey(addDays(keyOf(now),1)).getTime();
   dayBoundaryTimer=setTimeout(watchDayBoundary,Math.max(1,Math.min(60000,next-now.getTime()+25)));
@@ -870,13 +870,17 @@ function repeatWindow(t){
     !Number.isSafeInteger(step)||step<1||!Number.isSafeInteger(limit)||limit<0)return null;
   var start=parseTime(String(t.due_time).slice(0,5));
   if(!start)return null;
-  var base=Number(start.slice(0,2))*60+Number(start.slice(3)),room=Math.floor((1439-base)/step);
-  var count=limit?Math.min(limit,room):room,slots=new Set([start]),duplicate=false;
+  return taskSlots(start,step,limit,t.remind_at);
+}
+function taskSlots(start,step,limit,extra){
+  var base=start?Number(start.slice(0,2))*60+Number(start.slice(3)):0;
+  var room=start&&step?Math.floor((1439-base)/step):0;
+  var count=limit?Math.min(limit,room):room,slots=new Set(start?[start]:[]),duplicate=false;
   for(var i=1;i<=count;i++){
     var at=base+step*i;
     slots.add(pad(Math.floor(at/60))+':'+pad(at%60));
   }
-  reminderTimes(t.remind_at||[]).forEach(function(time){
+  reminderTimes(extra||[]).forEach(function(time){
     if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return;
     if(slots.has(time))duplicate=true;
     slots.add(time);
@@ -884,6 +888,45 @@ function repeatWindow(t){
   var allowed=[],quiet=[];
   Array.from(slots).sort().forEach(function(time){(quietMinute(time)?quiet:allowed).push(time);});
   return {allowed:allowed,quiet:quiet,duplicate:duplicate,cut:limit?limit-count:0};
+}
+// Forecast wall-clock slots, not delivery. Only uncapped intervals survive
+// a missed plan day; additional times belong to that day alone.
+function taskForecast(t){
+  if(!t||t.done||t.archived_at||['pending','archived','declined','done'].includes(t.status)||t.assignee&&t.assignee!==ME)return '';
+  var today=T(),now=nowHM(),day=t.due_date||today,past=day<today;
+  var start=t.due_date&&t.due_time?parseTime(String(t.due_time).slice(0,5)):null;
+  var step=t.due_date?Number(t.remind_every||0):0,limit=Number(t.remind_times||0);
+  if(!Number.isSafeInteger(step)||step<0||!Number.isSafeInteger(limit)||limit<0)return '';
+  var carry=step>0&&!limit,extra=t.remind_at||[];
+  if(!start&&!extra.length&&!carry)return '';
+  var ended='Время по плану прошло. Больше напоминаний нет.';
+  if(past&&!carry)return ended;
+  if(past)day=today;
+  var slots=taskSlots(past?start||'09:00':start,step,limit,past?[]:extra);
+  var next=slots.allowed.find(function(time){return day>today||time>now;});
+  if(!next&&(carry||!t.due_date)){
+    day=addDays(day,1);
+    if(carry)slots=taskSlots(start||'09:00',step,0,[]);
+    next=slots.allowed[0];
+  }
+  if(!next){
+    if(slots.quiet.some(function(time){return day>today||time>now;}))return 'Все оставшиеся напоминания попадают в тихие часы.';
+    return slots.allowed.length||slots.quiet.length?ended:'';
+  }
+  return 'Следующее напоминание по плану · '+(day===today?'сегодня':day===addDays(today,1)?'завтра':deadlineDate(day))+' в '+next;
+}
+function taskForecastView(t,mode){
+  var text=taskForecast(t);
+  return text?'<span class="gh" data-task-forecast="'+mode+'" data-id="'+esc(t.id||'')+'">'+esc(text)+'</span>':'';
+}
+function refreshTaskForecast(){
+  document.querySelectorAll('[data-task-forecast]').forEach(function(el){
+    var mode=el.dataset.taskForecast,s=UI.sheet,t=findTask(el.dataset.id);
+    if(mode==='edit')t=s?.type==='task-edit'?s:null;
+    if(mode==='move'&&t)t=Object.assign({},t,{due_date:T()});
+    var text=taskForecast(t);
+    if(el.textContent!==text)el.textContent=text;
+  });
 }
 function repeatPreview(t){
   var r=repeatWindow(t);if(!r)return '';
@@ -3326,7 +3369,7 @@ function taskDetail(t){
   var hf='<div class="fields">'+rows.map(function(r){return '<div class="fr">'+I(r[0])+'<span>'+r[1]+'</span><b style="font-weight:500;text-align:right">'+esc(r[2])+'</b></div>';}).join('')+'</div>';
   var hd='';if(t.details)hd='<div style="white-space:pre-line;line-height:1.5">'+esc(t.details)+'</div>';
   var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+subs.map(function(s){return '<div class="si'+(s.done?' done':'')+'"><button class="sbox'+(s.done?' on':'')+'" data-a="subChk" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'">'+(s.done?I('check'):'')+'</button><span>'+esc(s.t)+'</span><button class="x" data-a="subDel" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="Удалить пункт">'+I('x')+'</button></div>';}).join('')+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
-  h+=hsub+hf+nextOccurrenceView(t)+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
+  h+=hsub+hf+taskForecastView(t,'card')+nextOccurrenceView(t)+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
   var cm=D.comments[t.id];
   h+='<div><div class="gl">Комментарии</div>'+(cm?cm.map(function(c){return '<div class="cmt" style="margin-bottom:10px"><span class="av">'+esc(pname(c.user_id).slice(0,1))+'</span><div><small>'+esc(pname(c.user_id))+' · '+new Date(c.created_at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small><br>'+esc(c.body)+'</div></div>';}).join('')||'<div class="muted" style="font-size:14px;margin-bottom:8px">Пока нет</div>':'<div class="muted" style="font-size:14px">Загружаю…</div>')+'<form class="inrow" data-cform="'+t.id+'">'+FORMUI.line('class="fld" name="c" placeholder="Комментарий" aria-label="Комментарий"',detailDraft(t.id,'comment').text)+'<button class="btn" aria-label="Отправить комментарий">'+I('send')+'</button></form></div>';
   if(!cm)loadComments(t.id);
@@ -3646,7 +3689,7 @@ function taskForm(d){
   h+=FORMUI.line('class="fld" id="d-title" placeholder="Что сделать" aria-label="Название"',d.title);
   if(!d.id)h+=stepListForm(d);
   var rem=taskReminderSummary(d);
-  h+='<div class="sum"><b>План: '+(d.due_date?dayWord(d.due_date)+(d.due_time?' в '+d.due_time:''):'день не выбран')+'</b><span id="deadline-summary"'+(asDay(d.deadline_date)?'':' hidden')+'>'+(asDay(d.deadline_date)?'Крайний срок: '+deadlineDate(d.deadline_date):'')+'</span>'+(rem&&rem!=='Нет'?'<span>'+esc(rem)+'</span>':'')+(d.recur!=='none'&&d.due_date?'<span>Повтор: '+esc(recurText(d))+'</span>':'')+'</div>';
+  h+='<div class="sum"><b>План: '+(d.due_date?dayWord(d.due_date)+(d.due_time?' в '+d.due_time:''):'день не выбран')+'</b><span id="deadline-summary"'+(asDay(d.deadline_date)?'':' hidden')+'>'+(asDay(d.deadline_date)?'Крайний срок: '+deadlineDate(d.deadline_date):'')+'</span>'+(rem&&rem!=='Нет'?'<span>'+esc(rem)+'</span>':'')+taskForecastView(d,'edit')+(d.recur!=='none'&&d.due_date?'<span>Повтор: '+esc(recurText(d))+'</span>':'')+'</div>';
   if(!d.id&&SET.showTpl!==false)h+='<div id="task-template-chips">'+templateChips(d)+'</div>';
   h+=chips('Список',[['','Без списка']].concat(D.lists.map(function(l){return[l.id,'<i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)];})),d.list_id||'','list_id','','<button class="chip" data-a="listNew">'+I('plus')+'Новый</button>');
   h+=chips('Приоритет',[[0,'Обычный'],[1,'Важно'],[2,'Очень важно'],[3,'Срочно']],d.prio,'prio');
@@ -4064,6 +4107,11 @@ function moveSheet(t){
     if(option)option[1]+=' · '+esc(t.due_time.slice(0,5))+' уже прошло';
   }
   if(expanded)compareMoveDays(draft?Object.assign({},t,{estimate_min:draft.minutes}):t,choices);
+  if(!series&&t.due_date!==T()){
+    var todayOption=choices.find(function(c){return c[0]==='0';});
+    var hint=taskForecastView(Object.assign({},t,{due_date:T()}),'move');
+    if(todayOption&&hint)todayOption[1]='<span>'+todayOption[1]+'<br>'+hint+'</span>';
+  }
   if(!(t.remind_at||[]).length&&!draft)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
