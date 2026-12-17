@@ -478,6 +478,31 @@
       '<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+
       (G.saving?'Проверяю…':'Проверить и при необходимости повторить')+'</button></div></form>';
   }
+  var goalTextLabels={title:'Наблюдаемый результат',aspiration:'Ради чего',note:'Заметки'};
+  function goalTextPanel(d){
+    var conflict=d.textConflict;
+    if(!conflict)return '';
+    var key=conflict.keys[0];
+    return '<section class="growth-wide" id="gr-goal-conflict" tabindex="-1" aria-labelledby="gr-conflict-label">'+
+      '<h3 id="gr-conflict-label">Две версии · '+goalTextLabels[key]+'</h3>'+
+      '<p class="growth-note">Это поле изменилось после открытия цели. Выбор изменит только черновик. Затем проверь его и сохрани цель.</p>'+
+      '<b>В черновике</b><p data-draft-text>'+E(d[key]||'Пусто')+'</p><b>Сохранено</b><p>'+E(conflict.values[key]||'Пусто')+'</p>'+
+      '<div class="growth-actions">'+button('grTextChoice','Оставить мой текст',key+':mine')+button('grTextChoice','Взять сохранённый',key+':saved')+'</div></section>';
+  }
+  function focusGoalConflict(){
+    var panel=document.getElementById('gr-goal-conflict');
+    if(panel){panel.focus({preventScroll:true});panel.scrollIntoView?.({block:'nearest'});}
+  }
+  function chooseGoalText(value,unused,el){
+    var d=UI.goal,c=d?.textConflict,key=c?.keys[0];
+    if(!key||G.saving||!el?.isConnected||!el.closest('#gr-goal-conflict')||![key+':mine',key+':saved'].includes(value))return;
+    if(value===key+':saved')d[key]=c.values[key];
+    c.keys.shift();
+    if(!c.keys.length)delete d.textConflict;
+    X.render();
+    if(d.textConflict)focusGoalConflict();
+    else document.getElementById('gr-goal-'+key)?.focus();
+  }
   function goalForm(){
     var d=UI.goal||(UI.goal=emptyGoal());
     return '<form class="growth-card growth-form" data-gr-form="goal"><h2 class="growth-wide">'+(d.id?'Изменить цель':'Новая цель')+'</h2>'+draftNotice('goal')+field('goal','title','Наблюдаемый результат',d.title,{wide:true,attrs:'required maxlength="160" placeholder="Например: сыграть песню без подсказок"'})+
@@ -487,7 +512,7 @@
       field('goal','unit','Единица результата',d.metric==='practice_minutes'?'мин':d.unit,{attrs:'maxlength="40"'+(d.metric==='practice_minutes'?' disabled':'')})+
       field('goal','current_value','Измеренный результат сейчас',d.metric==='practice_minutes'?'считается из практики':d.current_value,{attrs:d.metric==='practice_minutes'?'disabled':'type="number" min="0" max="10000000" step="any" required'})+
       field('goal','due_day','Ориентир по сроку — необязательно',d.due_day,{attrs:'type="date" min="'+d.started_on+'"'})+
-      area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear',d.id?'Отменить редактирование':'Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
+      area('goal','note','Как проверишь результат · заметки',d.note,2000)+linksForm(d)+goalTextPanel(d)+'<div class="growth-actions growth-wide"><button class="btn" type="submit"'+(G.saving||d.textConflict?' disabled':'')+'>'+(G.saving?'Сохраняю…':d.id?'Сохранить цель':'Добавить цель')+'</button>'+button('grGoalClear',d.id?'Отменить редактирование':'Очистить форму')+'</div><div class="growth-note growth-wide">Выбирай свои критерии. Минуты показывают объём практики, а не талант, мастерство или ценность человека.</div></form>';
   }
   var pastLinks=new Map();
   function linkedTask(t){
@@ -1570,12 +1595,38 @@
       // A value, unit and target must still describe the same measurement.
       ['current_value','unit','target_value'].forEach(function(key){guards.add(key);});
     }
-    var query=sb.from('growth_goals').update(changes).eq('id',d.id).eq('owner',user);
-    guards.forEach(function(key){
-      var value=base[key];
-      query=value==null?query.is(key,null):query.eq(key,Array.isArray(value)?'{'+value.join(',')+'}':value);
-    });
-    var saved=await q(query.select().maybeSingle());
+    var textKeys=Object.keys(goalTextLabels).filter(function(key){return keys.includes(key);});
+    function write(version){
+      var query=sb.from('growth_goals').update(changes).eq('id',d.id).eq('owner',user);
+      if(textKeys.length)query=version==null?query.is('updated_at',null):query.eq('updated_at',version);
+      guards.forEach(function(key){
+        var value=base[key];
+        query=value==null?query.is(key,null):query.eq(key,Array.isArray(value)?'{'+value.join(',')+'}':value);
+      });
+      return q(query.select().maybeSingle());
+    }
+    var saved=await write(base.updated_at);
+    if(!saved&&textKeys.length&&sameGrowthUser(user,epoch)&&UI.goal===d){
+      var fresh=await q(sb.from('growth_goals').select('id,updated_at,title,aspiration,note').eq('id',d.id).eq('owner',user).maybeSingle());
+      if(!sameGrowthUser(user,epoch)||UI.goal!==d)return;
+      if(fresh&&fresh.updated_at&&fresh.updated_at!==base.updated_at){
+        var values={},conflicts=[];
+        Object.keys(goalTextLabels).forEach(function(key){
+          var value=values[key]=fresh[key]??'';
+          if(!textKeys.includes(key))d[key]=value;
+          else if(value!==(base[key]??'')&&value!==(row[key]??''))conflicts.push(key);
+        });
+        // Rebase only text. Keep the original guards for measurements and links.
+        d.base_goal=Object.assign({},base,values,{updated_at:fresh.updated_at});
+        if(conflicts.length){
+          d.editConflict=true;d.textConflict={keys:conflicts,values:values};
+          throw Error('Выбери текст для цели. Черновик сохранён в форме.');
+        }
+        if(keys.every(function(key){return textKeys.includes(key)&&values[key]===(row[key]??'');}))return fresh;
+        // One bounded retry; another concurrent edit must not be overwritten.
+        saved=await write(fresh.updated_at);
+      }
+    }
     if(!saved){
       d.editConflict=true;
       await refreshAfterWrite(user,epoch);
@@ -1738,6 +1789,7 @@
     if(kind==='practice')return savePractice(retryId);
     if(kind==='checkin')return saveCheckin(false);
     if(kind!=='goal'||G.saving||!sameGrowthUser(X.ME))return;
+    if(UI.goal?.textConflict){focusGoalConflict();return;}
     var user=currentUser(),epoch=G.epoch,d=UI.goal,token={};
     function active(){return sameGrowthUser(user,epoch);}
     G.saving=token;X.render();
@@ -1781,7 +1833,7 @@
       X.toast('Цель сохранена');
       await refreshAfterWrite(user,epoch);
     }catch(e){if(active())X.err(e);}
-    finally{if(G.saving===token){G.saving=false;X.render();}}
+    finally{if(G.saving===token){G.saving=false;X.render();if(UI.goal===d&&d.textConflict)focusGoalConflict();}}
   }
   function summaryText(){if(!G.ok||G.user!==X.ME)return 'Цели: данные ещё не загружены.';var r=reviewData();return 'Цели (наблюдаемый результат, не оценка человека):\n'+G.goals.filter(function(g){return g.status!=='archived';}).slice(0,12).map(function(g){return g.id+' | '+g.title+' | '+areaOf(g)+' | '+g.current_value+'/'+g.target_value+' '+g.unit+' | '+STATUS[g.status]+(g.due_day?' | до '+g.due_day:'');}).join('\n')+'\nЗа последние 7 дней записано '+r.minutes+' минут практики, '+r.checkins.length+' проверок состояния. '+(r.energy.value!=null?'Средняя энергия по отметкам: '+r.energy.value+'/5. ':'')+(r.stress.value!=null?'Среднее напряжение: '+r.stress.value+'/5. ':'')+'Последние наблюдения: '+r.checkins.slice(0,3).map(function(c){return c.day+': '+c.win+'; помешало: '+c.obstacle+'; следующий шаг: '+c.next_step;}).join('\n');}
   function homeCard(){ensure();return '<section class="growth-card"><div class="growth-actions"><div><b>Цели без перегруза</b><div class="muted">'+(G.ok?activeGoals().length+' '+X.plural(activeGoals().length,'активная цель','активные цели','активных целей')+' · цели, практика и восстановление':'Цели, практика и восстановление в одном месте')+'</div></div>'+button('grOpen','Открыть цели')+'</div></section>';}
@@ -2067,8 +2119,9 @@
       var base=Object.assign(emptyGoal(),goal,{link_task_ids:tasks.slice(),link_habit_ids:habits.slice()});
       UI.goal=Object.assign({},base,{link_task_ids:tasks.slice(),link_habit_ids:habits.slice(),base_goal:base,due_day:base.due_day||''});
       periodGoal=null;UI.tab='goals';X.render();
-      setTimeout(function(){var e=document.getElementById('gr-goal-title');if(e){e.scrollIntoView?.({block:'center'});e.focus();}},0);
+      setTimeout(function(){if(UI.goal?.base_goal!==base||UI.goal.textConflict||G.saving)return;var e=document.getElementById('gr-goal-title');if(e){e.scrollIntoView?.({block:'center'});e.focus();}},0);
     },
+    grTextChoice:chooseGoalText,
     grGoalClear:function(){if(G.saving||G.goalPending)return;finishEdit('goal');X.render();},
     grGoalState:function(v){
       var p=String(v).split(':'),goal=G.goals.find(function(g){return g.id===p[0]&&g.owner===X.ME;});
@@ -2190,6 +2243,10 @@
     var key=e.target.getAttribute&&e.target.getAttribute('data-gr-field');if(!key)return;var p=key.split(':');
     if(p[0]==='checkin'){setCheckinField(p[1],e.target.value);return;}
     var d=UI[p[0]];if(d)d[p[1]]=e.target.value;
+    if(p[0]==='goal'&&d?.textConflict?.keys[0]===p[1]){
+      var mine=document.querySelector('#gr-goal-conflict [data-draft-text]');
+      if(mine)mine.textContent=e.target.value||'Пусто';
+    }
     if(key==='practice:minutes'||key==='practice:day')refreshWatches();
   });
   document.addEventListener('toggle',function(e){
