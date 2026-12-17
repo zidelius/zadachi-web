@@ -186,10 +186,10 @@
     return c;
   }
   // Local observations are not habit counter entries. Keep their source and actual date.
-  function periodRecords(from,to){
+  function periodRecords(from,to,habitId){
     var data=window.GROWTH?.data(),today=X.T(),out={rows:[],partial:false};
     if(!X.ME||!data?.ok||!validDay(from)||!validDay(to)||from>to)return out;
-    var mine=new Set(X.D.habits.filter(function(h){return h.owner===X.ME;}).map(function(h){return h.id;}));
+    var mine=new Set(X.D.habits.filter(function(h){return h.owner===X.ME&&(!habitId||h.id===habitId);}).map(function(h){return h.id;}));
     data.goals.forEach(function(g){
       if(g.owner!==X.ME||!g.link_habit_ids?.some(function(id){return mine.has(id);}))return;
       try{
@@ -394,8 +394,13 @@
     };
   }
   function priorObservation(g,h,day){
-    var p=g&&h&&own(g.id)?.link_habit_ids?.includes(h.id)&&all(g.id)[0];
-    return p&&p.habit===h.id&&day<X.T()&&inRange(p,day)&&scheduled(p,day)?p.log[day]||'':'';
+    if(!g||h?.owner!==X.ME||!validDay(day)||day>=X.T()||!own(g.id)?.link_habit_ids?.includes(h.id))return '';
+    // A fresh check-in week can start just after a planned rest in the previous one.
+    var marks=new Set();
+    all(g.id).forEach(function(p){
+      if(p.habit===h.id&&p.log[day])marks.add(p.log[day]);
+    });
+    return marks.size>1?'mixed':marks.values().next().value||'';
   }
   function changeRest(g,h,expected){
     if(!g||!h)return false;
