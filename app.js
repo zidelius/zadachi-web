@@ -2362,12 +2362,13 @@ function carryScope(el){
 function reviewRoot(scope){
   return scope===PlanBudget?'.day-review:not([data-found])':scope.inbox?'#inbox-results .day-review':'#carry-results .day-review';
 }
-function refreshReview(scope,closing){
+function refreshReview(scope,closing,batch){
   if(scope===PlanBudget)render();
   else if(scope.inbox)document.getElementById('inbox-results').innerHTML=inboxResults(personalInbox());
   else document.getElementById('carry-results').innerHTML=foldResults('carry',scope);
   var root=reviewRoot(scope);
   var target=document.querySelector(root+(closing?' [data-a="carryStart"]':' h2,'+root+' [data-a="carryBack"]'));
+  if(closing&&batch)target=document.querySelector('#carry-results [data-a="carryBatch"]')||target||document.querySelector('#carry-results [data-a="open"]');
   if(!target&&closing&&scope.inbox)target=document.getElementById('inbox-q')||document.querySelector('#inbox-results [data-a="open"]')||document.getElementById('qin');
   if(!target&&closing&&scope!==PlanBudget)target=document.querySelector('#carry-results [data-a="carryFilter"][aria-pressed="true"]')||document.getElementById('clear-carry-q');
   target?.focus({preventScroll:true});
@@ -2390,10 +2391,15 @@ function inboxPlanCurrent(s,t){
   return !s?.inboxCheck||UI.view==='inbox'&&scope?.review===s.inboxCheck.review&&
     inboxReviewTask(t,scope)&&s.inboxCheck.revision===(t.action_revision||'');
 }
+function nextCarryGroup(rows,queue){
+  var visible=new Set(rows.map(function(t){return t.id;}));
+  return queue.filter(function(id){return visible.has(id);});
+}
 function taskReview(items,today,list){
   var incoming=!!list?.inbox;
   var state=(list||PlanBudget).review,active=state&&state.day===today;
   if(!items.length&&!list)return '';
+  var batch=active&&state.queue,more=batch?nextCarryGroup(items,batch):[];
   if(list&&active){state.current=null;items=items.filter(function(t){return state.ids.has(t.id);});}
   var pending=active?items.filter(function(t){return !state.skipped.has(t.id);}):items;
   var head=list?'<section class="day-review" data-found aria-label="Разбор найденных задач">':'<section class="day-review" aria-label="Разбор прошлых планов">';
@@ -2403,11 +2409,14 @@ function taskReview(items,today,list){
     if(!items.length)return head+'<p role="status">В этой подборке больше нет входящих.</p><button class="btn2" data-a="carryClose">К списку</button></section>';
   }
   if(list&&!active)return items.length?head+'<button class="btn2" data-a="carryStart">Разобрать найденное · '+items.length+'</button></section>':'';
-  if(list&&!items.length)return head+'<p role="status">В этой подборке больше нет прошлых планов.</p><button class="btn2" data-a="carryClose">К результатам поиска</button></section>';
+  if(list&&!items.length&&!batch)return head+'<p role="status">В этой подборке больше нет прошлых планов.</p><button class="btn2" data-a="carryClose">К результатам поиска</button></section>';
   if(!active)return head+'<button class="btn2" data-a="carryStart">Разобрать прошлые планы · '+items.length+'</button></section>';
   var t=pending.find(function(item){return item.id===state.returned;})||pending[0],available=new Set(items.map(function(item){return item.id;}));
   var last=Array.from(state.skipped).reverse().find(function(id){return available.has(id);});
   var back=last?'<button class="btn2" data-a="carryBack" data-id="'+esc(last)+'">Вернуть пропущенную</button>':'';
+  if(!t&&batch)return head+'<h2 tabindex="-1">Группа разобрана</h2><p class="gh">'+(items.length?'Пропущено: '+items.length+'. Даты не изменены.':'В этой группе больше нет прошлых планов.')+'</p><div class="day-actions">'
+    +(more.length?'<button class="btn" data-a="carryBatch" data-v="next">Дальше · '+Math.min(5,more.length)+' из '+more.length+'</button>':'')
+    +back+'<button class="btn2" data-a="carryClose">К списку</button></div></section>';
   if(!t)return head+'<p class="gh">Оставлено на потом: '+items.length+'. Даты не изменены.</p><div class="day-actions">'+back+(items.length>1?'<button class="btn2" data-a="carryStart">Начать заново</button>':'')+'<button class="btn2" data-a="carryClose">Закрыть</button></div></section>';
   var id=esc(t.id),series=t.recur&&t.recur!=='none',shared=t.owner!==ME||!!t.assignee||isShared(listOf(t));
   var step=DAYPLAN.firstIncomplete(t),steps=t.subs||[],quick='';
@@ -2417,7 +2426,7 @@ function taskReview(items,today,list){
     quick='<button class="btn2" data-a="carryDone" data-id="'+id+'" data-v="'+esc(step?step.id:'')+'" data-rev="'+esc(t.action_revision||'')+'">'+
       (step?'Шаг сделан':'Сделано сегодня')+'</button>';
   }
-  return head+'<div class="day-plan-head"><h2 tabindex="-1">'+(list?.query?'По поиску осталось: ':list?.scope?'В подборке осталось: ':'Осталось разобрать: ')+pending.length+'</h2><button class="btn2" data-a="carryClose">Закрыть</button></div>'
+  return head+'<div class="day-plan-head"><h2 tabindex="-1">'+(batch?'В группе осталось: ':list?.query?'По поиску осталось: ':list?.scope?'В подборке осталось: ':'Осталось разобрать: ')+pending.length+'</h2><button class="btn2" data-a="carryClose">Закрыть</button></div>'
     +'<div aria-live="polite"><p class="day-next"><b>'+esc(t.title)+'</b></p>'
     +(step?'<p class="gh"><b>Следующий шаг:</b> '+esc(step.t)+(DAYPLAN.stepMinutes?.(step)?' · '+step.estimate_min+' мин':'')+'</p>':'')
     +(incoming&&t.details?'<p class="gh">'+esc(t.details.slice(0,180))+(t.details.length>180?'…':'')+'</p>':'')
@@ -2480,10 +2489,11 @@ function foldResults(key,list){
   var base=list.query?list.items.filter(taskSearch(list.query)):list.items;
   var rows=list.scope?base.filter(function(t){return carryMatch(t,list.scope,list.day);}):base;
   var left=rows.length-list.limit,review='';
-  if(key==='carry'&&(list.query.trim()||list.scope)){
+  if(key==='carry'&&(list.query.trim()||list.scope||list.review?.queue)){
     review=taskReview(rows,T(),list);
     if(list.review?.day===T())return review;
   }
+  if(key==='carry'&&rows.length>5)review+='<button type="button" class="btn2" data-a="carryBatch">Разобрать первые 5</button>';
   return (key==='carry'?carryFilters(list,base):'')+review+(list.query||list.scope||left>0?'<p class="meta" role="status">'+(rows.length?'Показано: '+Math.min(rows.length,list.limit)+' из '+rows.length:'Совпадений нет')+'</p>':'')+
     rows.slice(0,list.limit).map(function(t){return key==='upcoming'?upcomingRow(t,searchFor(list.query)):taskRow(t,list.group,searchFor(list.query),null,list.scope==='short');}).join('')+
     (left>0?'<button class="btn2" type="button" data-a="foldMore" data-v="'+key+'">Ещё '+Math.min(left,12)+'</button>':'');
@@ -6863,6 +6873,22 @@ var A={
     box.innerHTML=foldResults('carry',list);
     (box.querySelector('[data-a="carryFilter"][aria-pressed="true"]')||document.getElementById('carry-q')||box.parentElement.querySelector('summary'))?.focus({preventScroll:true});
   },
+  carryBatch:function(v,id,el,event){
+    var scope=dayFoldState().carryList;
+    if(!scope||scope.day!==T()||!el?.isConnected||!el.closest('#carry-results')||event?.detail>1)return;
+    var rows=foldMatches(scope),prev=scope.review,queue;
+    if(v==='next'){
+      if(!prev?.queue||prev.current||prev.day!==T())return;
+      queue=nextCarryGroup(rows,prev.queue);
+    }else{
+      if(prev||rows.length<=5)return;
+      scope.returnTop=el.getBoundingClientRect().top;
+      queue=rows.map(function(t){return t.id;});
+    }
+    if(!queue.length)return;
+    scope.review={day:T(),skipped:new Set(),ids:new Set(queue.slice(0,5)),queue:queue.slice(5)};
+    refreshReview(scope,false);
+  },
   carryStart:function(v,id,el){
     var scope=carryScope(el);
     if(!scope||!el?.isConnected)return;
@@ -6888,7 +6914,7 @@ var A={
   },
   carryClose:function(v,id,el){
     var scope=carryScope(el);if(!scope||!el?.isConnected)return;
-    scope.review=null;refreshReview(scope,true);
+    var batch=scope.review?.queue;scope.review=null;refreshReview(scope,true,batch);
   },
   carryBack:function(v,id,el){
     var scope=carryScope(el),state=scope?.review;
@@ -8047,7 +8073,7 @@ function stripEnd(){
 document.addEventListener('pointerup',stripEnd,true);
 document.addEventListener('pointercancel',stripEnd,true);
 document.addEventListener('contextmenu',function(e){if(e.target.closest('.hab,.task'))e.preventDefault();});
-var dayRelativeActions=new Set(['chk','dayStep','daySplit','dayAlternative','dayStepTime','daySubDone','estimateOpen','stepWindow','carryStart','carrySkip','carryBack','carryDone','grActionDone','grHabitPlus','grDecision','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
+var dayRelativeActions=new Set(['chk','dayStep','daySplit','dayAlternative','dayStepTime','daySubDone','estimateOpen','stepWindow','carryStart','carryBatch','carrySkip','carryBack','carryDone','grActionDone','grHabitPlus','grDecision','habTap','habPlus','wTake','wUntake','hMealChk','hWorkChk','allowDuplicateCapture']);
 document.addEventListener('click',function(e){
   var el=e.target.closest('[data-a]');if(!el)return;var a=el.getAttribute('data-a');
   if(lpFired&&(a==='habTap'||a==='open'||a==='chk')){lpFired=false;return;}
