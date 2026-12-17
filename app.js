@@ -995,12 +995,22 @@ function resolveQuickPlan(p,info,scope,filter){
   }
   if(p.recur!=='none'&&!p.due_date)p.due_date=T();
 }
+function quickLines(value){
+  return value.split(/\r?\n/).map(function(line){return line.trim();}).filter(Boolean);
+}
 function quickPreview(value){
   if(!value||!value.trim())return '';
-  var info={},p=parseQuick(value,info),bits=[];
+  var lines=quickLines(value);
+  if(lines.length>1)return '<button type="button" class="btn2" data-a="quickList">Проверить список · '+lines.length+'</button>'+
+    '<button type="button" class="link" data-a="quickJoin">Объединить в одну строку</button>';
+  var info={},p=parseQuick(value.trim(),info);
+  resolveQuickPlan(p,info,UI.view,UI.filter);
+  return parsedPreview(p,info);
+}
+function parsedPreview(p,info,earlier){
+  var bits=[];
   if(info.calendar)return '<span>Проверь даты или выбери их в «Подробнее».</span>';
   if(info.unclear)return '<span>Уточни время напоминания или выбери его в «Подробнее».</span>';
-  resolveQuickPlan(p,info,UI.view,UI.filter);
   if(p.due_date)bits.push('План: '+dayWord(p.due_date)+(p.due_time?' в '+p.due_time:'')+(info.fromSettings?' · из настроек':''));
   if(info.delay)bits.push('через '+info.delay+' мин после добавления');
   if(p.deadline_date)bits.push('Срок: '+dayWord(p.deadline_date));
@@ -1013,7 +1023,7 @@ function quickPreview(value){
     p.deadline_date&&p.due_date>p.deadline_date?'План позже срока. Проверь даты.':'';
   var alerts=[];
   if(p.title&&p.due_date&&!hiddenTask(p)&&(p.due_time||dayLimits(p.due_date))){
-    var impact=planImpact(p,p.due_date,impactOthers(p));
+    var impact=planImpact(p,p.due_date,earlier?impactOthers(p).concat(earlier):impactOthers(p));
     alerts=impact.alerts;
   }
   if(p.remind_times>0&&p.remind_every>0&&p.due_time){
@@ -1660,7 +1670,7 @@ function taskModeNav(){
   }).join('')+'<button class="btn2" data-a="go" data-v="inbox">Входящие'+(personalInbox().length?' · '+personalInbox().length:'')+'</button></nav>';
 }
 function quickForm(){
-  return '<form class="quick" id="quick" autocomplete="off"><button class="iconbtn quick-submit" type="submit" aria-label="Добавить задачу"'+(Capture.working?' disabled':'')+'>'+I('plus')+'</button>'+FORMUI.line('id="qin" placeholder="Новая задача" aria-label="Быстро добавить задачу" aria-describedby="quick-hint quick-preview"',UI.quick)+micBtn('q')+'<button class="iconbtn" type="button" data-a="add" aria-label="Подробнее"'+(Capture.working?' disabled':'')+'>'+I('edit')+'</button></form><p id="quick-hint" class="quick-hint muted">Например: «завтра записать демо, срок в пятницу».</p><div id="quick-preview" class="quick-preview" aria-live="polite">'+quickPreview(UI.quick)+'</div>'+captureShelf();
+  return '<form class="quick" id="quick" autocomplete="off"><button class="iconbtn quick-submit" type="submit" aria-label="Добавить задачу"'+(Capture.working?' disabled':'')+'>'+I('plus')+'</button><textarea rows="1" data-grow enterkeyhint="'+(UI.quick.includes('\n')?'enter':'done')+'" id="qin" placeholder="Новая задача" aria-label="Быстро добавить задачу" aria-describedby="quick-hint quick-preview">'+esc(UI.quick)+'</textarea>'+micBtn('q')+'<button class="iconbtn" type="button" data-a="add" aria-label="Подробнее"'+(Capture.working?' disabled':'')+'>'+I('edit')+'</button></form><p id="quick-hint" class="quick-hint muted">Например: «завтра записать демо, срок в пятницу». Можно вставить список — по делу на строку.</p><div id="quick-preview" class="quick-preview" aria-live="polite">'+quickPreview(UI.quick)+'</div>'+captureShelf();
 }
 function emptyPlanBudget(){return {saved:null,calendar:{},calendarError:false,busy:false,error:false,readVersion:0};}
 var PlanBudget=emptyPlanBudget();
@@ -3788,12 +3798,17 @@ function captureButtons(row){
     +'<button type="button" class="btn2" data-a="captureAction" data-v="retry" data-id="'+id+'"'+d+'>Повторить отправку</button></div>';
 }
 function captureShelf(){
+  if(Capture.progress)return '<section id="capture-pending"><p role="status" id="list-progress">'+esc(Capture.progress)+'</p></section>';
+  var groups=new Map();
+  Capture.rows.forEach(function(r){if(r.batchId)groups.set(r.batchId,(groups.get(r.batchId)||0)+1);});
   var same=Capture.same&&UI.quick.trim()===Capture.same.text?'<div id="capture-same-title" class="capture-same"><span>Под таким названием уже есть неподтверждённая отправка.</span><button type="button" class="btn2" data-a="allowDuplicateCapture">'+(Capture.same.details?'Открыть новую форму':'Добавить ещё одну задачу')+'</button></div>':'';
   if(!Capture.rows.length&&!Capture.error)return '';
   return '<section id="capture-pending" aria-label="Неподтверждённые задачи">'
     +(Capture.error?'<p class="gh">Не удалось открыть журнал отправки. <button class="link" data-a="captureReload">Повторить</button></p>':'')
     +(Capture.rows.length?'<h2>Проверить отправку</h2>':'')+Capture.rows.map(function(row){
-      return '<div class="capture-receipt" data-capture-id="'+esc(row.record.id)+'"><b>'+esc(row.record.title)+'</b>'+captureButtons(row)+'</div>';
+      var count=groups.get(row.batchId);groups.delete(row.batchId);
+      return (count>1?'<button type="button" class="btn2" data-a="retryQuickList" data-v="'+esc(row.batchId)+'">Повторить отправку списка · '+count+'</button>':'')+
+        '<div class="capture-receipt" data-capture-id="'+esc(row.record.id)+'"><b>'+esc(row.record.title)+'</b>'+captureButtons(row)+'</div>';
     }).join('')+same+'</section>';
 }
 async function captureStore(owner,epoch,entry){
@@ -3805,7 +3820,7 @@ async function captureStore(owner,epoch,entry){
 function captureDraftDone(id){
   var d=taskDraft();return d&&d._newId===id?saveLocalDraft('task',null,{newId:id}):Promise.resolve(true);
 }
-async function captureChange(entry,action,owner,epoch,source){
+async function captureChange(entry,action,owner,epoch,source,batch){
   var id=entry.record.id,busy=Capture.busy,allowInsert=action==='initial'||action==='retry',view=UI.view,sheet=UI.sheet;
   if(busy.has(id)||!currentSession(owner,epoch))return null;
   busy.add(id);
@@ -3824,6 +3839,7 @@ async function captureChange(entry,action,owner,epoch,source){
     try{if(await captureDraftDone(id)){await TASKCAPTURE.remove(owner,id);removed=true;}}catch(e){}
     if(!currentSession(owner,epoch))return null;
     if(removed)Capture.rows=Capture.rows.filter(function(p){return p.record.id!==id;});
+    if(batch)return r;
     var stillHere=view===UI.view&&sheet===UI.sheet;
     if(source&&UI.sheet===source)closeSheet();
     if(action==='edit'&&!r.archived_at&&stillHere){A.edit(null,id);}
@@ -3841,15 +3857,96 @@ async function captureChange(entry,action,owner,epoch,source){
     if(!removed)toast('Задача сохранена, но квитанцию не удалось закрыть на этом устройстве.');
     return r;
   }catch(e){if(currentSession(owner,epoch))toast('Не удалось проверить отправку. Запись осталась в журнале.');return null;}
-  finally{busy.delete(id);if(currentSession(owner,epoch))render();}
+  finally{busy.delete(id);if(!batch&&currentSession(owner,epoch))render();}
 }
 function captureConflict(value,details){
   if(!Capture.rows.some(function(e){return e.text===value||e.record.title===value;}))return false;
   Capture.same={text:value,details:details};render();return true;
 }
+function openQuickList(){
+  if(!appReady()||UI.sheet||Capture.working||staleDayAction())return;
+  var source=UI.quick,lines=quickLines(source),seen=new Set(),now=Date.now();
+  if(lines.length<2)return;
+  var planned=new Map();
+  var rows=lines.map(function(line,index){
+    var value=line.replace(/^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[ \]\s+)?/,'').trim();
+    var info={},p=parseQuick(value,info);
+    resolveQuickPlan(p,info,'inbox','all');
+    var error=/^\[[xх]\]\s/i.test(value)?'Убери отметку выполнения или исключи эту строку.':info.calendar||info.unclear?'Уточни дату или время.':!p.title?'Добавь название.':
+      p.deadline_date&&p.recur!=='none'?'Оставь срок или повтор.':seen.has(value)?'Такая строка уже есть. Проверь повтор.':'';
+    seen.add(value);
+    var earlier=planned.get(p.due_date)||[];
+    var preview=error?'<b>'+esc(line)+'</b><strong>'+error+'</strong>':
+      parsedPreview(p,info,earlier)||'<b>'+esc(p.title)+'</b><span>Во входящие</span>';
+    if(p.due_date&&!error){earlier.push(Object.assign({id:'preview-'+index},p));planned.set(p.due_date,earlier);}
+    return {value:value,p:p,delay:info.delay,invalid:!!error,preview:preview};
+  });
+  UI.sheet={type:'quick-list',source:source,rows:rows,day:T(),minute:Math.floor(now/60000),epoch:sessionEpoch};
+  renderSheet(true);
+}
+async function sendQuickEntries(entries,action,owner,epoch){
+  var count=0;
+  try{
+    for(var entry of entries){
+      if(!currentSession(owner,epoch))return;
+      Capture.progress='Отправляю список · '+(count+1)+' из '+entries.length;
+      var line=document.getElementById('list-progress');
+      if(!count)render();else if(line)line.textContent=Capture.progress;
+      if(!await captureChange(entry,action,owner,epoch,null,true))break;
+      count++;
+    }
+    if(currentSession(owner,epoch)){
+      var outstanding=entries.some(function(e){return captureAt(e.record.id);});
+      toast('Подтверждено: '+count+' из '+entries.length+(outstanding?'. Проверь оставшиеся записи в журнале отправки.':''));
+    }
+  }finally{if(currentSession(owner,epoch))Capture.progress='';}
+}
+async function retryQuickList(batchId,id,el){
+  if(!appReady()||!el?.isConnected||!batchId||Capture.working||Capture.busy.size)return;
+  var owner=ME,epoch=sessionEpoch;
+  var ids=new Set(Capture.rows.filter(function(r){return r.batchId===batchId;}).map(function(r){return r.record.id;}));
+  Capture.working=true;
+  try{
+    var rows=await loadCaptures(owner,epoch,true);if(!rows)return;
+    var entries=rows.filter(function(r){return r.batchId===batchId&&ids.has(r.record.id);});
+    if(entries.length)await sendQuickEntries(entries,'retry',owner,epoch);
+    else toast('Отправка уже закрыта. Проверь список задач.');
+  }catch(e){if(currentSession(owner,epoch))toast('Не удалось проверить журнал отправки.');}
+  finally{if(currentSession(owner,epoch)){Capture.working=false;render();}}
+}
+async function saveQuickList(){
+  var s=UI.sheet,owner=ME,epoch=sessionEpoch;
+  if(s?.type!=='quick-list'||s.busy||Capture.working||s.epoch!==epoch||s.rows.some(function(r){return r.invalid;}))return;
+  if(!TASKCAPTURE.queueQuick){toast('Обнови страницу перед добавлением списка.');return;}
+  if(s.day!==T()||s.minute!==Math.floor(Date.now()/60000)&&s.rows.some(function(r){return r.delay;})){
+    closeSheet();openQuickList();toast('Время изменилось. Проверь даты и напоминания.');return;
+  }
+  s.busy=Capture.working=true;renderSheet();
+  try{
+    if(DraftLocal.slots.quick&&!await DraftLocal.slots.quick.promise){toast('Черновик не сохранён. Проверь текст.');return;}
+    var pending=await loadCaptures(owner,epoch,true);
+    if(!pending||!currentSession(owner,epoch)||UI.sheet!==s||UI.quick!==s.source)return;
+    var titles=new Set(pending.map(function(r){return r.record.title;}));
+    if(s.rows.some(function(r){return titles.has(r.p.title);})){
+      toast('Есть неподтверждённое дело с таким названием. Сначала проверь отправку.');return;
+    }
+    var now=Date.now(),batchId=crypto.randomUUID(),entries=s.rows.map(function(r,i){
+      return {text:r.value,source:'quick',batchId:batchId,createdAt:now+i,record:buildTaskRecord(Object.assign({},r.p,{id:crypto.randomUUID()}))};
+    });
+    var queued=await TASKCAPTURE.queueQuick(owner,s.source,entries);
+    if(!currentSession(owner,epoch))return;
+    if(!queued){toast('Черновик изменился в другой вкладке. Список не отправлен.');return;}
+    if(UI.quick===s.source){UI.quick='';delete DraftLocal.slots.quick;}
+    Capture.rows=Capture.rows.concat(entries);
+    if(UI.sheet===s)closeSheet();
+    await sendQuickEntries(entries,'initial',owner,epoch);
+  }catch(e){if(currentSession(owner,epoch))toast('Не удалось подтвердить сохранение списка. Проверь журнал отправки.');}
+  finally{if(currentSession(owner,epoch)){s.busy=Capture.working=false;render();}}
+}
 async function submitCapture(value,force){
   var owner=ME,epoch=sessionEpoch,scope=UI.view,filter=UI.filter;
   if(!owner||!value||Capture.working)return;
+  if(quickLines(value).length>1)return openQuickList();
   var info={},p=parseQuick(value,info);
   if(info.calendar){toast('Проверь даты или открой «Подробнее».');return;}
   if(info.unclear){toast('Уточни время напоминания или открой «Подробнее».');return;}
@@ -3929,7 +4026,11 @@ function bindMain(){
     el.addEventListener('toggle',function(){rememberDayFold(el);});
   });
   var f=document.getElementById('quick');
-  if(f){var qi=document.getElementById('qin');qi.addEventListener('input',function(){quickText(qi.value);updateQuickPreview(qi.value);var same=document.getElementById('capture-same-title');if(same&&!Capture.same)same.remove();});
+  if(f){var qi=document.getElementById('qin');qi.addEventListener('input',function(){qi.enterKeyHint=qi.value.includes('\n')?'enter':'done';quickText(qi.value);updateQuickPreview(qi.value);var same=document.getElementById('capture-same-title');if(same&&!Capture.same)same.remove();});
+    qi.addEventListener('keydown',function(e){
+      if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.shiftKey||qi.value.includes('\n'))return;
+      e.preventDefault();if(!e.repeat)f.requestSubmit();
+    });
     f.addEventListener('submit',function(e){e.preventDefault();if(staleDayAction())return;var v=qi.value.trim();if(v)submitCapture(v,false);else qi.focus();});}
   if(document.getElementById('cal-day-q')){
     var calState=PlanBudget.calendarDay;
@@ -5130,6 +5231,13 @@ function renderSheet(first){
     foot='<button class="btn2" data-a="restorePreview" data-id="'+esc(archived.id)+'">Вернуть из архива</button>';
   }
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
+  else if(s.type==='quick-list'){
+    title='Проверить список';
+    body='<p class="gh">Каждая строка — отдельная личная задача. Без указанной даты — во входящие. Оценки учитывают предыдущие строки. Настройки списка и времени по умолчанию не применяются.</p>'+
+      s.rows.map(function(r,i){return '<div class="quick-preview"><span>Строка '+(i+1)+'</span>'+r.preview+'</div>';}).join('');
+    foot='<button class="btn2" data-a="close">К тексту</button><button class="btn" data-a="quickListSave"'+
+      (s.busy||s.rows.some(function(r){return r.invalid;})?' disabled':'')+'>Добавить · '+s.rows.length+'</button>';
+  }
   else if(s.type==='estimate'){
     title='Сколько времени нужно?';body=estimateSheet(s);
     foot=(s.batch?'<button class="btn2" data-a="estimateSkip">Пропустить</button>':'')+
@@ -5546,6 +5654,7 @@ function openAdd(title,extra){
   Object.assign(d,extra||{});UI.sheet=d;renderSheet(true);
 }
 function openQuickDetails(value,force){
+  if(quickLines(value).length>1)return openQuickList();
   if(!value){openAdd('');return;}
   var info={},p=parseQuick(value,info);if(!p.title){toast('Напиши, что нужно сделать');return;}
   if(!force&&captureConflict(value,true))return;
@@ -6111,6 +6220,13 @@ var A={
     if(s.openedDay!==T()){closeSheet();render();toast('Начался новый день. Открой настройки времени снова.');return;}
     return updateDayLimits(s,null);
   },
+  retryQuickList:retryQuickList,
+  quickList:openQuickList,
+  quickListSave:saveQuickList,
+  quickJoin:function(){
+    var input=document.getElementById('qin');if(!input||Capture.working||UI.sheet)return;
+    input.value=quickLines(input.value).join(' ');input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+  },
   add:function(){var qi=document.getElementById('qin');if(!Capture.working)openQuickDetails(qi?qi.value.trim():'',false);},
   allowDuplicateCapture:function(){
     var same=Capture.same;if(!same||UI.quick.trim()!==same.text)return;
@@ -6125,7 +6241,7 @@ var A={
   },
   captureAction:async function(action,id){
     var owner=ME,epoch=sessionEpoch;
-    if(!owner||!['check','retry','edit'].includes(action)||Capture.busy.has(id))return;
+    if(!owner||Capture.progress||!['check','retry','edit'].includes(action)||Capture.busy.has(id))return;
     try{
       var rows=await loadCaptures(owner,epoch,true);
       if(!rows)return;
