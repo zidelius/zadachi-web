@@ -3034,7 +3034,7 @@ function applyTime(k,v){var s=UI.sheet;if(!s)return;
 /* циферблат: сначала час, сразу потом минуты */
 var TP=null;
 function tpCurrent(k){var s=UI.sheet||{};if(k==='due_time')return s.due_time;if(k==='q_from')return SET.quiet.from;if(k==='q_to')return SET.quiet.to;if(k==='h_from')return SET.hours.from;if(k==='h_to')return SET.hours.to;if(k==='def_at')return SET.def.at;return null;}
-function tpTitle(k){return {taskShift:'Изменить напоминание',habitShift:'Изменить напоминание',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
+function tpTitle(k){return {taskShift:'Изменить напоминание',habitShift:'Изменить напоминание',moveTodayTime:'Сегодня · новое время',moveClock:'Изменить время плана',due_time:'Время задачи',remind_add:'Напомнить в',h_add:'Напоминание привычки',q_from:'Тихие часы: начало',q_to:'Тихие часы: конец',h_from:'«Каждый час»: с',h_to:'«Каждый час»: до',def_at:'Время по умолчанию'}[k]||'Время';}
 function tpOpen(k,cur,shift){var v=cur||tpCurrent(k)||'09:00',p=v.split(':');TP={key:k,shift:shift,h:+p[0]||0,m:+p[1]||0,step:'h',fine:false};tpRender();}
 function tpRender(){
   var root=document.getElementById('tp');if(!root){root=document.createElement('div');root.id='tp';document.body.appendChild(root);}
@@ -3051,15 +3051,21 @@ function tpRender(){
   var hand=TP.step==='h'?((TP.h%12)/12*360):(TP.m/60*360),hr=TP.step==='h'&&(TP.h===0||TP.h>12)?R1:R0;
   root.innerHTML='<div class="tpov" data-a="tpClose"><div class="tpbox" role="dialog" aria-modal="true" aria-label="'+esc(tpTitle(TP.key))+'">'
     +'<div class="tphd">'+esc(tpTitle(TP.key))+'</div>'
+    +(TP.key==='moveTodayTime'&&TP.error?'<div class="tphint" role="status">'+esc(TP.error)+'</div>':'')
     +(TP.shift?'<div class="tphint" role="status">'+esc(TP.error||('Вместо '+TP.shift.old+' · тихие часы '+SET.quiet.from+'–'+SET.quiet.to))+'</div>':'')
     +'<div class="tpshow"><button class="'+(TP.step==='h'?'on':'')+'" data-a="tpStep" data-v="h">'+pad(TP.h)+'</button><span>:</span><button class="'+(TP.step==='m'?'on':'')+'" data-a="tpStep" data-v="m">'+pad(TP.m)+'</button></div>'
     +'<div class="tpdial"><div class="tphand" style="height:'+hr+'px;transform:rotate('+hand+'deg)"></div><div class="tpdot"></div>'+btn+'</div>'
-    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':TP.key==='moveClock'?'Выбери минуты — время сразу сохранится':'Выбери минуты — время сразу встанет')+'</div>'
+    +'<div class="tphint">'+(TP.step==='h'?'Выбери час: снаружи 1–12, внутри 13–00':TP.key==='moveTodayTime'?'Выбери минуты, затем проверь план':TP.key==='moveClock'?'Выбери минуты — время сразу сохранится':'Выбери минуты — время сразу встанет')+'</div>'
     +(TP.step==='m'?'<div class="row2"><button class="btn2" data-a="tpFine" data-v="-1">−1 мин</button><button class="btn2" data-a="tpFine" data-v="1">+1 мин</button><button class="btn2" data-a="tpOk">Готово</button></div>':'')
     +'<div class="row2"><button class="btn2" data-a="tpClose2">Отмена</button></div></div></div>';
 }
 function tpDone(){
   var k=TP.key,move=TP.move,v=pad(TP.h)+':'+pad(TP.m);
+  if(k==='moveTodayTime'){
+    if(!validTodayMove(UI.sheet,move)){TP=null;tpRender();toast('План изменился. Открой перенос заново.');return;}
+    if(v<=nowHM()){TP.error='Выбери время позже '+nowHM()+'.';TP.step='h';tpRender();return;}
+    TP=null;tpRender();UI.sheet.todayMove=Object.assign({},move,{time:v});renderSheet(true);return;
+  }
   if(k==='habitShift'||k==='taskShift'){
     var shift=TP.shift,s=UI.sheet,habit=k==='habitShift';
     var times=reminderTimes((habit?s?.times:s?.remind_at)||[]);
@@ -3498,9 +3504,28 @@ function listsSheet(){
   if(!D.lists.length)return '<div class="empty">Списков пока нет.</div>';
   return '<div class="fields">'+D.lists.map(function(l){var n=myTasks().filter(function(t){return t.list_id===l.id&&!t.done;}).length;return '<button class="lrow" data-a="listEdit" data-id="'+l.id+'"><i class="dot" style="--c:'+esc(l.color)+'"></i><b>'+esc(l.name)+'</b>'+(l.hidden?I('eyeoff'):'')+(isShared(l)?I('users'):'')+'<span class="muted" style="font-size:13px">'+n+'</span>'+I('right')+'</button>';}).join('')+'</div>';
 }
-function canMoveClock(t){
+function personalClock(t){
   return t&&!t.done&&t.owner===ME&&(!t.assignee||t.assignee===ME)&&!isShared(listOf(t))&&
-    (!t.recur||t.recur==='none')&&t.due_date>=T()&&!!t.due_time&&!(t.remind_at||[]).length;
+    (!t.recur||t.recur==='none')&&!!t.due_date&&!!t.due_time&&!(t.remind_at||[]).length;
+}
+function canMoveClock(t){return personalClock(t)&&t.due_date>=T();}
+function canMoveToday(t){
+  return personalClock(t)&&asDay(t.due_date)&&t.due_date!==T()&&t.due_time.slice(0,5)<nowHM()&&
+    mineVisible(t)&&!hiddenTask(t)&&!['declined','pending','archived','done'].includes(t.status);
+}
+function validTodayMove(s,m){
+  if(!m||m.epoch!==sessionEpoch||s?.type!=='move'||s!==UI.sheet||s.clockToken!==m.origin||m.day!==T())return false;
+  var t=findTask(s.id);return canMoveToday(t)&&sameRelief(s,t)&&sameValue(m.guard,clockGuard(t));
+}
+function todayMoveReview(t,m){
+  if(!validTodayMove(UI.sheet,m))return '<p role="status">День или задача изменились. Открой перенос заново.</p>';
+  var candidate=Object.assign({},t,{due_date:m.day,due_time:m.time}),expired=m.time<=nowHM();
+  var notice=repeatPreview(candidate)||esc(taskQuietHint(m.time));
+  return '<div class="day-next"><b>'+esc(t.title)+'</b></div><div class="gl">Новый план · сегодня в '+esc(m.time)+'</div>'+
+    (t.deadline_date?'<p class="gh">Крайний срок не изменится: '+esc(deadlineDate(t.deadline_date))+'</p>':'')+
+    planPreview(candidate,m.day,true)+notice+
+    (expired?'<p role="status">Это время уже прошло. Выбери другое.</p>':'<button class="btn" data-a="moveTodaySave">Перенести на сегодня в '+esc(m.time)+'</button>')+
+    '<div class="chips"><button class="chip" data-a="moveTodayPick">Другое время</button><button class="chip" data-a="moveTodayBack">К выбору дня</button></div>';
 }
 function clockGuard(t){
   return {due_date:t.due_date,due_time:t.due_time,action_revision:t.action_revision||null,done:false};
@@ -3602,6 +3627,7 @@ function moveSheet(t){
   }
   var compare=!series&&!t.done&&mineVisible(t)&&!hiddenTask(t),expanded=compare&&UI.sheet?.compareDays;
   var s=UI.sheet,allowEstimate=canEstimateOnMove(t),draft=s?.moveEstimate;
+  if(s?.todayMove)return todayMoveReview(t,s.todayMove);
   if(!sameRelief(s,t))return '<p role="status">План изменился. Вернись к списку и проверь актуальную нагрузку.</p><button class="btn2" data-a="close">Закрыть</button>';
   var stale=draft&&(!allowEstimate||!sameValue(draft.guard,estimateGuard(t)));
   if(stale)return '<p role="status">Задача изменилась. Открой её снова, чтобы не заменить новый план или оценку.</p><button class="btn2" data-a="close">Закрыть</button>';
@@ -3617,11 +3643,16 @@ function moveSheet(t){
       choices.unshift([suggested,esc(target.slice(0,4)===T().slice(0,4)?dayWord(target):deadlineDate(target))+' · подходит по оценкам']);
     }
   }
+  if(!series&&!expanded&&t.due_date!==T()&&t.due_time&&t.due_time.slice(0,5)<nowHM()){
+    var option=choices.find(function(c){return c[0]==='0';});
+    if(option)option[1]+=' · '+esc(t.due_time.slice(0,5))+' уже прошло';
+  }
   if(expanded)compareMoveDays(draft?Object.assign({},t,{estimate_min:draft.minutes}):t,choices);
   if(!(t.remind_at||[]).length&&!draft)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
     +(s?.relief?'<p class="gh">В плане: '+esc(dayWord(t.due_date))+' · '+Number(t.estimate_min)+' мин. Без срока и приоритета. Перенос — только при выборе дня.</p>':'')
+    +(canMoveToday(t)?'<button class="btn2" data-a="moveTodayPick" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">Сегодня в другое время</button>':'')
     +(allowEstimate?moveEstimatePicker(s):'')
     +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
       (expanded?'<p class="gh">План с этой задачей. Доступное время указано за вычетом отдыха, если задано.</p>':'')+'</div>':'')
@@ -3908,7 +3939,7 @@ function moveCustomDay(s,date){
   }
   moveTask(s.id,date);
 }
-async function moveTask(id,date){
+async function moveTask(id,date,retime){
   var t=findTask(id),s=UI.sheet;
   if(!t||t.done||TASK_MUTATING.has(id)||t.recur&&t.recur!=='none'||date!==null&&!asDay(date))return;
   if(date===null&&(t.remind_at||[]).length){toast('Проверь напоминания в редакторе перед снятием дня.');return;}
@@ -3925,14 +3956,18 @@ async function moveTask(id,date){
   var due=t.due_date||null,time=t.due_time||null;
   if(due===date){if(s&&s.type==='move')closeSheet();return;}
   var b={due_date:due},f={due_date:date};
+  if(retime){
+    if(retime!==s?.todayMove||!validTodayMove(s,retime)||date!==retime.day||retime.time<=nowHM())return;
+    b.due_time=time;f.due_time=retime.time;
+  }
   if(!date&&time){b.due_time=time;f.due_time=null;}
   var guard={due_date:due,due_time:time,recur:t.recur||'none',done:false,action_revision:t.action_revision||null};
   if(draft){f.estimate_min=draft.minutes;b.estimate_min=null;guard.estimate_min=null;}
   if(!await patchTask(id,f,guard))return;
   if(s&&s===UI.sheet&&s.type==='move')closeSheet();
   var moved=findTask(id),movedRev=moved&&moved.action_revision||null;
-  toast(date?'План: '+dayWord(date).toLowerCase()+(draft?' · '+draft.minutes+' мин':'')+(t.deadline_date&&date>t.deadline_date?' · позже срока '+deadlineDate(t.deadline_date):''):'План снят',function(){
-    return patchTask(id,b,Object.assign({},guard,f,{action_revision:movedRev}));
+  toast(date?'План: '+dayWord(date).toLowerCase()+(retime?' в '+retime.time:'')+(draft?' · '+draft.minutes+' мин':'')+(t.deadline_date&&date>t.deadline_date?' · позже срока '+deadlineDate(t.deadline_date):''):'План снят',function(){
+    return patchTask(id,b,Object.assign({},guard,f,{action_revision:movedRev},retime?{due_time:moved?.due_time||retime.time}:{}));
   });
 }
 var taskSaving=new WeakSet(),habitArchiving=new Set();
@@ -4203,6 +4238,24 @@ var A={
     return setTaskArchived(id,false);
   },
   restoreTask:function(v,id){return setTaskArchived(id,false);},
+  moveTodayPick:function(v,id,el){
+    var s=UI.sheet;if(s?.type!=='move'||staleDayAction())return;
+    var t=findTask(s.id),m=s.todayMove;
+    if(!m&&canMoveToday(t)&&el.dataset.guard===JSON.stringify(clockGuard(t))){
+      s.clockToken={};m={origin:s.clockToken,epoch:sessionEpoch,day:T(),guard:clockGuard(t)};
+    }
+    if(!validTodayMove(s,m)){toast('План изменился. Открой перенос заново.');return;}
+    tpOpen('moveTodayTime',m.time||nowHM());TP.move=m;
+  },
+  moveTodayBack:function(){
+    var s=UI.sheet;if(s?.type!=='move'||TASK_WRITING.has(s.id))return;
+    delete s.todayMove;renderSheet(true);
+  },
+  moveTodaySave:function(){
+    var s=UI.sheet,m=s?.todayMove;
+    if(!validTodayMove(s,m)||m.time<=nowHM()){renderSheet();return;}
+    return moveTask(s.id,m.day,m);
+  },
   moveClock:function(v,id,el){
     var t=findTask(id),sheet=UI.sheet;
     if(sheet?.type!=='move'||sheet.id!==id||!canMoveClock(t)||JSON.stringify(clockGuard(t))!==el.dataset.guard){
