@@ -2981,6 +2981,75 @@ window.addEventListener('storage',function(e){if(e.key&&e.key.startsWith('zadach
 
 /* =================== Карточка задачи =================== */
 function detailHead(t){return '<div class="hd"><h3>'+(t.done?'Выполнено':t.status==='pending'&&t.assignee===ME?'Прислали тебе':'Задача')+'</h3><button class="iconbtn" data-a="closeDetail" aria-label="Закрыть">'+I('x')+'</button></div>';}
+// Same pure calendar function as completion. Never send titles, comments or ids.
+var nextOccurrence=null;
+function recurrenceInput(t){
+  if(!t||!t.recur||t.recur==='none'||t.done||t.archived_at||!asDay(t.due_date)||
+     !mineVisible(t)||hiddenTask(t)||['pending','declined','archived','done'].includes(t.status))return null;
+  var task={recur:t.recur,due_date:t.due_date,due_time:t.due_time||null};
+  if(t.recur==='everyN')task.recur_n=t.recur_n;
+  if(t.recur==='days')task.recur_days=t.recur_days;
+  if(t.rule&&['custom','monthly','yearly'].includes(t.recur)){
+    task.rule={};
+    ['unit','every','days','from','mode','month','mday','wd','nth'].forEach(function(k){
+      if(t.rule[k]!=null)task.rule[k]=t.rule[k];
+    });
+  }
+  var hours=settingObject(SettingsState.raw?.hours);
+  return {p_task:task,p_hours:t.recur==='hourly'?{from:hours.from||null,to:hours.to||null}:null};
+}
+function recurrenceKey(t,input){
+  return JSON.stringify([sessionEpoch,t.id,t.action_revision,T(),input]);
+}
+function nextOccurrenceView(t,inner){
+  var input=recurrenceInput(t);if(!input)return '';
+  var state=nextOccurrence?.key===recurrenceKey(t,input)?nextOccurrence:null;
+  var row=state?.plan,body='',label='Когда следующий повтор?';
+  if(state?.busy)label='Проверяю расписание…';
+  else if(state?.failed){label='Повторить расчёт';body='Не удалось рассчитать повтор. Задача не изменена.';}
+  else if(row){
+    var time=row.time,quiet=taskQuietHint(time);
+    body='<b>Следующий план: '+esc(deadlineDate(row.day))+(time?' в '+esc(time):'')+'</b>'+
+      '<span>Если отметить выполнение '+esc(deadlineDate(state.day))+' в '+esc(state.at)+'.</span>'+
+      (row.day===state.day&&time&&time<state.at?'<span>Время следующего шага уже прошло.</span>':'')+
+      (quiet?'<span>'+esc(quiet)+'</span>':'')+
+      (t.subs?.some(function(s){return s.done;})?'<span>Для повтора отметки подзадач сбросятся.</span>':'');
+    label='Пересчитать';
+  }
+  var content='<div role="status" tabindex="-1"'+(body?' class="sum"':'')+'>'+body+'</div>'+
+    '<button type="button" class="btn2" data-a="nextOccurrence" data-id="'+esc(t.id)+'"'+(state?.busy?' disabled':'')+'>'+label+'</button>';
+  return inner?content:'<div data-next-occurrence="'+esc(t.id)+'">'+content+'</div>';
+}
+function paintOccurrence(id){
+  var t=findTask(id);
+  document.querySelectorAll('[data-next-occurrence]').forEach(function(el){
+    if(el.dataset.nextOccurrence!==id)return;
+    var focused=el.contains(document.activeElement);
+    var html=nextOccurrenceView(t,true);
+    if(!html){el.remove();return;}
+    el.innerHTML=html;
+    if(focused)el.querySelector('button:not(:disabled),[role="status"]')?.focus({preventScroll:true});
+  });
+}
+async function previewOccurrence(id){
+  var t=findTask(id),input=recurrenceInput(t);
+  if(!input||staleDayAction())return;
+  var key=recurrenceKey(t,input);
+  if(nextOccurrence?.key===key&&nextOccurrence.busy)return;
+  var state=nextOccurrence={key:key,day:T(),at:nowHM(),busy:true};
+  paintOccurrence(id);
+  try{
+    var plan=await q(sb.rpc('next_task_plan',Object.assign(input,{p_today:state.day,p_now:state.at})));
+    var day=plan?.due_date,time=plan?.due_time;
+    if(!asDay(day)||day<state.day||((input.p_task.due_time||input.p_task.recur==='hourly')&&!time)||time!=null&&!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(time))throw Error();
+    time=time?.slice(0,5)||'';
+    if(input.p_task.recur==='hourly'&&day===state.day&&time<=state.at)throw Error();
+    var task=input.p_task,fromDone=task.recur==='custom'&&task.rule?.unit==='day'&&task.rule.from==='done';
+    if(fromDone?day<=state.day:day<task.due_date||day===task.due_date&&time<=(task.due_time||'').slice(0,5))throw Error();
+    state.plan={day:day,time:time};
+  }catch(e){state.failed=true;}
+  finally{state.busy=false;if(nextOccurrence===state)paintOccurrence(id);}
+}
 function taskDetail(t){
   var l=listOf(t),rows=[['clock','День выполнения',t.due_date?dayWord(t.due_date)+(t.due_time?', '+t.due_time:''):'Не выбран'],['flag','Крайний срок',t.deadline_date?dayWord(t.deadline_date):'Не задан'],['clock','Оценка времени',t.estimate_min?t.estimate_min+' мин':'Нет оценки'],['bell','Напоминания',taskReminderSummary(t)],['repeat','Повтор',t.recur==='none'?'Не повторять':cap(recurText(t))],['list','Список',l?l.name:'Без списка'],['flag','Приоритет',['Обычный','Важно','Очень важно','Срочно'][t.prio||0]]];
   if(t.owner!==ME)rows.push(['users','От кого',pname(t.owner)]);
@@ -2990,7 +3059,7 @@ function taskDetail(t){
   var hf='<div class="fields">'+rows.map(function(r){return '<div class="fr">'+I(r[0])+'<span>'+r[1]+'</span><b style="font-weight:500;text-align:right">'+esc(r[2])+'</b></div>';}).join('')+'</div>';
   var hd='';if(t.details)hd='<div style="white-space:pre-line;line-height:1.5">'+esc(t.details)+'</div>';
   var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+subs.map(function(s){return '<div class="si'+(s.done?' done':'')+'"><button class="sbox'+(s.done?' on':'')+'" data-a="subChk" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="'+esc(s.t)+'" aria-pressed="'+!!s.done+'">'+(s.done?I('check'):'')+'</button><span>'+esc(s.t)+'</span><button class="x" data-a="subDel" data-id="'+t.id+'" data-v="'+esc(s.id)+'" aria-label="Удалить пункт">'+I('x')+'</button></div>';}).join('')+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
-  h+=hsub+hf+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
+  h+=hsub+hf+nextOccurrenceView(t)+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
   var cm=D.comments[t.id];
   h+='<div><div class="gl">Комментарии</div>'+(cm?cm.map(function(c){return '<div class="cmt" style="margin-bottom:10px"><span class="av">'+esc(pname(c.user_id).slice(0,1))+'</span><div><small>'+esc(pname(c.user_id))+' · '+new Date(c.created_at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small><br>'+esc(c.body)+'</div></div>';}).join('')||'<div class="muted" style="font-size:14px;margin-bottom:8px">Пока нет</div>':'<div class="muted" style="font-size:14px">Загружаю…</div>')+'<form class="inrow" data-cform="'+t.id+'">'+FORMUI.line('class="fld" name="c" placeholder="Комментарий" aria-label="Комментарий"',detailDraft(t.id,'comment').text)+'<button class="btn" aria-label="Отправить комментарий">'+I('send')+'</button></form></div>';
   if(!cm)loadComments(t.id);
@@ -3656,7 +3725,7 @@ function moveSheet(t){
     +(allowEstimate?moveEstimatePicker(s):'')
     +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
       (expanded?'<p class="gh">План с этой задачей. Доступное время указано за вычетом отдыха, если задано.</p>':'')+'</div>':'')
-    +(series?'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
+    +(series?nextOccurrenceView(t)+'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
     :chips('День выполнения',choices,'','move',(t.deadline_date?'Крайний срок останется: '+deadlineDate(t.deadline_date)+'.':draft?'День и оценку можно отменить вместе.':'Меняется только план.')+(t.due_time?' Без дня напоминание на это время не придёт.':'')+((t.remind_at||[]).length?' Чтобы снять день у задачи с дополнительными напоминаниями, сначала проверь их в редакторе.':''),'<button class="chip" data-a="custom" data-k="moveN" data-v="дн.">Через N дней</button><label class="chip">Выбрать дату<input type="date" data-in="move" value="'+(t.due_date||T())+'" aria-label="Выбрать дату"></label>'));
 }
 function sendSheet(t){
@@ -4209,6 +4278,7 @@ var A={
     openTask(id);
     focusCardStep(document.querySelector(wide()?'#app .detail':'#sheet'),id,sub&&sub.id,true);
   },
+  nextOccurrence:function(v,id){return previewOccurrence(id);},
   closeDetail:function(){UI.sel=null;render();},
   edit:function(v,id){var t=findTask(id),s=UI.sheet=Object.assign({type:'task-edit',tpl:null},JSON.parse(JSON.stringify(t)));s.recur_days=s.recur_days||[];s.remind_at=s.remind_at||[];s.rule=s.rule||{};
     if(s.recur==='days'){s.recur='custom';s.rule={unit:'week',every:1,days:s.recur_days.slice(),mode:'date',nth:1,wd:0,from:'date'};}
@@ -4994,7 +5064,7 @@ async function start2(){
   openPushTarget(pt,ph);
 }
 function hidePreviousSession(){
-  sessionEpoch++;readyEpoch=-1;ME=null;unsubscribe();
+  nextOccurrence=null;sessionEpoch++;readyEpoch=-1;ME=null;unsubscribe();
   clearTimeout(dayBoundaryTimer);dayBoundaryTimer=null;displayedDay=null;
   window.GROWTH?.clearSession?.();
   window.PLANBOT?.clearSession?.();
