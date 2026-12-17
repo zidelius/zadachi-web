@@ -1756,13 +1756,10 @@ function reliefOption(day,calendar,forecast){
 }
 function reliefTarget(t){
   if(PlanBudget.error||PlanBudget.calendarError)return null;
-  var visible=myTasks().filter(function(x){return !x.done&&x.id!==t.id&&!hiddenTask(x);});
+  var visible=impactOthers(t);
   for(var i=1;i<=7;i++){
-    var day=addDays(t.due_date,i),limits=dayLimits(day);
-    if(!limits||visible.some(function(x){return x.deadline_date===day&&x.due_date!==day;}))continue;
-    var planned=visible.filter(function(x){return x.due_date===day;});
-    var p=DAYPLAN.build(planned,day,limits,[],null,[],'00:00');
-    if(!p.unknown&&!p.overlap&&p.known+Number(t.estimate_min)<=p.capacity)return day;
+    var day=addDays(t.due_date,i);
+    if(DAYPLAN.deadlineFit(t,visible,day,dayLimits(day),null))return day;
   }
   return null;
 }
@@ -4387,15 +4384,18 @@ function planPreview(t,day,assistant){
     (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
 }
 function deadlineSuggestion(t,draft){
-  var today=T(),end=t.deadline_date;
+  var today=T(),deadline=t.deadline_date,horizon=addDays(today,7);
   if(!canEstimate(t)||hiddenTask(t)||t.status==='pending'||PlanBudget.error||PlanBudget.calendarError||
-    !asDay(end)||end<today||end>addDays(today,7)||t.due_date&&t.due_date>=today&&t.due_date<=end)return null;
+    deadline&&(!asDay(deadline)||deadline<today))return null;
+  // Leave existing plans alone unless we can correct a near missed deadline.
+  if(t.due_date&&(!deadline||deadline>horizon||t.due_date>=today&&t.due_date<=deadline))return null;
+  var end=deadline&&deadline<horizon?deadline:horizon;
   var task=draft?Object.assign({},t,{estimate_min:draft.minutes}):t;
   if(!DAYPLAN.minutes(task.estimate_min,1))return null;
   var others=impactOthers(task);
   for(var day=today;day<=end;day=addDays(day,1)){
     var fit=DAYPLAN.deadlineFit(task,others,day,dayLimits(day),day===today?nowHM():null);
-    if(fit)return Object.assign(fit,{guard:estimateGuard(t),date:t.due_date,time:t.due_time,end:end,minutes:task.estimate_min});
+    if(fit)return Object.assign(fit,{guard:estimateGuard(t),date:t.due_date,time:t.due_time,end:deadline||null,minutes:task.estimate_min});
   }
   return null;
 }

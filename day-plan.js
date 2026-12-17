@@ -144,12 +144,23 @@
       return !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(t.due_time)||
         toMinutes(t.due_time)<start||toMinutes(t.due_time)+Number(t.estimate_min)>MAX_DAY;
     })||firstOverlap(fixed,0))return null;
-    var cursor=start,gap=0;
+    // Each untimed task needs its own space. A shared largest gap is not
+    // sufficient. Best fit is conservative: never suggest a day without a packing.
+    var cursor=start,gaps=[];
     fixed.sort(function(a,b){return toMinutes(a.due_time)-toMinutes(b.due_time);}).forEach(function(t){
-      var at=toMinutes(t.due_time);gap=Math.max(gap,at-cursor);cursor=at+Number(t.estimate_min);
+      var at=toMinutes(t.due_time);if(at>cursor)gaps.push(at-cursor);cursor=at+Number(t.estimate_min);
     });
-    gap=Math.max(gap,MAX_DAY-cursor);
-    if(plan.some(function(t){return !t.due_time&&Number(t.estimate_min)>gap;}))return null;
+    if(cursor<MAX_DAY)gaps.push(MAX_DAY-cursor);
+    var flexible=plan.filter(function(t){return !t.due_time;}).map(function(t){return Number(t.estimate_min);});
+    flexible.sort(function(a,b){return b-a;});
+    for(var i=0;i<flexible.length;i++){
+      var best=-1;
+      for(var j=0;j<gaps.length;j++){
+        if(gaps[j]>=flexible[i]&&(best<0||gaps[j]<gaps[best]))best=j;
+      }
+      if(best<0)return null;
+      gaps[best]-=flexible[i];
+    }
     return {day:day,known:load.known,capacity:load.capacity,rest:load.rest};
   }
   function moveImpact(task,others,day,limits){
