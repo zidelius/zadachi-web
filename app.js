@@ -1710,17 +1710,17 @@ function dayLoad(p,focusIds){
   }
   return out+estimateReview(p);
 }
-function estimateReview(p){
-  if(p.capacity===0)return '';
+function estimateReview(p,calendarDay){
+  if(!calendarDay&&p.capacity===0)return '';
   var rows=p.deadlines.concat(p.planned).filter(function(t){return t.estimate_min==null&&canEstimate(t);});
   if(!rows.length||rows.length===1&&rows[0]===p.next)return '';
-  var state=PlanBudget.estimates;
-  if(!state||state.day!==T())state=PlanBudget.estimates={day:T(),limit:5,open:false};
+  var key=calendarDay?'calendarEstimates':'estimates',day=calendarDay||T(),state=PlanBudget[key];
+  if(!state||state.day!==day)state=PlanBudget[key]={day:day,limit:5,open:false};
   var extra=rows.length-state.limit;
   return '<details class="day-estimates"'+(state.open?' open':'')+'><summary>Оценить длительность · '+rows.length+'</summary>'+
     rows.slice(0,state.limit).map(function(t){
-      var due=t.deadline_date&&t.deadline_date<=T();
-      var label=due?(t.deadline_date===T()?'Срок сегодня':'Срок прошёл')+(t.due_date!==T()?' · вне плана':'')+' · ':'';
+      var due=t.deadline_date&&t.deadline_date<=day;
+      var label=due?(t.deadline_date<T()?'Срок прошёл':t.deadline_date===T()?'Срок сегодня':'Срок '+fmtDM(t.deadline_date))+(t.due_date!==day?' · вне плана':'')+' · ':'';
       return '<button type="button" data-a="estimateOpen" data-id="'+esc(t.id)+'">'+label+esc(t.title)+'</button>';
     }).join('')+(extra>0?'<button type="button" data-a="estimateMore">Ещё '+Math.min(extra,5)+'</button>':'')+'</details>';
 }
@@ -1888,19 +1888,20 @@ function deadlineRows(list){
   rows.forEach(function(t){first.add(t);});
   var visible=Array.from(first).slice(0,list.limit),left=rows.length-visible.length;
   var status=rows.length?'Показано: '+visible.length+' из '+rows.length:'Совпадений нет';
-  if(!filters)status=(now.length?'Срок сегодня':'Просрочено')+' · '+status;
+  if(!filters&&(!list.calendar||day===T()))status=(now.length?'Срок сегодня':'Просрочено')+' · '+status;
   if(query||list.scope!=='all')status+=' · всего вне плана: '+all.length;
   return filters+'<p class="meta" role="status" tabindex="-1">'+status+'</p>'+
     visible.map(function(t){return taskRow(t,'deadline');}).join('')+
     '<div class="day-actions">'+(left?'<button type="button" class="btn2" data-a="deadlinePage" data-v="more">Ещё '+Math.min(left,8)+'</button>':'')+
     (visible.length>list.initial?'<button type="button" class="btn2" data-a="deadlinePage" data-v="less">Свернуть</button>':'')+'</div>';
 }
-function deadlineSection(p,today){
-  var items=p.deadlines,state=dayFoldState(),list=state.deadlineList;
+function deadlineState(){return UI.view==='calendar'?PlanBudget:dayFoldState();}
+function deadlineSection(p,today,calendar){
+  var items=p.deadlines,state=deadlineState(),list=state.deadlineList;
   if(!items.length){state.deadlineList=null;return '';}
-  var title=sec('Срок подошёл · вне плана',String(items.length),true);
+  var title=sec(calendar?(p.late?'Сегодня и ранее · вне плана дня':'Крайний срок · вне плана дня'):'Срок подошёл · вне плана',String(items.length),!calendar);
   if(!list||list.day!==today)list=state.deadlineList={day:today,limit:6,initial:6,scope:'all',query:'',dates:new Map()};
-  list.items=items;list.next=p.next?.id;
+  list.items=items;list.next=p.next?.id;list.calendar=calendar;
   if(items.length<=8&&!list.query&&list.scope==='all'&&list.limit===list.initial){
     return title+items.map(function(t){return taskRow(t,'deadline');}).join('');
   }
@@ -2105,8 +2106,8 @@ function inboxView(){
 
 /* календарь */
 // Plan and commitment are two dates, not two copies on the same day.
-function calendarIndex(hidden){
-  var days=new Map();
+function calendarIndex(hidden,today){
+  var days=new Map(),late=[];
   function at(day){
     if(!days.has(day))days.set(day,{plan:[],outside:[],deadlines:0,log:[]});
     return days.get(day);
@@ -2115,6 +2116,7 @@ function calendarIndex(hidden){
     if(hiddenTask(task))return;
     if(task.due_date)at(task.due_date).plan.push(task);
     if(!task.done&&task.deadline_date){
+      if(task.deadline_date<today&&task.due_date!==today)late.push(task);
       var entry=at(task.deadline_date);entry.deadlines++;
       if(task.deadline_date!==task.due_date)entry.outside.push(task);
     }
@@ -2132,6 +2134,7 @@ function calendarIndex(hidden){
           entry.matches.set(l,task);completed.delete(task.id);
         }
       });
+      entry.late=day===today?late:[];
       entry.items=outside.concat(planned);
       entry.extra=entry.log.filter(function(l){return !entry.matches.has(l);});
       entry.label=fmtLong(day)+(entry.deadlines?' · Открытых сроков: '+entry.deadlines:'')+
@@ -2143,15 +2146,25 @@ function calendarIndex(hidden){
 function calendarLoad(entry,day,today,compact){
   if(day<today)return '';
   var limits=dayLimits(day);
-  if(!entry.plan.length&&!(compact&&limits))return '';
+  var preview=DAYPLAN.budgetPreview(entry.late.concat(entry.outside),day,today,null),d=preview.outside;
   var p=DAYPLAN.build(entry.plan,day,limits,[],null,[],'00:00');
-  if(!p.planned.length&&!(compact&&limits))return '';
+  if(!p.planned.length&&!preview.outsideRows.length&&!(compact&&limits))return '';
   var parts=[];
   if(p.known)parts.push('По оценкам: '+p.known+' мин');
   if(p.unknown)parts.push('Без оценки: '+p.unknown);
   if(compact&&limits)parts.push('На задачи: '+p.capacity+' мин');
   if(p.overload)parts.push('Не хватает '+(p.unknown?'минимум ':'')+(p.known-p.capacity)+' мин');
-  var info='<div class="cal-load">'+parts.join(' · ')+'</div>';
+  var info=parts.length?'<div class="cal-load">'+parts.join(' · ')+'</div>':'';
+  if(preview.outsideRows.length){
+    var risk=[(day===today?'Сроки вне плана: ':'Без плана к сроку: ')+preview.outsideRows.length];
+    if(entry.late.length)risk.push('просрочено: '+entry.late.length);
+    if(d.known)risk.push('по оценкам '+d.known+' мин');
+    if(d.unknown)risk.push('без оценки: '+d.unknown);
+    var gap=p.known+d.known-p.capacity;
+    if(limits&&d.known&&gap>0)risk.push('если добавить, не хватит '+(p.unknown||d.unknown?'минимум ':'')+gap+' мин');
+    info+='<div class="cal-load cal-risk">'+risk.join(' · ')+'</div>';
+  }
+  if(!compact)info+=estimateReview({deadlines:preview.outsideRows,planned:p.planned},day);
   if(p.overload){
     var option=reliefOption(day,true,p);
     if(option){
@@ -2230,7 +2243,7 @@ function resizeCalendarHabits(more){
 }
 function calView(){
   var hidden=new Set(D.tasks.concat(D.archivedTasks).filter(hiddenTask).map(function(x){return x.id;}));
-  var k=UI.calDay,t=T(),mode=UI.cal,at=mode==='year'?null:calendarIndex(hidden);
+  var k=UI.calDay,t=T(),mode=UI.cal,at=mode==='year'?null:calendarIndex(hidden,t);
   var modes=[['day','День'],['week','Неделя'],['month','Месяц'],['year','Год']];
   var h='<div class="top"><div><div class="date">'+fmtLong(t)+'</div><h1 class="dh">Календарь</h1></div></div>';
   var label=mode==='day'?fmtLong(k):mode==='week'?fmtDM(addDays(k,-dow(k)))+' – '+fmtDM(addDays(k,6-dow(k))):mode==='month'?fmt(k,{month:'long',year:'numeric'}):String(fromKey(k).getFullYear());
@@ -2247,17 +2260,14 @@ function calView(){
       h+='<button class="wd'+(d===t?' today':'')+(d===k?' sel':'')+'" data-a="calPick" data-v="'+d+'" aria-label="'+esc(entry.label)+'"><small>'+WD[i]+'</small>'+calendarDayNumber(d,entry)+'<i class="'+(busy?'y':'')+'"></i></button>';
     }
     h+='</div>'+(hasDue?calendarLegend():'');
-    var current=at(k);h+=calendarBudgetButton(k,t);
-    if(current.outside.length){
-      h+=sec('Крайний срок · вне плана дня',String(current.outside.length));
-      current.outside.forEach(function(x){h+=taskRow(x,'deadline');});
-    }
+    var current=at(k);h+=calendarBudgetButton(k,t)+calendarLoad(current,k,t,false);
+    h+=deadlineSection({deadlines:current.outside.concat(current.late),late:current.late.length},k,true);
     calendarHabitState(k);
     var hs=calendarHabits(k,t);
     if(hs.length)h+=calendarHabitPanel(hs,k,t);
     var inHistory=new Set(Array.from(current.matches).filter(function(pair){return !!logUndoBtn(pair[0]);}).map(function(pair){return pair[1];}));
     var ts=current.plan.filter(function(x){return !inHistory.has(x);}),lg=current.log,partial=k<=t&&(!habitsHistoryKnown(k)||k<addDays(t,-400)||!historyKnown('log',k));
-    if(ts.length){h+=sec('Запланировано','')+calendarLoad(current,k,t,false);ts.forEach(function(x){h+=taskRow(x,k<t?'overdue':k===t?'today':'later');});}
+    if(ts.length){h+=sec('Запланировано','');ts.forEach(function(x){h+=taskRow(x,k<t?'overdue':k===t?'today':'later');});}
     if(lg.length){
       h+=sec('Сделано','');
       lg.forEach(function(l){
@@ -2266,7 +2276,7 @@ function calView(){
         h+='<div class="drow"><span class="b">'+I('check')+'</span><div class="dt">'+name+'</div>'+logUndoBtn(l)+'<span class="at">'+new Date(l.created_at).toTimeString().slice(0,5)+'</span></div>';
       });
     }
-    if(!hs.length&&!current.items.length&&!lg.length)h+='<div class="empty">'+(partial?'Нет загруженных записей на этот день.':k<t?'Нет записей на этот день.':'На этот день ничего не запланировано.')+'</div>';
+    if(!hs.length&&!current.items.length&&!current.late.length&&!lg.length)h+='<div class="empty">'+(partial?'Нет загруженных записей на этот день.':k<t?'Нет записей на этот день.':'На этот день ничего не запланировано.')+'</div>';
     if(partial)h+='<p class="hint">История за этот день загружена не полностью.</p>';
   }else if(mode==='week'){
     var m0=addDays(k,-dow(k));h+='<div class="wcols">';
@@ -2840,7 +2850,7 @@ function render(){
   var app=document.getElementById('app');
   app.querySelectorAll('details[data-day-fold]').forEach(rememberDayFold);
   var estimates=app.querySelector('.day-estimates');
-  if(estimates&&estimates._state===PlanBudget.estimates&&estimates._state)estimates._state.open=estimates.open;
+  if(estimates&&estimates._state)estimates._state.open=estimates.open;
   var mainEl=app.querySelector('.main'),scroll=mainEl?mainEl.scrollTop:0,pc=isPC();lastPC=pc;
   var listRoute=UI.view==='habits'?JSON.stringify([sessionEpoch,UI.view,UI.habitPending]):UI.view==='tasks'||UI.view==='inbox'?JSON.stringify([sessionEpoch,UI.view,UI.tasksMode,UI.filter]):null;
   var listKey=listRoute?JSON.stringify([listRoute,pc,UI.view==='habits'?UI.habitQuery:UI.view==='inbox'?UI.inboxQuery:UI.taskQuery,displayedDay]):null;
@@ -3042,7 +3052,7 @@ function bindSearch(id,key,container,results,state){
 }
 function bindMain(){
   if(document.getElementById('deadlines-q')){
-    var deadlines=dayFoldState().deadlineList;
+    var deadlines=deadlineState().deadlineList;
     bindSearch('deadlines-q','query','deadlines-results',function(){return deadlineRows(deadlines);},deadlines);
   }
   if(document.getElementById('planned-q')){
@@ -3050,7 +3060,7 @@ function bindMain(){
     bindSearch('planned-q','query','planned-results',function(){return plannedRows(planned);},planned);
   }
   var estimates=document.querySelector('#app .day-estimates');
-  if(estimates)estimates._state=PlanBudget.estimates;
+  if(estimates)estimates._state=UI.view==='calendar'?PlanBudget.calendarEstimates:PlanBudget.estimates;
   document.querySelectorAll('#app details[data-day-fold]').forEach(function(el){
     el._dayFoldState=dayFoldState();
     var key=el.dataset.dayFold,list=el._dayFoldState[key+'List'];
@@ -4344,15 +4354,15 @@ var A={
   },
   deadlineScope:function(key){
     if(staleDayAction()||!['all','today','past','urgent'].includes(key))return;
-    var list=dayFoldState().deadlineList,box=document.getElementById('deadlines-results');
-    if(!box||!list||list.day!==T())return;
+    var list=deadlineState().deadlineList,box=document.getElementById('deadlines-results');
+    if(!box||!list||list.day!==(list.calendar?UI.calDay:T()))return;
     list.scope=key;list.limit=list.initial;box.innerHTML=deadlineRows(list);
     box.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
   },
   deadlinePage:function(direction){
     if(staleDayAction())return;
-    var list=dayFoldState().deadlineList,box=document.getElementById('deadlines-results');
-    if(!box||!list||list.day!==T())return;
+    var list=deadlineState().deadlineList,box=document.getElementById('deadlines-results');
+    if(!box||!list||list.day!==(list.calendar?UI.calDay:T()))return;
     var start=list.limit;
     list.limit=direction==='more'?start+8:list.initial;box.innerHTML=deadlineRows(list);
     var target=direction==='more'?box.querySelectorAll('.task [data-a="open"]')[start]:box.querySelector('[role="status"]');
@@ -4479,7 +4489,7 @@ var A={
   },
   chk:function(v,id,el){var t=findTask(id);if(!t)return;if(el&&SET.rewards){el.classList.add('pop');}if(t.done)reopenTask(id);else completeTask(id);},
   open:function(v,id){openTask(id);},
-  estimateMore:function(){if(PlanBudget.estimates){PlanBudget.estimates.limit+=5;render();}},
+  estimateMore:function(){var state=document.querySelector('#app .day-estimates')?._state;if(state){state.limit+=5;render();}},
   estimateOpen:function(v,id){
     var t=findTask(id);
     if(!canEstimate(t)||t.estimate_min!=null){render();return;}
