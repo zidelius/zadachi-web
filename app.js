@@ -3982,6 +3982,26 @@ function archiveView(){
     +'<div class="search">'+I('search')+FORMUI.line('id="archive-q" role="searchbox" placeholder="Поиск по архиву" aria-label="Поиск по архиву"',UI.archiveQuery)+clearSearchButton('archive-q',UI.archiveQuery)+'</div>';
   return h+'<div id="archive-results">'+archiveResults()+'</div>';
 }
+function archiveHabitInfo(h){
+  if(h.paused)return 'После возврата останется на паузе. Отметки сохранены.';
+  if(!window.WELL?.plansReady?.())return 'Расписание пока не проверено. При возврате могут включиться напоминания.';
+  if(WELL.plans().some(function(p){return p.habit_id===h.id;}))return 'Есть связь с планом здоровья. Перед возвратом проверь его расписание.';
+  return 'После возврата: '+resumePreview(Object.assign({},h,{finished:false}));
+}
+function canRestorePaused(h){
+  return !h.paused&&window.WELL?.plansReady?.()&&!WELL.plans().some(function(p){return p.habit_id===h.id;});
+}
+function archiveHabitButton(h,pause){
+  var label=pause?'Вернуть на паузе':h.paused?'Вернуть':canRestorePaused(h)?'Вернуть в план':'Вернуть из архива';
+  return '<button type="button" class="btn2" data-a="restoreHabit" data-id="'+esc(h.id)+'" data-v="'+(pause?'paused':'keep')+'" data-rev="'+esc(h.updated_at||'')+'" aria-label="'+esc(label+': '+h.name)+'">'+label+'</button>';
+}
+function archiveHabitRow(h){
+  var id=esc(h.id),open=' data-a="habOpen" data-id="'+id+'"';
+  var review=!h.paused&&(!canRestorePaused(h)||h.remind||h.remind_at?.length);
+  return '<div class="archive-row" tabindex="-1"><div><button type="button" class="link archive-title"'+open+'>'+esc(h.name)+'</button>'+
+    '<p class="meta" data-restore-preview="'+id+'">'+esc(archiveHabitInfo(h))+'</p></div>'+
+    (review?'<button type="button" class="btn2"'+open+' aria-label="Варианты возврата: '+esc(h.name)+'">Как вернуть</button>':archiveHabitButton(h,false))+'</div>';
+}
 function archiveResults(){
   var q=UI.archiveQuery.trim(),h='';
   var ts=D.archivedTasks.filter(function(t){return t.owner===ME&&DAYPLAN.match(t,q);}).sort(function(a,b){return String(b.archived_at).localeCompare(String(a.archived_at));});
@@ -4003,7 +4023,7 @@ function archiveResults(){
     return line(t.title,status+(t.due_date?' · план: '+deadlineDate(t.due_date):' · без плана')+(t.deadline_date?' · срок: '+deadlineDate(t.deadline_date):'')+(l?' · '+l.name:''),'restoreTask',t.id);
   },q?'Задачи не найдены.':'Архивных задач пока нет.');
   h+=section('habits','Привычки',hs,function(x){
-    return line(x.name,'История сохранена'+(x.paused?' · на паузе':''),'restoreHabit',x.id);
+    return archiveHabitRow(x);
   },q?'Привычки не найдены.':'Архивных привычек пока нет.');
   h+=section('notes','Заметки',ns,function(n){
     return line(n.title||'Без названия',noteMembers(n.id).length?'Общий доступ вернётся вместе с заметкой':'Текст и вложения сохранены','restoreNote',n.id);
@@ -5169,6 +5189,12 @@ function habitScheduleHint(d,editing){
   return text?'<p class="gh" id="habit-schedule-hint" role="status">'+esc(text)+'</p>':'';
 }
 function refreshHabitForecast(){
+  if(UI.view==='archive'||UI.sheet?.type==='habit')document.querySelectorAll('[data-restore-preview]').forEach(function(label){
+    var h=findHabit(label.dataset.restorePreview);
+    if(!h?.finished||h.owner!==ME)return;
+    var text=archiveHabitInfo(h);
+    if(label.textContent!==text)label.textContent=text;
+  });
   if(UI.habitPaused&&UI.view==='habits')document.querySelectorAll('#habit-results [data-a="habitResume"]').forEach(function(button){
     var h=findHabit(button.dataset.id),label=button.closest('[data-habit-row]').querySelector('[data-resume-preview]');
     if(!h||!h.paused||button.dataset.rev!==(h.updated_at||''))return;
@@ -5249,6 +5275,7 @@ function habitDetail(hb,s){
   var times=reminderTimes([hb.remind].concat(hb.remind_at||[]));
   var sub=habitCell(hb,t).label,ev=habitEvidence(hb,mon,addDays(mon,6));
   var h='<div class="hdtl" style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'">'+(hb.finished?'':(base!==t?'<div class="muted">Счётчик за сегодня</div>':'')+'<div class="ctl"><button class="pm" data-a="habMinus" data-id="'+hb.id+'" aria-label="Минус одно"'+(state.minus?'':' disabled')+'>−</button><button class="big'+(done?' done':'')+'" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>'+I(hb.icon)+'<b>'+amount+'</b></button><button class="pm" data-a="habPlus" data-id="'+hb.id+'" aria-label="Плюс одно"'+disabled+'>+</button></div>')+'<div style="font-size:21px;font-weight:600">'+esc(hb.name)+'</div><div class="muted">'+(hb.finished?'В архиве · отметки сохранены':sub)+'</div></div>';
+  if(hb.finished)h+='<p class="hint" data-restore-preview="'+esc(hb.id)+'">'+esc(archiveHabitInfo(hb))+'</p>';
   h+='<div style="--hc:'+esc(hb.color)+';--on-hc:'+onColor(hb.color)+'"><div class="habit-week-nav">'+
     '<button class="iconbtn" data-a="hwk" data-v="-7" aria-label="Прошлая неделя"'+(mon<=first?' disabled':'')+'>'+I('left')+'</button>'+
     '<label><span>Неделя по дате</span><input id="habit-week-date" class="fld" type="date" min="'+first+'" max="'+t+'" value="'+base+'"></label>'+
@@ -5817,7 +5844,7 @@ function renderSheet(first){
     foot='<button class="btn" data-a="savePastCount"'+(s.count===null||s.count===s.before||s.busy?' disabled':'')+'>'+(s.busy?'Сохраняю…':s.count===null?'Введи число от 0 до '+s.max:s.count?'Сохранить: '+s.count:'Снять отметку')+'</button>';
   }
   else if(s.type==='habit'){var hb=findHabit(s.id);if(!hb){UI.sheet=null;return renderSheet();}title='Привычка';body=habitDetail(hb,s);
-    foot=hb.finished?'<button class="btn2" data-a="restoreHabit" data-id="'+hb.id+'">Вернуть из архива</button>':'<div class="row2"><button class="btn2" data-a="habPause" data-id="'+hb.id+'">'+(hb.paused?'Продолжить':'Пауза')+'</button><button class="btn2" data-a="habEdit" data-id="'+hb.id+'">Изменить</button><button class="btn2" data-a="habFinish" data-id="'+hb.id+'">В архив</button></div>';}
+    foot=hb.finished?archiveHabitButton(hb,false)+(canRestorePaused(hb)?archiveHabitButton(hb,true):''):'<div class="row2"><button class="btn2" data-a="habPause" data-id="'+hb.id+'">'+(hb.paused?'Продолжить':'Пауза')+'</button><button class="btn2" data-a="habEdit" data-id="'+hb.id+'">Изменить</button><button class="btn2" data-a="habFinish" data-id="'+hb.id+'">В архив</button></div>';}
   else if(s.type==='lists'){title='Списки';body=listsSheet();foot='<button class="btn" data-a="listNew">'+I('plus')+'Новый список</button>';}
   else if(s.type==='list-edit'){title=s.id?'Список':'Новый список';body=listForm(s);foot='<button class="btn" data-a="saveList">'+(s.id?'Сохранить':'Создать список')+'</button>'+(s.id&&s.owner===ME?'<button class="btn2 warn" data-a="delList">Удалить список</button>':'')+(s.id&&s.owner!==ME?'<button class="btn2 warn" data-a="leaveList">Выйти из общего списка</button>':'');}
   else if(s.type==='note-share'){var nn=findNote(s.id);title='Поделиться заметкой';body='<div style="font-size:17px;font-weight:600">'+esc(nn&&nn.title||'Без названия')+'</div><div class="chips">'+others().map(function(p){var on=s.members.indexOf(p.id)>=0;return '<button class="chip'+(on?' on':'')+'" data-a="nmember" data-v="'+p.id+'">'+I('users')+esc(p.name||p.email)+'</button>';}).join('')+'</div><div class="gh">Отмеченные увидят заметку у себя в «Заметках» и смогут её дописывать. Архив приостанавливает доступ до восстановления.</div>';foot='<button class="btn" data-a="saveNoteShare">Сохранить</button>';}
@@ -6432,24 +6459,32 @@ async function setHabitPaused(id,pause,undoBase){
     return false;
   }finally{habitChanging.delete(id);}
 }
-async function setHabitArchived(id,archived,revision){
-  var h=findHabit(id),owner=ME,s=UI.sheet;
+async function setHabitArchived(id,archived,undo,restorePaused){
+  var h=findHabit(id),owner=ME,s=UI.sheet,epoch=sessionEpoch;
   if(!h||!owner||h.owner!==owner||!!h.finished===archived||habitChanging.has(id))return false;
-  var expected={finished:h.finished==null?null:h.finished};
-  if(revision||h.updated_at)expected.updated_at=revision||h.updated_at;
+  var expected={finished:h.finished??null,paused:h.paused??null,updated_at:h.updated_at??null};
+  if(undo&&!sameValue(undo.expected,expected)){
+    toast('Привычка уже изменилась. Проверь её перед отменой.');return false;
+  }
+  var changes={finished:archived};
+  if(restorePaused)changes.paused=true;
+  if(undo&&undo.previousPause!==expected.paused)changes.paused=undo.previousPause;
   habitChanging.add(id);
   try{
-    var row=await q(guardedTaskQuery(sb.from('habits').update({finished:archived}).eq('id',id).eq('owner',owner),expected).select().maybeSingle());
-    if(ME!==owner)return false;
-    if(!row){toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;}
-    rememberDuringLoad('habits',id,row);
-    var current=findHabit(id);if(current)Object.assign(current,row);
+    var row=await q(guardedTaskQuery(sb.from('habits').update(changes).eq('id',id).eq('owner',owner),expected).select().maybeSingle());
+    if(!currentSession(owner,epoch))return false;
+    var current=findHabit(id);
+    if(!row||row.owner!==owner||row.id!==id||row.finished!==archived||!current||Date.parse(current.updated_at)>Date.parse(row.updated_at)){
+      toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;
+    }
+    rememberDuringLoad('habits',id,row);Object.assign(current,row);
     if(s&&s===UI.sheet&&s.type==='habit'&&s.id===id)closeSheet();
-    render();var rev=row.updated_at||null;
-    toast(archived?'Привычка в архиве. Отметки сохранены.':row.paused?'Привычка восстановлена и остаётся на паузе.':'Привычка восстановлена.',
-      archived?function(){return setHabitArchived(id,false,rev);}:null,archived?'Вернуть':null);
+    render();
+    var reverse={expected:{finished:row.finished,paused:row.paused??null,updated_at:row.updated_at??null},previousPause:expected.paused};
+    toast(archived?'Привычка в архиве. Отметки сохранены.':row.paused?'Привычка восстановлена на паузе.':'Привычка восстановлена.',
+      undo?null:function(){if(currentSession(owner,epoch))return setHabitArchived(id,!archived,reverse);},archived?'Вернуть':'Отменить');
     return true;
-  }catch(e){if(ME===owner){err(e);reloadSoon();}return false;}
+  }catch(e){if(currentSession(owner,epoch)){err(e);reloadSoon();}return false;}
   finally{habitChanging.delete(id);}
 }
 
@@ -7434,7 +7469,16 @@ var A={
   },
   habPause:function(v,id){var h=findHabit(id);if(h)return setHabitPaused(id,!h.paused);},
   habFinish:function(v,id){return setHabitArchived(id,true);},
-  restoreHabit:function(v,id){return setHabitArchived(id,false);},
+  restoreHabit:function(v,id,el,event){
+    var h=findHabit(id),pause=v==='paused';
+    if(!h?.finished||h.owner!==ME||!el?.isConnected||event?.detail>1||staleDayAction())return false;
+    var root=el.closest('.archive-row')||el.closest('#sheet');
+    if(!root||root.querySelector('[data-restore-preview]')?.textContent!==archiveHabitInfo(h)||
+       el.dataset.rev!==(h.updated_at||'')||pause&&!canRestorePaused(h)){
+      render();toast('Расписание изменилось. Проверь привычку.');return false;
+    }
+    return setHabitArchived(id,false,null,pause);
+  },
   logUndo:function(v,id){var l=D.log.find(function(x){return String(x.id)===id;});if(l)reopenTask(l.task_id,l.id);},
   dTog:function(v){UI.dopen=UI.dopen===v?null:v;render();},
   habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:reminderTimes([h.remind].concat(h.remind_at||[])),remind_every:h.remind_every||0};renderSheet(true);},
