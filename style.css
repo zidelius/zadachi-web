@@ -1410,3 +1410,7 @@ select.fld:not([multiple]):not([size]){
 .goal-marks{overflow-wrap:anywhere}
 .goal-marks .mark-range{scroll-margin-block:72px}
 .goal-marks ul{padding-inline-start:1.3em;margin:4px 0 12px}
+
+.pattern-action{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:6px}
+.pattern-action>.btn2{min-width:0;overflow-wrap:anywhere}
+.pattern-action>.link{min-height:44px;max-width:7em;white-space:normal;line-height:1.3}
