@@ -1169,14 +1169,14 @@
 
   var ETITLE = { meal: 'Питание', workout: 'Тренировки', body: 'Замеры', pantry: 'Холодильник', note: 'Заметки', cabinet: 'Аптечка', intake: 'Приём', lab: 'Анализы', growth_goal:'Цели',activity:'Шаги',cooking_plan:'Готовка', habit:'Привычки', habit_update:'Изменение привычки', habit_mark:'Отметка привычки', support:'Поддержка' };
   function entryOwner(t) { return [window.ACTIVITY,window.INVENTORY,window.PLANBOT,window.WELL].filter(function(o){return o&&o.owns&&o.owns(t);})[0]||null; }
-  function asEntries(a, photos) {
+  function asEntries(a, photos, habitVersions) {
     var out = [], used = false;
     var withPh = function () { if (used || !photos || !photos.length) return []; used = true; return photos.slice(); };
     (a.meals || []).forEach(function (d) { out.push({ t: 'meal', d: d, photos: withPh() }); });
     (a.workouts || []).forEach(function (d) { out.push({ t: 'workout', d: d, photos: withPh() }); });
     (a.body_logs || []).forEach(function (d) { out.push({ t: 'body', d: d, photos: withPh() }); });
     if (window.WELL) out = out.concat(WELL.asEntries(a, withPh));
-    if (window.PLANBOT) out = out.concat(PLANBOT.asEntries(a));
+    if (window.PLANBOT) out = out.concat(PLANBOT.asEntries(a,habitVersions));
     if(window.ACTIVITY)out=out.concat(ACTIVITY.asEntries(a));
     if(window.INVENTORY)out=out.concat(INVENTORY.asEntries(a));
     (a.pantry_items || []).forEach(function (d) { out.push({ t: 'pantry', d: d }); });
@@ -1225,7 +1225,8 @@
   }
   function asSummary(m) {
     return (m.entries || []).map(function (e) {
-      var inf = entryInfo(e);
+      // History contains the proposal, not current local settings, marks or reminder forecasts.
+      var inf = window.PLANBOT&&PLANBOT.owns(e.t)?PLANBOT.entryInfo(e,true):entryInfo(e);
       return ETITLE[e.t].toLowerCase() + ' «' + inf.title + '» (' + inf.meta.filter(Boolean).join(', ') + ')' + (e._done ? ' — ' + DONE[e._done] : '');
     }).join('; ');
   }
