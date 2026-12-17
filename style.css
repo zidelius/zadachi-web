@@ -712,7 +712,8 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .habrow .tt{align-items:center}
 .habrow.habit-now>.tb{flex:1 1 8rem;min-height:var(--target)}
 .habit-now>.btn2{flex:none;min-width:5rem;min-height:var(--target)}
-.habit-now .habit-minimum{flex:1 0 100%;min-width:0;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:3px solid var(--acc);padding:4px 10px;overflow-wrap:anywhere;line-height:1.4}
+.habit-now .habit-minimum{flex:1 0 100%}
+.habit-minimum{min-width:0;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:3px solid var(--acc);padding:4px 10px;overflow-wrap:anywhere;line-height:1.4}
 .habit-minimum .btn2{justify-self:start;max-width:100%;white-space:normal;min-height:var(--target)}
 .habit-now .tt{overflow-wrap:anywhere;white-space:normal}
 .habdays{
