@@ -98,7 +98,19 @@
     var t=e.state;if(!active()||!t||t.zdNav!==token||!entries[t.step])return;
     var ownClose=pending&&pending.step===t.step&&!pending.restore;pending=null;index=t.step;
     if(!ownClose){restore(entries[index]);entries[index]=take();}
-    else sync();
+    else{
+      sync();
+      // History can restore the old scroll offset after popstate, even if the
+      // selected step moved to the top of a long list while the sheet was open.
+      var target=document.activeElement;
+      if(target?.matches('.next-options button, #day-focus, .day-plan button, [data-return-mark], [data-return-mark] button, [data-ring-mark] button')){
+        setTimeout(function(){
+          if(!active()||pending||restoring||target!==document.activeElement||!target.isConnected||app().UI.sheet)return;
+          var rect=target.getBoundingClientRect();
+          if(rect.top<0||rect.bottom>window.innerHeight)target.scrollIntoView?.({block:'center'});
+        },0);
+      }
+    }
   });
   document.addEventListener('scroll',function(e){
     if(!active()||restoring||pending||e.target!==main())return;
