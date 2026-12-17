@@ -343,6 +343,15 @@ body.pc .ov .sh{border-radius:18px;max-height:86vh}
 .pb-title{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
 .pb-title>b,.pb-title>span{display:block}
 .pb-title>span,.pb-apply>.muted{font-size:var(--text-small);line-height:1.4;margin-top:6px;color:var(--muted)}
+.pb-review{width:100%;margin-bottom:4px;overflow-wrap:anywhere}
+.pb-review summary{padding:10px 0;cursor:pointer;font-weight:600;min-height:44px}
+.pb-review summary span,.pb-rows small{display:block;color:var(--muted);font-size:var(--text-small);font-weight:400}
+.pb-tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.pb-tools button{min-height:44px;max-width:100%;padding:8px 10px}
+.pb-rows label{display:flex;align-items:center;gap:10px;min-height:46px;padding:8px 2px;border-top:1px solid var(--line);cursor:pointer}
+.pb-rows input{flex:0 0 20px;width:20px;height:20px;accent-color:var(--acc);margin:0}
+.pb-rows span{min-width:0}
+.pb-count{margin-bottom:8px}
 .pb-apply{margin-top:14px;display:flex;flex-direction:column;align-items:flex-start}
 
 @media(max-width:520px){.m .hentry{flex-wrap:wrap}.m .hentry .hebtns{flex-basis:100%;align-items:flex-start;padding-left:34px}.m .prop>.btn2{max-width:100%;white-space:normal}}
