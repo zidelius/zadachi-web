@@ -238,6 +238,42 @@
     var linked=new Set(goalTasks(g));
     return X.D.tasks.filter(function(t){return actionable(t)&&!linked.has(t.id);}).sort(function(a,b){return String(a.title).localeCompare(String(b.title),'ru');});
   }
+  function habitChoices(g){
+    var linked=new Set(g.link_habit_ids||[]);
+    return X.D.habits.filter(function(h){
+      return h.owner===X.ME&&!h.paused&&!h.finished&&!linked.has(h.id);
+    }).sort(function(a,b){return a.name.localeCompare(b.name,'ru');});
+  }
+  function sameHabit(h,pick){
+    return h&&pick&&h.id===pick.id&&h.owner===X.ME&&!h.finished&&!h.paused&&
+      h.name===pick.name&&(h.updated_at||null)===pick.version;
+  }
+  function habitOptions(rows){
+    var query=(step.habitQuery||'').trim();
+    if(query)rows=rows.filter(function(h){return DAYPLAN.match({title:h.name},query);});
+    if(!rows.some(function(h){return sameHabit(h,step.habit);}))step.habit=null;
+    return '<option value="">'+(rows.length?'Выбрать привычку':'Нет совпадений')+'</option>'+rows.map(function(h){
+      return '<option value="'+E(h.id)+'"'+(sameHabit(h,step.habit)?' selected':'')+'>'+E(h.name+' · '+X.habitToday(h,X.T()).linked)+'</option>';
+    }).join('');
+  }
+  function habitStepForm(g,locked){
+    var rows=habitChoices(g);
+    if(!rows.length){step.habit=null;return '';}
+    return '<details class="cycle-advanced" id="cycle-step-routine"'+(step.habitOpen?' open':'')+'><summary>Связать привычку</summary>'+
+      '<form id="cycle-step-habit" data-goal="'+E(g.id)+'"><div class="cycle-start-fields">'+
+      (rows.length>8||step.habitQuery?'<label>Поиск по привычкам<input id="cycle-habit-search" type="search" class="fld" autocomplete="off" value="'+E(step.habitQuery||'')+'"'+locked+'></label>':'')+
+      '<label>Действующая привычка<select class="fld" id="cycle-habit-existing" name="habit" required'+locked+'>'+habitOptions(rows)+'</select></label></div>'+
+      '<p class="muted">Расписание и отметки останутся прежними.</p><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать привычку с целью</button></div></form></details>';
+  }
+  async function checkHabitPick(s,pick,user){
+    var row=await X.q(X.sb.from('habits').select('id,owner,name,paused,finished,updated_at').eq('id',pick.id).eq('owner',user).maybeSingle());
+    if(X.ME!==user||step!==s)throw new Error('Выбор изменился.');
+    if(!sameHabit(row,pick)||!sameHabit(own(X.D.habits,pick.id),pick)){
+      s.habit=null;
+      await X.loadAll();
+      throw new Error('Привычка изменилась. Проверь выбор ещё раз.');
+    }
+  }
   function pendingStep(user,id){
     try{
       var d=JSON.parse(localStorage.getItem(stepKey(user,id)));
@@ -278,6 +314,7 @@
       (choices.length&&!pending?'<form id="cycle-step-link"><div class="cycle-start-fields">'+
       (choices.length>8||step.query?'<label for="cycle-step-search"><span>Поиск по задачам</span><input id="cycle-step-search" type="search" class="fld" autocomplete="off" value="'+E(step.query||'')+'"'+locked+'></label>':'')+
       '<label for="cycle-step-existing"><span>Есть подходящая задача?</span><select id="cycle-step-existing" name="task" class="fld" required'+locked+'>'+choiceOptions(choices)+'</select></label></div><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать с целью</button></div><p class="muted">Дата и другие настройки выбранной задачи не изменятся.</p></form>':'')+
+      (pending?'':habitStepForm(g,locked))+
       (choices.length&&!pending?'<details class="cycle-advanced"'+(step.newOpen?' open':'')+'><summary>Создать новую задачу</summary>':'')+
       '<form id="cycle-step-create">'+(pending?'<p class="muted">'+(known?'Задача уже сохранена. Проверь связь с целью.':'Проверь сохранение уже отправленной задачи. Повтор не создаст копию.')+'</p><p><b>'+E(known&&X.hiddenTask(known)?'Задача в скрытом списке':known?known.title:pending.title)+'</b>'+(known?(X.hiddenTask(known)?'':E(' · '+taskTiming(known))):pending.day?' · '+E(X.fmtDM(pending.day)):'')+'</p>':
       '<div class="cycle-start-fields"><label for="cycle-step-new"><span>Что сделать</span>'+FORMUI.line('id="cycle-step-new" name="title" class="fld" maxlength="200" required'+locked,step.title)+'</label><label for="cycle-step-day"><span>День выполнения (необязательно)</span><input id="cycle-step-day" name="day" type="date" class="fld" min="'+E(X.T())+'" value="'+E(step.day)+'"'+locked+'></label></div>')+
@@ -484,6 +521,18 @@
   function stepField(e){
     if(!step||step.saving||!e.target.form)return;
     var el=e.target;
+    if(el.form.id==='cycle-step-habit'){
+      var goal=stepGoal(step.id);if(!goal||step.pending||el.form.dataset.goal!==goal.id)return;
+      step.habitOpen=true;
+      if(el.id==='cycle-habit-search'&&e.type==='input'){
+        step.habitQuery=el.value;
+        el.form.elements.habit.innerHTML=habitOptions(habitChoices(goal));
+      }else if(el.name==='habit'){
+        var h=habitChoices(goal).find(function(item){return item.id===el.value;});
+        step.habit=h?{id:h.id,name:h.name,version:h.updated_at||null}:null;
+      }
+      return;
+    }
     if(el.id==='cycle-step-search'&&e.type==='input'){
       var g=stepGoal(step.id);if(!g)return;
       step.query=el.value;
@@ -494,10 +543,15 @@
   }
   async function submitStep(form){
     var s=step,user=X.ME,g=s&&stepGoal(s.id);
-    if(!g||s.saving)return;
-    var create=form.id==='cycle-step-create',taskId=s.selected;
+    if(!g||s.saving||!form.isConnected)return;
+    var create=form.id==='cycle-step-create',taskId=s.selected,habit=form.id==='cycle-step-habit',pick=s.habit;
+    if(!create&&s.pending)return;
     s.error='';
-    if(create&&!s.pending){
+    if(habit){
+      if(form.dataset.goal!==g.id||!pick||form.elements.habit.value!==pick.id||!habitChoices(g).some(function(h){return sameHabit(h,pick);})){
+        s.error='Выбери действующую привычку.';s.habitOpen=true;X.render();return;
+      }
+    }else if(create&&!s.pending){
       var title=s.title.trim(),day=s.day;
       if(!title||title.length>200||day&&(!GROWTH.helpers.realDay(day)||day<X.T())){s.error='Укажи название и, если нужно, день не раньше сегодня.';X.render();return;}
       if((g.link_task_ids||[]).length>=20){s.error='У цели уже 20 задач. Убери ненужную связь в карточке цели.';X.render();return;}
@@ -509,11 +563,14 @@
     s.saving=true;X.render();
     try{
       if(create)taskId=(await saveGoalTask(user,s.pending)).id;
-      await linkRecords(g.id,{tasks:[taskId],habits:[]},user);
+      if(habit)await checkHabitPick(s,pick,user);
+      await linkRecords(g.id,habit?{tasks:[],habits:[pick.id]}:{tasks:[taskId],habits:[]},user);
       if(X.ME!==user)return;
       if(create)try{localStorage.removeItem(stepKey(user,g.id));}catch(e){}
-      stepDrafts.delete(g.id);if(step===s)step=null;
-      X.toast(create?'Задача добавлена и связана с целью.':'Существующая задача связана с целью.');
+      if(habit&&(s.title||s.day||s.selected)){s.habit=null;s.habitOpen=false;s.habitQuery='';}
+      else stepDrafts.delete(g.id);
+      if(step===s)step=null;
+      X.toast(habit?'Привычка связана с целью.':create?'Задача добавлена и связана с целью.':'Существующая задача связана с целью.');
     }catch(e){if(X.ME===user)s.error=e.message||'Не удалось сохранить шаг.';}
     finally{
       s.saving=false;
@@ -547,14 +604,20 @@
     selectGoal(e.target.value);
     X.render();var select=document.getElementById('cycle-goal');if(select)select.focus({preventScroll:true});
   });
+  document.addEventListener('toggle',function(e){
+    if(step&&e.target.id==='cycle-step-routine'&&e.target.isConnected)step.habitOpen=e.target.open;
+  },true);
   document.addEventListener('input',stepField);
   document.addEventListener('keydown',function(e){
+    if(e.target.id==='cycle-habit-search'&&e.key==='Enter'&&!e.isComposing){
+      e.preventDefault();e.target.form.elements.habit.focus();return;
+    }
     if(e.target.id==='cycle-step-search'&&e.key==='Enter'&&!e.isComposing){
       e.preventDefault();e.target.form.elements.task.focus();
     }
   });
   document.addEventListener('submit',function(e){
-    if(e.target.id!=='cycle-step-link'&&e.target.id!=='cycle-step-create')return;
+    if(e.target.id!=='cycle-step-link'&&e.target.id!=='cycle-step-create'&&e.target.id!=='cycle-step-habit')return;
     e.preventDefault();submitStep(e.target);
   });
   A.routeAsk=begin;A.routeBack=back;A.routeClear=function(){rememberDraft(R);R=null;if(drafts.has('plain'))X.AS.draft=drafts.get('plain');X.render();var el=document.getElementById('asin');if(el)el.focus();};
