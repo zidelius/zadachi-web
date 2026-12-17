@@ -5649,8 +5649,12 @@ function refreshDeadline(root,d){
   root.querySelector('#deadline-hint').textContent=deadlineHint(d);
   root.querySelector('#deadline-controls').innerHTML=deadlineControls(d);
 }
-function canEstimateOnMove(t){
-  return canEstimate(t)&&!t.due_date&&t.estimate_min==null&&!hiddenTask(t)&&t.status!=='pending';
+function nearMoveTarget(check){
+  var target=check?.target,today=T();
+  return asDay(target)&&target>=today&&target<=addDays(today,6)?target:null;
+}
+function canEstimateOnMove(t,s){
+  return canEstimate(t)&&(!t.due_date||nearMoveTarget(s?.weekCheck))&&t.estimate_min==null&&!hiddenTask(t)&&t.status!=='pending';
 }
 function moveEstimatePicker(s){
   var value=s.moveEstimate?.minutes;
@@ -5688,21 +5692,32 @@ function planPreview(t,day,assistant){
   return '<span class="move-impact"><span>День с этой задачей · '+impact.facts.join(' · ')+'</span>'+
     (alerts.length?'<strong>'+alerts.join(' · ')+'</strong>':'')+'</span>';
 }
-function deadlineSuggestion(t,draft){
-  var today=T(),deadline=t.deadline_date,horizon=addDays(today,7);
-  if(!canEstimate(t)||hiddenTask(t)||t.status==='pending'||PlanBudget.error||PlanBudget.calendarError||
-    deadline&&(!asDay(deadline)||deadline<today))return null;
-  // Leave existing plans alone unless we can correct a near missed deadline.
-  if(t.due_date&&(!deadline||deadline>horizon||t.due_date>=today&&t.due_date<=deadline))return null;
-  var end=deadline&&deadline<horizon?deadline:horizon;
-  var task=draft?Object.assign({},t,{estimate_min:draft.minutes}):t;
-  if(!DAYPLAN.minutes(task.estimate_min,1))return null;
-  var others=impactOthers(task);
-  for(var day=today;day<=end;day=addDays(day,1)){
-    var fit=DAYPLAN.deadlineFit(task,others,day,dayLimits(day),day===today?nowHM():null);
-    if(fit)return Object.assign(fit,{guard:estimateGuard(t),date:t.due_date,time:t.due_time,end:deadline||null,minutes:task.estimate_min});
+function moveSuggestion(t,draft,check){
+  var today=T(),deadline=t.deadline_date,horizon=addDays(today,7),target=nearMoveTarget(check);
+  var through=deadline&&deadline<horizon?deadline:horizon;
+  if(target&&target<through)through=target;
+  function note(text){return {fit:null,hint:target?text:''};}
+  if(!canEstimate(t)||hiddenTask(t)||t.status==='pending'||deadline&&!asDay(deadline))return note('');
+  if(deadline&&deadline<today)return note('Крайний срок уже прошёл. Выбери новый день вручную, срок останется прежним.');
+  // A goal date only bounds suggestions made from this goal. Never copy it to the task.
+  if(t.due_date){
+    if(!target&&(!deadline||deadline>horizon))return note('');
+    if(t.due_date>=today&&t.due_date<=through)return note('');
   }
-  return null;
+  if(PlanBudget.error||PlanBudget.calendarError)return note('Не удалось проверить доступное время. День не предложен.');
+  var task=draft?Object.assign({},t,{estimate_min:draft.minutes}):t;
+  if(!DAYPLAN.minutes(task.estimate_min,1))return note('Укажи длительность, чтобы подобрать день по нагрузке.');
+  var others=impactOthers(task),missing=0,checked=0;
+  for(var day=today;day<=through;day=addDays(day,1)){
+    var limits=dayLimits(day);
+    if(!limits){missing++;continue;}
+    checked++;
+    var fit=DAYPLAN.deadlineFit(task,others,day,limits,day===today?nowHM():null);
+    if(fit)return {fit:Object.assign(fit,{guard:estimateGuard(t),date:t.due_date,time:t.due_time,end:deadline||null,target:target,minutes:task.estimate_min}),hint:''};
+  }
+  var boundary=target&&deadline&&deadline<target?'срока задачи':'даты цели';
+  if(!checked)return note('До '+boundary+' включительно не задано доступное время. Его можно указать в календаре.');
+  return note('По оценкам не удалось подобрать день до '+boundary+' включительно. '+(missing?'Дней без заданного времени: '+missing+'. ':'')+'Сравни нагрузку или выбери день вручную.');
 }
 function compareMoveDays(t,choices){
   var today=T(),others=impactOthers(t);
@@ -5717,7 +5732,7 @@ function moveSheet(t){
   var choices=[['0','Сегодня'],['1','Завтра'],['2','Послезавтра'],['7','Через неделю']];
   var goalDate=UI.sheet?.weekCheck?.target;
   var goalOffset=!series&&asDay(goalDate)?diff(goalDate,T()):null;
-  if(goalOffset>=3&&goalOffset<=6){
+  if(goalOffset!==null&&goalOffset>=3&&goalOffset<=6){
     choices.splice(3,0,[String(goalOffset),deadlineDate(goalDate)]);
   }
   if(!series&&asDay(t.deadline_date)){
@@ -5730,7 +5745,7 @@ function moveSheet(t){
     });
   }
   var compare=!series&&!t.done&&mineVisible(t)&&!hiddenTask(t),expanded=compare&&UI.sheet?.compareDays;
-  var s=UI.sheet,allowEstimate=canEstimateOnMove(t),draft=s?.moveEstimate;
+  var s=UI.sheet,allowEstimate=canEstimateOnMove(t,s),draft=s?.moveEstimate;
   if(s?.todayMove)return todayMoveReview(t,s.todayMove);
   if(s.weekCheck&&!window.GROWTH?.weekPlanCurrent?.(s.weekCheck,t))return '<p role="status">План цели изменился. Открой задачу заново.</p><button class="btn2" data-a="close">Закрыть</button>';
   if(!carryPlanCurrent(s,t))return '<p role="status">Подборка изменилась. Вернись к разбору.</p><button class="btn2" data-a="close">Закрыть</button>';
@@ -5752,11 +5767,11 @@ function moveSheet(t){
       choices.unshift([suggested,esc(target.slice(0,4)===T().slice(0,4)?dayWord(target):deadlineDate(target))+' · подходит по оценкам']);
     }
   }
-  var fit=s.relief?null:deadlineSuggestion(t,draft);
+  var suggestion=s.relief?{}:moveSuggestion(t,draft,s.weekCheck),fit=suggestion.fit;
   s.deadlineFit=fit;
   if(fit){
     var key=String(diff(fit.day,T())),found=choices.find(function(c){return c[0]===key;});
-    var label=(found?found[1]:esc(deadlineDate(fit.day)))+' · подходит по оценкам';
+    var label=(found?found[1]:esc(deadlineDate(fit.day)))+' · подходит по оценкам'+(fit.target?' · не позже ориентира':'');
     choices=choices.filter(function(c){return c[0]!==key;});
     var quiet=taskQuietTimes(Object.assign({},t,{due_date:fit.day}));
     var rest='На отдых: '+fit.rest+' мин'+(t.due_time?' · начало в '+esc(t.due_time.slice(0,5)):'')+
@@ -5781,12 +5796,13 @@ function moveSheet(t){
   }
   if(!(t.remind_at||[]).length&&!draft)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
-    +(!series&&asDay(s?.weekCheck?.target)?'<p class="gh">Ориентир цели: '+esc(deadlineDate(s.weekCheck.target))+'. Перенос меняет только план задачи.</p>':'')
-    +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
+    +(!series&&asDay(s?.weekCheck?.target)?'<p class="gh">Ориентир цели: '+esc(deadlineDate(s.weekCheck.target))+'. Дата цели и крайний срок не изменятся.</p>':'')
+    +(!draft&&canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
     +(s?.relief?'<p class="gh">В плане: '+esc(dayWord(t.due_date))+' · '+Number(t.estimate_min)+' мин. Без срока и приоритета. Перенос — только при выборе дня.</p>':'')
     +(relief&&relief.options.length>1?'<div><p class="gh">'+reliefImpact(relief.excess,s.relief.minutes)+'.</p><button class="btn2" data-a="reliefToggle">Другая задача · '+(relief.options.length-1)+'</button></div>':'')
-    +(canMoveToday(t)?'<button class="btn2" data-a="moveTodayPick" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">Сегодня в другое время</button>':'')
+    +(!draft&&canMoveToday(t)?'<button class="btn2" data-a="moveTodayPick" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">Сегодня в другое время</button>':'')
     +(allowEstimate?moveEstimatePicker(s):'')
+    +(suggestion.hint?'<p role="status" class="gh" data-goal-fit-note>'+esc(suggestion.hint)+'</p>':'')
     +(compare?'<div><button type="button" class="btn2" data-a="moveCompare" aria-expanded="'+!!expanded+'">'+(expanded?'Скрыть нагрузку':'Сравнить нагрузку по дням')+'</button>'+
       (expanded?'<p class="gh">План с этой задачей. Доступное время указано за вычетом отдыха, если задано.</p>':'')+'</div>':'')
     +(series?nextOccurrenceView(t)+'<p class="gh">У задачи есть повтор. Изменение дня в редакторе меняет расписание серии, а не только ближайший раз.</p><button class="btn" data-a="edit" data-id="'+esc(t.id)+'">Изменить расписание</button>'
@@ -6327,15 +6343,15 @@ async function moveTask(id,date,retime){
     }
   }
   var draft=s?.type==='move'&&s.id===id?s.moveEstimate:null;
-  if(draft&&(!date||!canEstimateOnMove(t)||!sameValue(draft.guard,estimateGuard(t)))){
+  if(draft&&(!date||!canEstimateOnMove(t,s)||!sameValue(draft.guard,estimateGuard(t)))){
     renderSheet();toast('Задача изменилась. Проверь план и оценку.');return;
   }
-  if(!retime&&s?.type==='move'&&s.id===id&&s.deadlineFit?.day===date&&!sameValue(s.deadlineFit,deadlineSuggestion(t,draft))){
+  if(!retime&&s?.type==='move'&&s.id===id&&s.deadlineFit?.day===date&&!sameValue(s.deadlineFit,moveSuggestion(t,draft,s.weekCheck).fit)){
     renderSheet();toast('План изменился. Проверь предложенный день ещё раз.');return;
   }
   var due=t.due_date||null,time=t.due_time||null;
-  if(due===date){if(s&&s.type==='move'&&!returnToEstimates(s))closeSheet();return;}
-  var b={due_date:due},f={due_date:date};
+  if(due===date&&!draft){if(s&&s.type==='move'&&!returnToEstimates(s))closeSheet();return;}
+  var b=due===date?{}:{due_date:due},f=due===date?{}:{due_date:date};
   if(retime){
     if(retime!==s?.todayMove||!validTodayMove(s,retime)||date!==retime.day||retime.time<=nowHM())return;
     b.due_time=time;f.due_time=retime.time;
@@ -7109,7 +7125,7 @@ var A={
   moveEstimate:function(v){
     var s=UI.sheet;if(s?.type!=='move'||TASK_WRITING.has(s.id)||staleDayAction())return;
     var t=findTask(s.id),n=Number(v);
-    if(!canEstimateOnMove(t)||s.moveEstimate&&!sameValue(s.moveEstimate.guard,estimateGuard(t))){renderSheet();return;}
+    if(!canEstimateOnMove(t,s)||s.moveEstimate&&!sameValue(s.moveEstimate.guard,estimateGuard(t))){renderSheet();return;}
     if(v!=='clear'&&![5,15,30,60].includes(n))return;
     var prev=s.moveEstimate?.minutes;
     s.moveEstimate=v==='clear'||prev===n?null:{minutes:n,guard:estimateGuard(t)};
