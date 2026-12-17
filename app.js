@@ -4459,9 +4459,35 @@ function habitQuietHint(id,times,editing){
       return '<button type="button" class="chip" data-a="replaceQuietHabit" data-v="'+esc(time)+'">Изменить '+esc(time)+'</button>';
     }).join('')+'</div>':'');
 }
+function habitNameKey(value){
+  return String(value||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+}
+function habitMatches(s){
+  if(!s||s.type!=='habit-edit'||s.id)return [];
+  var name=habitNameKey(s.name);
+  if(!name)return [];
+  return listedHabits().filter(function(h){return h.id!==s._newId&&habitNameKey(h.name)===name;});
+}
+function habitMatchKey(s,rows){
+  return JSON.stringify([habitNameKey(s.name),rows.map(function(h){return [h.id,h.updated_at,h.paused,h.target,h.days];})]);
+}
+function refreshHabitMatches(s){
+  var box=document.getElementById('habit-matches');
+  if(!box||UI.sheet!==s)return;
+  var rows=habitMatches(s),save=document.querySelector('#sheet [data-a="saveHabit"]');
+  if(save)save.textContent=rows.length?'Проверить совпадения':'Создать привычку';
+  if(!rows.length){box.innerHTML='';return;}
+  box.innerHTML='<p class="gh" role="status">Такое название уже есть. Можно продолжить привычку с её историей.</p>'+
+    rows.map(function(h){
+      return '<button type="button" class="btn2" data-a="habitMatchOpen" data-id="'+esc(h.id)+'">'+
+        'Открыть: '+esc(h.name)+' · '+(h.paused?'на паузе · ':'')+esc(daysText(h))+' · '+tgt(h)+' в день</button>';
+    }).join('')+
+    '<button type="button" class="link" data-a="habitSeparate" data-v="'+esc(habitMatchKey(s,rows))+'">Создать отдельную привычку</button>';
+}
 function habitForm(d){
   var h=d._draft&&!d.id?'<div class="sum"><span>Черновик привычки восстановлен</span><button class="link" data-a="habitDraftClear">Начать заново</button></div>':'';
   h+=FORMUI.line('class="fld" id="d-name" placeholder="Название привычки" aria-label="Название"',d.name);
+  if(!d.id)h+='<div id="habit-matches"></div>';
   h+='<div><div class="gl">Значок</div><div class="icons">'+HICONS.map(function(n){return '<button class="'+(n===d.icon?'on':'')+'" data-a="set" data-k="icon" data-v="'+n+'" aria-label="Значок '+n+'">'+I(n)+'</button>';}).join('')+'</div></div>';
   h+='<div><div class="gl">Цвет</div>'+colorChips(d.color,'color',COLORS)+'</div>';
   h+=chips('Сколько раз в день',[1,2,3,4,5,8,10].map(function(x){return[x,x+' '+plural(x,'раз','раза','раз')];}),d.target,'target','',customChip('target',d.target,[1,2,3,4,5,8,10],'раз'));
@@ -5030,7 +5056,8 @@ function bindSheet(){
   });
   bindTemplateInput(root,s);
   if(s.type==='task-edit'&&!s.id)updateStepList(s);
-  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&(p[0]==='d-estimate'||p[0]==='d-steps'))refreshStepEstimate(s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
+  if(s.type==='habit-edit'&&!s.id)refreshHabitMatches(s);
+  [['d-title','title'],['d-details','details'],['d-steps','_stepText'],['d-name','name'],['d-lname','name'],['d-deadline','deadline_date'],['d-estimate','estimate_min'],['plan-available','available'],['plan-rest','rest']].forEach(function(p){var el=root.querySelector('#'+p[0]);if(el)el.addEventListener('input',function(){s[p[1]]=el.validity&&el.validity.badInput?'!':el.value;if(p[0]==='d-name'&&s.type==='habit-edit'&&!s.id)refreshHabitMatches(s);if(s.type==='day-limits')root.querySelector('#budget-preview').innerHTML=budgetHint(s);if(p[0]==='d-deadline')refreshDeadline(root,s);if(s.type==='task-edit'&&(p[0]==='d-estimate'||p[0]==='d-steps'))refreshStepEstimate(s);if(p[0]==='d-estimate'&&s.type==='task-edit')root.querySelector('#task-impact').innerHTML=planPreview(s,s.due_date,false);if(s.type==='task-edit'&&!s.id){if(p[0]==='d-steps'||p[0]==='d-details')updateStepList(s);saveDraft(true);}});});
   var count=root.querySelector('#past-count');
   if(count)count.addEventListener('input',function(){
     if(s.busy)return;
@@ -5226,7 +5253,8 @@ function saveDraft(quiet){
     var c=JSON.parse(JSON.stringify(s));delete c._draft;
     localStorage.setItem(draftKey(s.type),JSON.stringify(c));
     if(!quiet)toast('Черновик привычки сохранён');
-  }catch(e){}
+    return true;
+  }catch(e){return false;}
 }
 function userClose(){var s=UI.sheet;if(s?.type==='sub-edit'){returnFromSubstep(s);return;}if(returnQuiet(s))return;if(s&&s.back){UI.sheet=s.back;renderSheet(true);return;}saveDraft();closeSheet();}
 function defaultsInto(d){var df=SET.def||SET_DEF.def,t=T();d.tpl=null;d.recur='none';
@@ -5336,12 +5364,19 @@ function startHabit(){
   else UI.sheet={type:'habit-edit',name:'',icon:'book',color:COLORS[D.habits.length%COLORS.length],target:1,dmode:'all',days:[],remind:null,times:[],remind_every:0};
   renderSheet(true);
 }
-async function saveHabit(){
+async function saveHabit(confirmation){
   var s=UI.sheet,owner=ME;
   if(!s||s.type!=='habit-edit'||!owner||taskSaving.has(s))return false;
   if(!s.name||!s.name.trim()){toast('Напиши название');return false;}
   var days=s.dmode==='all'?[]:s.dmode==='wk'?[0,1,2,3,4]:s.days.slice().sort();
   if(s.dmode==='pick'&&!days.length){toast('Выбери хотя бы один день');return false;}
+  var matches=habitMatches(s);
+  if(matches.length&&confirmation!==habitMatchKey(s,matches)){
+    refreshHabitMatches(s);
+    var first=document.querySelector('#habit-matches button');
+    first?.focus({preventScroll:true});first?.scrollIntoView?.({block:'center'});
+    toast('Проверь привычку с таким названием.');return false;
+  }
   var tms=reminderTimes(s.times||[]),editing=!!s.id;
   var f={name:s.name.trim(),icon:s.icon,color:s.color,target:+s.target||1,days:days,remind:tms[0]||null,remind_at:tms.slice(1),remind_every:tms.length?(+s.remind_every||0):0};
   var id=s.id||s._newId||(s._newId=crypto.randomUUID());
@@ -6187,7 +6222,20 @@ var A={
   logUndo:function(v,id){var l=D.log.find(function(x){return String(x.id)===id;});if(l)reopenTask(l.task_id,l.id);},
   dTog:function(v){UI.dopen=UI.dopen===v?null:v;render();},
   habEdit:function(v,id){var h=findHabit(id);if(!h||h.finished)return;var ds=h.days||[],wk=ds.length===5&&ds.indexOf(5)<0&&ds.indexOf(6)<0;UI.sheet={type:'habit-edit',id:id,updated_at:h.updated_at,finished:h.finished,name:h.name,icon:h.icon,color:h.color,target:h.target,dmode:!ds.length?'all':wk?'wk':'pick',days:ds.slice(),remind:h.remind,times:reminderTimes([h.remind].concat(h.remind_at||[])),remind_every:h.remind_every||0};renderSheet(true);},
-  saveHabit:saveHabit,
+  habitMatchOpen:function(v,id){
+    var s=UI.sheet;
+    if(!s||taskSaving.has(s)||!habitMatches(s).some(function(h){return h.id===id;})){renderSheet();return;}
+    if(!saveDraft(true)){toast('Не удалось сохранить черновик. Оставил форму открытой.');return;}
+    UI.sheet={type:'habit',id:id,off:0,back:s};renderSheet(true);
+  },
+  habitSeparate:function(v,id,el){
+    var s=UI.sheet,rows=habitMatches(s);
+    if(!el?.isConnected||!el.closest('#habit-matches')||!rows.length||v!==habitMatchKey(s,rows)){
+      renderSheet();toast('Список привычек изменился. Проверь совпадения.');return false;
+    }
+    return saveHabit(v);
+  },
+  saveHabit:function(){return saveHabit();},
   /* списки */
   listChoose:function(){
     var s=UI.sheet;if(s?.type!=='task-edit')return;
