@@ -2042,14 +2042,45 @@ function dayOverlap(pair){
       return '<button type="button" class="day-goal" data-a="open" data-id="'+esc(t.id)+'">'+esc(t.due_time.slice(0,5))+' · '+esc(t.title)+'</button>';
     }).join('')+'</div>';
 }
-function dayLoad(p,focusIds){
-  var out='',hasPlan=!!p.planned.length,hasDue=!!p.deadlines.length;
-  var dueWork=(hasPlan?'план и ':'')+'задачи с подошедшим сроком';
+function todayLoadFacts(p,focusIds){
   // Use the existing planner contract: an older cached planner can render this screen.
   // Its deadline bucket excludes today's plan, so moving a task cannot count it twice.
   var dueKnown=0,dueUnknown=0;
   p.deadlines.forEach(function(t){var n=DAYPLAN.minutes(t.estimate_min,1);if(n===null)dueUnknown++;else dueKnown+=n;});
   var excess=p.capacity===null?0:Math.max(0,p.known+dueKnown-p.capacity);
+  var option=p.capacity>0&&excess&&!PlanBudget.error&&!PlanBudget.calendarError?flexiblePlanTask(p,excess,focusIds):null;
+  return {dueKnown:dueKnown,dueUnknown:dueUnknown,excess:excess,option:option};
+}
+function reliefAttrs(option){
+  return ' data-day="'+T()+'" data-id="'+esc(option.task.id)+'" data-rev="'+esc(option.task.action_revision||'')+
+    '" data-gap="'+option.excess+'" data-duration="'+option.minutes+'"';
+}
+function todayBudgetLine(p,facts){
+  if(PlanBudget.error||PlanBudget.calendarError)return '<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
+  var line=p.capacity===null?'':'На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.';
+  var text='',attrs='',option=facts.option;
+  if(p.capacity>0&&facts.excess){
+    text='По оценкам не хватает минимум '+facts.excess+' мин';
+    if(option){
+      attrs=' data-a="moveOpen" data-v="relief"'+reliefAttrs(option);
+      text+=' · Сравнить дни';
+    }
+  }else if(p.capacity!==0&&p.unknown+facts.dueUnknown>0){
+    var rows=unestimatedRows(p);
+    if(rows.length>1||rows.length===1&&rows[0]!==p.next){
+      attrs=' data-a="todayEstimate" data-day="'+T()+'"';
+      text=rows.length===1?'Оценить ещё одно дело':'Оценить по одной · '+rows.length;
+    }
+  }
+  if(!line&&!text)return '';
+  var content=(line?'<span>'+line+'</span> ':'')+(text?'<strong>'+text+'</strong>':'');
+  return attrs?'<button type="button" class="day-budget-brief"'+attrs+'>'+content+'</button>':
+    '<div class="day-budget-brief">'+content+'</div>';
+}
+function dayLoad(p,facts){
+  var out='',hasPlan=!!p.planned.length,hasDue=!!p.deadlines.length;
+  var dueWork=(hasPlan?'план и ':'')+'задачи с подошедшим сроком';
+  var {dueKnown,dueUnknown,excess,option}=facts;
   if(hasPlan){
     out+='<p class="gh">'+(p.known?(hasDue?'В плане по оценкам: ':'По твоим оценкам: ')+p.known+' мин. ':'')
       +(p.unknown?(hasDue?'В плане без оценки: ':'Без оценки: ')+p.unknown+'.':'')+'</p>';
@@ -2063,12 +2094,11 @@ function dayLoad(p,focusIds){
   if(p.capacity>0&&excess>0){
     var warning=dueKnown?'На '+dueWork+' не хватает минимум '+excess:'План превышает доступное время минимум на '+excess;
     var advise=hasPlan?'Перенеси необязательное или разбей большое дело.':'Пересмотри обязательства или разбей большое дело.';
-    var option=PlanBudget.error||PlanBudget.calendarError?null:flexiblePlanTask(p,excess,focusIds);
     out+='<div class="day-warning"><b>'+warning+' мин.</b> ';
     if(option){
       out+='<p class="day-next">Без срока и приоритета: «'+esc(option.task.title)+'» · '+option.minutes+' мин.</p>'
-        +'<button class="btn2" data-a="moveOpen" data-v="relief" data-day="'+T()+'" data-id="'+esc(option.task.id)+'">Выбрать другой день</button>'+
-        (option.options.length>1?'<button type="button" class="link" data-a="moveOpen" data-v="reliefOther" data-day="'+T()+'" data-id="'+esc(option.task.id)+'">Другие задачи · '+(option.options.length-1)+'</button>':'');
+        +'<button class="btn2" data-a="moveOpen" data-v="relief"'+reliefAttrs(option)+'>Выбрать другой день</button>'+
+        (option.options.length>1?'<button type="button" class="link" data-a="moveOpen" data-v="reliefOther"'+reliefAttrs(option)+'>Другие задачи · '+(option.options.length-1)+'</button>':'');
     }else out+=advise+' Сроки сами не изменятся.';
     out+='</div>';
   }else if(p.capacity>0&&(hasPlan||hasDue)){
@@ -2712,6 +2742,7 @@ function todayView(){
   var heading=minimum&&!p.next?'Запасной шаг':option?'Шаг к цели':p.nextReason==='later'?'Позже сегодня':linked&&!p.next?'Вернуться к привычке':p.nextReason==='rest'?'Время на сегодня':p.nextReason==='review'?'Пересмотреть план':'Следующее действие';
   out+='<section class="day-plan"'+(until?' data-window-clock="'+clock+'"':'')+(p.refreshAt?' data-next-time="'+esc(p.refreshAt)+'"':'')+' aria-labelledby="day-focus"><div class="day-plan-head"><h2 id="day-focus">'+heading+'</h2><button class="btn2" data-a="dayLimits" aria-label="'+(p.capacity===null?'Задать время на сегодня':'Изменить время на сегодня')+'">Время</button></div>';
   out+=nextChoiceNote(p,selected,today);
+  var loadFacts=todayLoadFacts(p,focusIds),brief=todayBudgetLine(p,loadFacts);
   var picker='';
   if(canPick)picker=stepPicker(until?null:nowMin,until);
   else if(fallback||light)picker='<div class="step-picker"><button type="button" data-a="stepWindow" data-v="5" aria-pressed="'+light+'">'+(light?'Сбросить режим «Мало сил»':'Мало сил · запасной шаг')+'</button></div>';
@@ -2735,7 +2766,7 @@ function todayView(){
       +(facts.length?'<p class="gh day-facts">'+facts.join(' · ')+'</p>':'')
       +'<div class="day-actions">'+markStep+'<button class="'+(quickStep?'btn2':'btn')+'" data-a="'+stepAction+'" data-id="'+esc(p.next.id)+'">'+(sub?'К подзадаче':review&&!allSteps?'Добавить шаг':'К задаче')+'</button><button class="btn2" data-a="moveOpen" data-id="'+esc(p.next.id)+'">'+(p.next.recur&&p.next.recur!=='none'?'Расписание':outside&&!p.next.due_date?'Запланировать':'Перенести')+'</button>'+
       (n===null&&canEstimate(p.next)?'<button class="btn2" data-a="estimateOpen" data-id="'+esc(p.next.id)+'">'+(sub?'Оценить всю задачу':'Оценить время')+'</button>':'')+'</div>';
-    out+=picker;
+    out+=brief+picker;
     if(alternative){
       out+='<div class="day-stage"><p class="gh">Если порядок не важен, по оценке поместится другой шаг этой задачи:</p>'+
         '<button type="button" class="btn2" data-a="dayAlternative" data-id="'+esc(p.next.id)+'" data-v="'+esc(alternative.id)+'" data-rev="'+esc(p.next.action_revision||'')+'">'+
@@ -2784,9 +2815,8 @@ function todayView(){
     out+='<p class="day-next">Сегодня нет открытых задач в плане.</p><div class="day-actions"><button class="btn2" data-a="go" data-v="inbox">Разобрать входящие</button></div>';
   }
   if(p.next&&minimum)out+=minimum;
-  if(p.capacity!==null)out+='<p class="gh">На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.</p>';
-  if(PlanBudget.error||PlanBudget.calendarError)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
-  out+=dayOverlap(p.overlap)+dayLoad(p,focusIds)+'</section>'+dayLinks(p,today);
+  if(!p.next)out+=brief;
+  out+=dayOverlap(p.overlap)+dayLoad(p,loadFacts)+'</section>'+dayLinks(p,today);
   out+=deadlineSection(p,today);
   out+=upcomingPlans(visible,today,option);
   out+=taskReview(p.carry,today);
@@ -6724,6 +6754,12 @@ var A={
     UI.sheet={type:'move',id:id,back:s,compareDays:true,relief:{day:b.day,calendar:false,
       rev:plan.task.action_revision,minutes:plan.minutes,excess:plan.excess,query:'',limit:6}};
     renderSheet(true);
+  },
+  todayEstimate:function(v,id,el){
+    if(!el?.isConnected||!el.closest('.day-plan')||UI.sheet||staleDayAction()||el.dataset.day!==T())return;
+    var state=document.querySelector('#app .day-plan .day-estimates')?._state;
+    if(!state?.ids?.length||state.day!==T()){render();return;}
+    nextEstimate({ids:state.ids.slice(),day:state.day,today:T(),epoch:sessionEpoch,index:-1});
   },
   reviewEstimates:function(day,id,el){
     if(!el?.isConnected||!el.closest('.review-plan')||UI.sheet||staleDayAction()||day!==T())return;

@@ -673,6 +673,14 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .day-review .day-next{margin:0}
 .day-review .day-actions button{flex:1 0 auto;min-height:44px}
 .day-current{display:flex;align-items:center;gap:10px;min-width:0}
+@media(max-width:480px){
+  .day-plan>.day-actions{gap:5px;align-items:stretch}
+  .day-plan>.day-actions>button{flex:1 0 min-content;min-width:44px;padding:6px 5px;overflow-wrap:normal}
+}
+.day-budget-brief{display:flex;flex-wrap:wrap;gap:3px 12px;align-items:center;justify-content:space-between;font-size:var(--text-label);line-height:1.35;color:var(--muted);text-align:left;overflow-wrap:anywhere}
+button.day-budget-brief{width:100%;min-height:44px;background:var(--bg);border:1px solid var(--control-line);border-radius:10px;padding:7px 10px;cursor:pointer}
+.day-budget-brief strong{color:var(--warn)}
+button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3px;color:var(--ink)}
 .day-facts{line-height:1.45;overflow-wrap:anywhere}
 .day-facts b{color:var(--ink)}
 .day-facts [role="status"]{display:inline-block;max-width:100%}
