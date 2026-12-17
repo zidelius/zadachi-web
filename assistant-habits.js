@@ -145,23 +145,117 @@
   }
   function hasProposals(a){return['new_goals','new_habits','habit_updates','habit_marks','support_plans','activity_logs','cooking_plans','cooking_confirm'].some(function(k){return Array.isArray(a[k])&&a[k].length;});}
   function check(mi,kind,i,item){if(item._done||item._added)return'';return '<label class="pb-pick"><input type="checkbox" id="pb-select-'+mi+'-'+kind+'-'+i+'" data-pb-select="'+mi+':'+kind+':'+i+'" aria-label="Включить в план: '+esc(item.title||item.d&&title(item)||'задачу')+'"'+(item._excluded?'':' checked')+(applying.has(X.AS.msgs[mi])?' disabled':'')+'></label>';}
-  function pending(m){return(m.tasks||[]).filter(function(t){return!t._added&&!t._excluded;}).length+(m.entries||[]).filter(function(e){return!e._done&&!e._excluded;}).length;}
   function planIntro(m){return '<div class="pb-title"><b>'+esc(m.plan_title)+'</b><span>Предложения, не готовые записи. Выбери нужные пункты и примени план.</span></div>';}
-  function planFooter(m,mi){var n=pending(m);return '<div class="pb-apply"><button class="btn" data-a="pbApply" data-v="'+mi+'"'+(!n||applying.has(m)?' disabled':'')+'>'+(applying.has(m)?'Сохраняю…':'Применить выбранное ('+n+')')+'</button><span class="muted">Готовые пункты повторно не добавляются. Можно применять по одному.</span></div>';}
+  var expandedPlans=new WeakSet();
+  function candidates(m){
+    var rows=[];
+    function append(items,kind,done){
+      (items||[]).forEach(function(item,i){
+        if(!item[done])rows.push({kind:kind,index:i,item:item,key:kind+':'+i});
+      });
+    }
+    append(m.tasks,'task','_added');append(m.entries,'entry','_done');return rows;
+  }
+  function selection(rows){
+    var tasks=0,entries=0;
+    rows.forEach(function(r){if(!r.item._excluded){if(r.kind==='task')tasks++;else entries++;}});
+    return {n:tasks+entries,summary:'Выбрано '+(tasks+entries)+' из '+rows.length,groups:'Задачи: '+tasks+' · Другие записи: '+entries};
+  }
+  function reviewRow(r,mi,busy){
+    var t=r.item,task=r.kind==='task',label;
+    if(task){
+      var date=/^\d{4}-\d{2}-\d{2}$/.test(t.due_date)?X.dayWord(t.due_date):t.due_date?'проверь дату':'без плана';
+      label={title:t.title,detail:'Задача · '+date+(t.due_date&&t.due_time?' · '+t.due_time:'')+
+        (t.due_date&&t.recur&&t.recur!=='none'?' · с повтором':'')};
+    }else label=HEALTH.planLabel(t);
+    return '<label><input type="checkbox" data-pb-review="'+mi+':'+r.key+'"'+(t._excluded?'':' checked')+(busy?' disabled':'')+'>'+
+      '<span>'+esc(label.title)+'<small>'+esc(label.detail)+'</small></span></label>';
+  }
+  function review(m,mi,rows,s,busy){
+    if(rows.length<3)return '';
+    function pick(name,text){return '<button type="button" class="btn2" data-a="pbPick" data-v="'+mi+':'+name+'"'+(busy?' disabled':'')+'>'+text+'</button>';}
+    var mixed=rows.some(function(r){return r.kind==='task';})&&rows.some(function(r){return r.kind==='entry';});
+    return '<details class="pb-review" data-plan-review="'+mi+'"'+(expandedPlans.has(m)?' open':'')+'>'+
+      '<summary>Проверить выбор<span>'+s.summary+'</span></summary>'+
+      '<div class="pb-tools">'+pick('none','Снять все')+pick('all','Выбрать все')+(mixed?pick('tasks','Только задачи'):'')+'</div>'+
+      '<div class="pb-rows">'+rows.map(function(r){return reviewRow(r,mi,busy);}).join('')+'</div></details>';
+  }
+  function planFooter(m,mi){
+    var rows=candidates(m),s=selection(rows),busy=applying.has(m);
+    if(!rows.length)return '<div class="pb-apply"><span class="muted">Нет пунктов для применения.</span></div>';
+    return '<div class="pb-apply">'+review(m,mi,rows,s,busy)+
+      (rows.length<3?'':'<span class="muted pb-count" role="status">'+s.groups+'</span>')+
+      '<button class="btn" data-a="pbApply" data-v="'+mi+'"'+(!s.n||busy?' disabled':'')+'>'+(busy?'Сохраняю…':'Применить выбранное ('+s.n+')')+'</button>'+
+      '<span class="muted">Готовые пункты повторно не добавляются. Можно применять по одному.</span></div>';
+  }
+  function syncSelection(m,mi,box){
+    var rows=candidates(m),s=selection(rows);
+    rows.forEach(function(r){
+      var key=mi+':'+r.key;
+      box.querySelectorAll('[data-pb-select="'+key+'"],[data-pb-review="'+key+'"]').forEach(function(el){el.checked=!r.item._excluded;});
+    });
+    var button=box.querySelector('[data-a="pbApply"]'),label=box.querySelector('.pb-review summary span'),count=box.querySelector('.pb-count');
+    if(button){button.disabled=!s.n;button.textContent='Применить выбранное ('+s.n+')';}
+    if(label)label.textContent=s.summary;
+    if(count)count.textContent=s.groups;
+    X.asSave();
+  }
+  function selectInPlan(el,key,group){
+    if(X.recovery||!el?.isConnected)return;
+    var mi=Number(key.split(':')[0]),box=el.closest('[data-mi]'),m=X.AS.msgs[mi];
+    if(!m?.plan_title||applying.has(m)||box?.dataset.mi!==String(mi))return;
+    var rows=candidates(m),action=key.slice(key.indexOf(':')+1);
+    if(group){
+      if(!['none','all','tasks'].includes(action))return;
+      rows.forEach(function(r){r.item._excluded=action==='none'||action==='tasks'&&r.kind!=='task';});
+    }else{
+      var r=rows.find(function(row){return row.key===action;});if(!r)return;
+      r.item._excluded=!el.checked;
+    }
+    syncSelection(m,mi,box);
+  }
   async function apply(mi){
     if(X.aiPaused())return;
-    var m=X.AS.msgs[mi];if(!m||applying.has(m))return;applying.add(m);X.render();var saved=0,failed=0;
+    var m=X.AS.msgs[mi],user=X.ME;
+    if(!user||!m?.plan_title||applying.has(m))return;
+    var batch=candidates(m).filter(function(r){return !r.item._excluded;});
+    if(!batch.length)return;
+    applying.add(m);X.render();var saved=0,failed=0;
     try{
-      for(var i=0;i<(m.tasks||[]).length;i++)if(!m.tasks[i]._added&&!m.tasks[i]._excluded){if(await X.asAddTask(mi,i))saved++;else failed++;}
-      for(var j=0;j<(m.entries||[]).length;j++)if(!m.entries[j]._done&&!m.entries[j]._excluded){if(await HEALTH.addAssistantEntry(mi,j,''))saved++;else failed++;}
-    }finally{applying.delete(m);X.asSave();X.render();X.toast('Применено: '+saved+(failed?'. Не удалось: '+failed+'. Проверь пункты и повтори.':''));}
+      for(var r of batch){
+        if(X.ME!==user||X.AS.msgs[mi]!==m)return;
+        var task=r.kind==='task',items=task?m.tasks:m.entries;
+        if(items?.[r.index]!==r.item||r.item._excluded||r.item[task?'_added':'_done'])continue;
+        var ok=task?await X.asAddTask(mi,r.index):await HEALTH.addAssistantEntry(mi,r.index,'');
+        if(ok)saved++;else failed++;
+      }
+    }finally{
+      applying.delete(m);
+      if(X.ME===user&&X.AS.msgs[mi]===m){X.asSave();X.render();X.toast('Применено: '+saved+(failed?'. Не удалось: '+failed+'. Проверь пункты и повтори.':''));}
+    }
   }
   function panel(kind){return '<form class="pb-request" data-pb-ask="'+kind+'"><b>'+(kind==='support'?'Комплексный план с помощником':'Помощник по привычкам')+'</b><div class="muted">'+(kind==='support'?'Опиши, что не получается. Помощник свяжет задачи, привычки, питание и поддержку в один небольшой план.':'Опиши привычку или оставь поле пустым для подсказки, как начать с малого.')+'</div><textarea class="fld" id="pb-request-'+kind+'" rows="2" aria-label="Запрос к помощнику" placeholder="'+(kind==='support'?'Например: часто срываюсь с питания. Нужен посильный план, а не только мотивация.':'Например: помоги закрепить привычку готовить обед с вечера.')+'">'+esc(drafts[kind])+'</textarea><button type="button" class="btn" data-a="pbAsk" data-v="'+kind+'">'+X.I('spark')+'Подготовить запрос</button></form>';}
   function ask(form,kind){var text=(form.querySelector('textarea').value||'').trim();if(!text&&kind!=='habits'){X.toast('Опиши, с чем помочь');return;}if(window.CYCLE)CYCLE.begin(kind==='support'?'support':'habits',null,text);}
   A.pbAsk=function(v,id,el){ask(el.closest('form'),v);};A.pbApply=function(v){return apply(+v);};
   document.addEventListener('submit',function(e){if(e.target.matches('[data-pb-ask]')){e.preventDefault();ask(e.target,e.target.getAttribute('data-pb-ask'));}});
   document.addEventListener('input',function(e){var f=e.target.closest('[data-pb-ask]');if(f&&e.target.tagName==='TEXTAREA')drafts[f.getAttribute('data-pb-ask')]=e.target.value;});
-  document.addEventListener('change',function(e){var key=e.target.getAttribute&&e.target.getAttribute('data-pb-select');if(!key)return;var p=key.split(':'),m=X.AS.msgs[+p[0]],item=m&&(p[1]==='task'?(m.tasks||[])[+p[2]]:(m.entries||[])[+p[2]]);if(!item||applying.has(m))return;item._excluded=!e.target.checked;X.asSave();X.render();});
+  A.pbPick=function(v,id,el){selectInPlan(el,v,true);};
+  document.addEventListener('change',function(e){
+    var key=e.target.dataset?.pbSelect||e.target.dataset?.pbReview;
+    if(key)selectInPlan(e.target,key,false);
+  });
+  document.addEventListener('toggle',function(e){
+    var el=e.target,mi=el.dataset?.planReview;if(mi==null||!el.isConnected)return;
+    var m=X.AS.msgs[mi];if(!m)return;
+    var first=el.open&&!expandedPlans.has(m);
+    if(el.open)expandedPlans.add(m);else expandedPlans.delete(m);
+    // Expanding at the bottom of chat must reveal the controls, not follow the new bottom.
+    var chat=el.closest('#chat');
+    if(first&&chat){
+      X.AS.follow=false;
+      chat.scrollTop+=el.getBoundingClientRect().top-chat.getBoundingClientRect().top-6;
+    }
+  },true);
   window.PLANBOT={clearSession:function(){drafts={support:'',habits:''};},saveRow:once,owns:function(t){return!!types[t];},asEntries:asEntries,entryInfo:entryInfo,entryText:entryText,addFrom:addFrom,hasProposals:hasProposals,
     check:check,planIntro:planIntro,planFooter:planFooter,busy:function(m){return applying.has(m);},habitsPanel:function(){return X.recovery?'':panel('habits');},supportPanel:function(){return X.recovery?'':panel('support');}};
 })();

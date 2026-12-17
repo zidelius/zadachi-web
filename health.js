@@ -1352,6 +1352,10 @@
     /* для отчёта (report.js) */
     r: { H: H, isDone: isDone, mealsOf: mealsOf, totals: totals, loadOf: loadOf, workingSets: workingSets, summarizeSets: summarizeSets, heat: heat,
       normName: normName, KIND: KIND, FKIND: FKIND, MUS: MUS, TARGET: TARGET, photoBlob: photoBlob, num: num, hm: hm, day: day, workoutProgress: workoutProgress },
+    planLabel:function(e){
+      var info=entryInfo(e);
+      return {title:info.title,detail:[ETITLE[e.t]||'Запись'].concat(info.meta).filter(Boolean).join(' · ')};
+    },
     asTake: function () { var p = PEND; PEND = []; return p; }, asPhotos: asPhotos, asImages: asImages, asEntries: asEntries, asCards: asCards, asSummary: asSummary,
     /* утилиты для раздела «Здоровье» (wellbeing.js) */
     u: {
