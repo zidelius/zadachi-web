@@ -5616,7 +5616,7 @@ function clockGuard(t){
 async function moveClockTime(context,value){
   if(!context||UI.sheet!==context.sheet||sessionEpoch!==context.epoch)return;
   var id=context.sheet.id,t=findTask(id),guard=context.guard;
-  if(!canMoveClock(t)||!sameValue(guard,clockGuard(t))){
+  if(!canMoveClock(t)||!sameValue(guard,clockGuard(t))||context.sheet.weekCheck&&!window.GROWTH?.weekPlanCurrent?.(context.sheet.weekCheck,t)){
     toast('Задача уже изменилась. Открой её снова.');return;
   }
   if(value===guard.due_time.slice(0,5))return;
@@ -5715,9 +5715,14 @@ function compareMoveDays(t,choices){
 function moveSheet(t){
   var series=t.recur&&t.recur!=='none';
   var choices=[['0','Сегодня'],['1','Завтра'],['2','Послезавтра'],['7','Через неделю']];
+  var goalDate=UI.sheet?.weekCheck?.target;
+  var goalOffset=!series&&asDay(goalDate)?diff(goalDate,T()):null;
+  if(goalOffset>=3&&goalOffset<=6){
+    choices.splice(3,0,[String(goalOffset),deadlineDate(goalDate)]);
+  }
   if(!series&&asDay(t.deadline_date)){
     var today=T(),offset=diff(t.deadline_date,today);
-    if(offset>=0&&![0,1,2,7].includes(offset))choices.push([String(offset),deadlineDate(t.deadline_date)]);
+    if(offset>=0&&!choices.some(function(c){return c[0]===String(offset);}))choices.push([String(offset),deadlineDate(t.deadline_date)]);
     choices.sort(function(a,b){return Number(a[0])-Number(b[0]);});
     choices.forEach(function(option){
       var delta=Number(option[0])-offset;
@@ -5760,6 +5765,10 @@ function moveSheet(t){
     else label='<span data-deadline-fit>'+label+' · '+rest+'</span>';
     choices.unshift([key,label]);
   }
+  if(goalOffset!==null&&goalOffset>=0&&goalOffset<=6)choices.forEach(function(option){
+    var delta=Number(option[0])-goalOffset;
+    if(delta>=0)option[1]+=delta?' · после ориентира':' · дата цели';
+  });
   if(!series&&!expanded&&t.due_date!==T()&&t.due_time&&t.due_time.slice(0,5)<nowHM()){
     var option=choices.find(function(c){return c[0]==='0';});
     if(option)option[1]+=' · '+esc(t.due_time.slice(0,5))+' уже прошло';
@@ -5772,6 +5781,7 @@ function moveSheet(t){
   }
   if(!(t.remind_at||[]).length&&!draft)choices.push(['none','Без плана']);
   return '<div class="day-next"><b>'+esc(t.title)+'</b></div>'
+    +(!series&&asDay(s?.weekCheck?.target)?'<p class="gh">Ориентир цели: '+esc(deadlineDate(s.weekCheck.target))+'. Перенос меняет только план задачи.</p>':'')
     +(canMoveClock(t)?'<div><button class="btn2" data-a="moveClock" data-id="'+esc(t.id)+'" data-guard="'+esc(JSON.stringify(clockGuard(t)))+'">'+I('clock2')+' Изменить время · '+esc(t.due_time.slice(0,5))+'</button><p class="gh">'+esc(dayWord(t.due_date))+' · день не изменится.'+(t.remind_every?' Напоминание сдвинется вместе с задачей.':'')+'</p></div>':'')
     +(s?.relief?'<p class="gh">В плане: '+esc(dayWord(t.due_date))+' · '+Number(t.estimate_min)+' мин. Без срока и приоритета. Перенос — только при выборе дня.</p>':'')
     +(relief&&relief.options.length>1?'<div><p class="gh">'+reliefImpact(relief.excess,s.relief.minutes)+'.</p><button class="btn2" data-a="reliefToggle">Другая задача · '+(relief.options.length-1)+'</button></div>':'')
@@ -7021,7 +7031,7 @@ var A={
     var t=findTask(id),check=null;
     if(v==='goalWeek'){
       if(!el?.isConnected||UI.sheet)return;
-      check={id:id,goal:el.dataset.goal,rev:el.dataset.rev,day:el.dataset.day,plan:el.dataset.plan};
+      check={id:id,goal:el.dataset.goal,rev:el.dataset.rev,day:el.dataset.day,target:el.dataset.target,plan:el.dataset.plan};
       if(!window.GROWTH?.weekPlanCurrent?.(check,t)){render();toast('План цели изменился. Проверь задачу.');return;}
     }
     if(!canEstimate(t)||t.estimate_min!=null){render();return;}
@@ -7140,7 +7150,7 @@ var A={
     var sheet={type:'move',id:id};
     if(v==='goalWeek'){
       if(!el?.isConnected||!el.closest('.goal-week')||UI.sheet||staleDayAction())return;
-      sheet.weekCheck={id:id,goal:el.dataset.goal,rev:el.dataset.rev,day:el.dataset.day};
+      sheet.weekCheck={id:id,goal:el.dataset.goal,rev:el.dataset.rev,day:el.dataset.day,target:el.dataset.target};
       if(!window.GROWTH?.weekPlanCurrent?.(sheet.weekCheck,findTask(id))){render();toast('План цели изменился. Проверь задачу.');return;}
     }
     if(v==='carryReview'){
