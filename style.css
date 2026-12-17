@@ -1378,3 +1378,8 @@ select.fld:not([multiple]):not([size]){
 #budget-preview{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 #budget-preview:empty{display:none}
 #budget-preview .btn2{white-space:normal;min-height:44px;padding-block:8px}
+
+.next-toggle{min-height:44px;scroll-margin-top:72px}
+.next-options{overflow-wrap:anywhere}
+.next-option{display:block;width:100%;text-align:left;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.next-option span{display:block;font-size:var(--text-label);color:var(--muted);margin-top:4px}
