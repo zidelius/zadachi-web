@@ -739,6 +739,51 @@
     if(g.status==='active'||!unfinishedEntry(g.id))return '';
     return '<p class="growth-note">Занятие не записано. Верни цель в работу до перезагрузки, чтобы продолжить черновик.</p>';
   }
+  // Update only direct task links. Never submit the rest of a possibly stale goal editor.
+  async function linkInbox(goal,items,source,restore){
+    var user=G.user,epoch=G.epoch,token={},id=goal.id,undo=Array.isArray(restore);
+    if(!G.ok||G.saving||!sameGrowthUser(goal.owner)||goal.status!=='active')return false;
+    var before=(goal.link_task_ids||[]).slice(),ids=items.map(function(t){return t.id;});
+    var after=undo?restore:before.concat(ids);
+    if(!ids.length||after.length>20||new Set(after).size!==after.length)return false;
+    G.saving=token;
+    try{
+      if(!undo){
+        var rows=await q(sb.from('tasks').select('id,owner,title,action_revision,done,archived_at,status,assignee,list_id,due_date')
+          .eq('owner',user).in('id',ids));
+        if(!sameGrowthUser(user,epoch)||X.UI.sheet!==source)return false;
+        if(!items.every(function(t){return rows.some(function(r){
+          return r.id===t.id&&r.title===t.title&&r.owner===user&&!r.done&&!r.archived_at&&!r.assignee&&!r.list_id&&!r.due_date&&
+            !['pending','declined','archived'].includes(r.status)&&(r.action_revision||null)===(t.action_revision||null);
+        });})){
+          X.toast('Состав входящих изменился. Обнови задачи перед привязкой.');return false;
+        }
+      }
+      var request=sb.from('growth_goals').update({link_task_ids:after}).eq('id',id).eq('owner',user)
+        .eq('status','active').eq('link_task_ids','{'+before.join(',')+'}');
+      if(goal.updated_at)request=request.eq('updated_at',goal.updated_at);
+      var saved=await q(request.select().maybeSingle());
+      if(!sameGrowthUser(user,epoch))return false;
+      if(!saved||saved.owner!==user||saved.id!==id||JSON.stringify(saved.link_task_ids)!==JSON.stringify(after)){
+        await refreshAfterWrite(user,epoch);
+        if(sameGrowthUser(user,epoch))X.toast('Цель изменилась. Проверь связи заново.');
+        return false;
+      }
+      G.goals=G.goals.map(function(g){return g.id===id?saved:g;});
+      X.toast(undo?'Новые связи отменены':'Связано с целью «'+saved.title+'»: '+ids.length,undo?null:function(){
+        if(sameGrowthUser(user,epoch))return linkInbox(saved,items,null,before);
+      });
+      return true;
+    }catch(error){
+      if(!sameGrowthUser(user,epoch))return false;
+      await refreshAfterWrite(user,epoch);
+      if(!sameGrowthUser(user,epoch))return false;
+      var actual=G.ok&&G.goals.find(function(g){return g.id===id;});
+      var confirmed=!!actual&&JSON.stringify(actual.link_task_ids)===JSON.stringify(after);
+      X.toast(confirmed?'Связи подтверждены после проверки.':'Не удалось подтвердить связи. Проверь цель перед повтором.');
+      return confirmed;
+    }finally{if(G.saving===token){G.saving=false;X.render();}}
+  }
   async function changeGoalState(goal,next,undo){
     if(G.saving||!G.ok||!sameGrowthUser(goal.owner)||!Object.hasOwn(STATUS,next)||goal.status===next)return;
     var user=currentUser(),epoch=G.epoch,token={},id=goal.id;
@@ -2504,7 +2549,7 @@
       readGoalPending(user,epoch).then(function(p){if(sameGrowthUser(user,epoch)&&old!==p?.id)X.render();}).catch(function(){});
     }
   });
-  window.GROWTH={todayPractice:todayPractice,refreshCheckinActions:refreshCheckinActions,leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
+  window.GROWTH={linkInbox:linkInbox,todayPractice:todayPractice,refreshCheckinActions:refreshCheckinActions,leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
     data:function(){return G.user===X.ME?{goals:G.goals.slice(),sessions:G.sessions.slice(),checkins:G.checkins.slice(),ok:G.ok,error:G.error}:{goals:[],sessions:[],checkins:[],ok:false,error:''};},
     helpers:{realDay:realDay,validateGoal:validateGoal,reviewData:reviewData,nextStep:nextStep}};
   if(X.ME&&X.D.profiles.length)load().then(X.render);

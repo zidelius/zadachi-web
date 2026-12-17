@@ -1620,7 +1620,7 @@ function calendarStepSearch(state,plan){
     return x.deadline_date?deadlineMatches(row,q,state.dates):DAYPLAN.match(row,q);
   };
 }
-function taskRow(t,g,matches){
+function taskRow(t,g,matches,inboxLinks){
   var today=T(),over=t.deadline_date&&!t.done&&t.deadline_date<today;
   var oldPlan=t.due_date&&t.due_date<today;
   var m=[];
@@ -1630,6 +1630,7 @@ function taskRow(t,g,matches){
   if(t.deadline_date)m.push('<span class="'+(over?'over':'')+'">'+(over?'Срок прошёл: ':'Срок: ')+deadlineDate(t.deadline_date)+'</span>');
   if(t.estimate_min)m.push('<span>'+t.estimate_min+' мин</span>');
   if(DAYPLAN.priority(t))m.push('<span>'+['','Важно','Очень важно','Срочно'][DAYPLAN.priority(t)]+'</span>');
+  if(inboxLinks?.length)m.push('<span>Цель: '+esc(inboxLinks[0])+(inboxLinks.length>1?' · ещё '+(inboxLinks.length-1):'')+'</span>');
   var l=listOf(t);if(l&&UI.filter==='all')m.push('<span><i class="dot" style="--c:'+esc(l.color)+'"></i>'+esc(l.name)+'</span>');
   if(t.subs&&t.subs.length)m.push('<span>'+I('list')+t.subs.filter(function(s){return s.done;}).length+'/'+t.subs.length+'</span>');
   if(t.recur!=='none')m.push('<span>'+I('repeat')+esc(recurText(t))+'</span>');
@@ -2695,6 +2696,74 @@ function taskResults(fl){
   if(fl){out+='<div class="hint"><button class="link" data-a="listEdit" data-id="'+fl.id+'">Настроить список</button>'+(fl.hidden?' · скрытый список: его задачи не видны во «Все»':'')+'</div>';}
   return out;
 }
+function inboxGoals(){
+  var data=window.GROWTH?.data();
+  return data?.ok&&GROWTH.linkInbox?data.goals.filter(function(g){return g.owner===ME&&g.status==='active';}):[];
+}
+function inboxCandidate(t){
+  return t&&t.owner===ME&&!t.done&&!t.archived_at&&!t.due_date&&!t.assignee&&!t.list_id&&
+    !['pending','declined','archived'].includes(t.status)&&!hiddenTask(t);
+}
+function inboxGoalCurrent(s){
+  if(!s||s.type!=='inbox-goal'||s.epoch!==sessionEpoch||UI.view!=='inbox'||s.day!==T()||UI.inboxQuery.trim()!==s.query)return false;
+  var g=inboxGoals().find(function(goal){return goal.id===s.goal.id;});
+  return !!g&&g.title===s.goal.title&&g.updated_at===s.goal.updated_at&&sameValue(g.link_task_ids||[],s.goal.link_task_ids);
+}
+function inboxGoalBody(s){
+  var goals=inboxGoals();
+  if(!inboxGoalCurrent(s))return '<p role="status">Цель или подборка изменилась. Открой выбор заново.</p>';
+  var linked=new Set(s.goal.link_task_ids),room=20-linked.size;
+  var heading=goals.length>1?'<label><span class="gl">Цель</span><select id="inbox-goal" class="fld"'+(s.busy?' disabled':'')+'>'+
+    goals.map(function(g){return '<option value="'+esc(g.id)+'"'+(s.goal.id===g.id?' selected':'')+'>'+esc(g.title)+'</option>';}).join('')+'</select></label>':
+    '<p class="day-next"><b>'+esc(s.goal.title)+'</b></p>';
+  var available=s.items.filter(function(t){return !linked.has(t.id);}),count=s.items.length-available.length;
+  var visible=available.slice(0,s.limit),left=available.length-visible.length;
+  s.visible=visible.map(function(t){return t.id;});
+  var all=visible.every(function(t){return s.keys.has(t.id);});
+  return heading+'<p class="gh">Дела останутся во входящих. Даты и сроки не изменятся.'+
+    (s.query?' Поиск: «'+esc(s.query)+'».':'')+(count?' Уже связаны: '+count+'.':'')+'</p>'+
+    (!room?'<p role="status">У цели уже 20 прямых связей с задачами. Их можно изменить в карточке цели.</p>':
+    !available.length?'<p role="status">Все эти дела уже связаны с целью.</p>':
+    '<div class="review-patterns"><span role="status">Выбрано: '+s.keys.size+' · можно добавить до '+room+'</span>'+
+    (visible.length>1&&visible.length<=room?'<button class="link" data-a="inboxGoalAll"'+(s.busy?' disabled':'')+'>'+(all?'Снять выбор':'Выбрать показанные · '+visible.length)+'</button>':'')+
+    visible.map(function(t){
+      var on=s.keys.has(t.id);
+      return '<button class="btn2" data-a="inboxGoalToggle" data-id="'+esc(t.id)+'" aria-pressed="'+on+'"'+(s.busy||!on&&s.keys.size>=room?' disabled':'')+'>'+
+        (on?'✓ Выбрано · ':'')+esc(t.title)+(t.deadline_date?'<br>Срок: '+esc(dayWord(t.deadline_date)):'')+'</button>';
+    }).join('')+(left?'<button class="link" data-a="inboxGoalMore">Ещё '+Math.min(left,10)+' из '+left+'</button>':'')+'</div>');
+}
+function pickInboxGoal(s,g){
+  s.goal={id:g.id,title:g.title,owner:g.owner,status:g.status,updated_at:g.updated_at,link_task_ids:(g.link_task_ids||[]).slice()};
+  s.keys=new Set();s.limit=10;
+}
+function inboxGoalAction(v,id,el){
+  var s=UI.sheet;
+  if(!el?.isConnected||!el.closest('#sheet')||!inboxGoalCurrent(s)||s.busy)return;
+  var room=20-s.goal.link_task_ids.length,focus=id;
+  if(el.dataset.a==='inboxGoalMore'){focus=null;s.limit+=10;}
+  else if(el.dataset.a==='inboxGoalAll'){
+    if(s.visible.length>room)return;
+    s.keys=s.visible.every(function(k){return s.keys.has(k);})?new Set():new Set(s.visible);
+  }else if(s.visible.includes(id)){
+    if(s.keys.has(id))s.keys.delete(id);else if(s.keys.size<room)s.keys.add(id);
+  }
+  var prior=s.visible.length;renderSheet();
+  var buttons=Array.from(document.querySelectorAll('#sheet [data-a="inboxGoalToggle"]'));
+  var target=focus?buttons.find(function(b){return b.dataset.id===focus;}):buttons[prior]||document.querySelector('#sheet [data-a="inboxGoalAll"]');
+  target?.focus({preventScroll:true});
+}
+async function saveInboxGoal(){
+  var s=UI.sheet;if(!inboxGoalCurrent(s)||s.busy||!s.keys.size||staleDayAction())return;
+  var chosen=s.items.filter(function(t){return s.keys.has(t.id);});
+  if(!chosen.every(function(t){
+    var now=findTask(t.id);
+    return inboxCandidate(now)&&now.title===t.title&&now.action_revision===t.action_revision;
+  })){toast('Дело изменилось. Открой подборку заново.');return;}
+  s.busy=true;renderSheet();
+  try{
+    if(await GROWTH.linkInbox(s.goal,chosen,s)&&UI.sheet===s)closeSheet();
+  }finally{s.busy=false;if(UI.sheet===s)renderSheet();}
+}
 function inboxResults(personal){
   var today=T(),query=UI.inboxQuery.trim(),h='',scope=PlanBudget.inboxList;
   if(!scope||scope.day!==today||scope.owner!==ME||scope.query!==query){
@@ -2710,9 +2779,15 @@ function inboxResults(personal){
   scope.items=rows;
   h=taskReview(rows,today,scope);
   if(scope.review)return h;
+  var goals=inboxGoals(),links=new Map();
+  goals.forEach(function(g){(g.link_task_ids||[]).forEach(function(id){
+    if(!links.has(id))links.set(id,[]);
+    links.get(id).push(g.title);
+  });});
+  if(goals.length&&rows.some(inboxCandidate))h+='<button type="button" class="link" data-a="inboxGoalOpen">Связать с целью</button>';
   var visible=rows.slice(0,UI.inboxLimit),more=rows.length-visible.length;
   if(query||more)h+='<p class="gh" role="status">Показано '+visible.length+' из '+rows.length+'</p>';
-  visible.forEach(function(t){h+='<div class="inbox-task">'+taskRow(t,'nodate',searchFor(query))+'<button class="btn2" data-a="moveOpen" data-id="'+esc(t.id)+'">Запланировать</button></div>';});
+  visible.forEach(function(t){h+='<div class="inbox-task">'+taskRow(t,'nodate',searchFor(query),links.get(t.id))+'<button class="btn2" data-a="moveOpen" data-id="'+esc(t.id)+'">Запланировать</button></div>';});
   if(more)h+='<button type="button" class="btn2" data-a="inboxMore">Ещё '+Math.min(more,20)+'</button>';
   return h;
 }
@@ -5298,6 +5373,11 @@ function renderSheet(first){
     foot='<button class="btn2" data-a="restorePreview" data-id="'+esc(archived.id)+'">Вернуть из архива</button>';
   }
   else if(s.type==='task'){var t=findTask(s.id);if(!t){UI.sheet=null;return renderSheet();}title=detailHeadTitle(t);body=taskDetail(t);foot=taskActions(t);}
+  else if(s.type==='inbox-goal'){
+    title='Связать с целью';body=inboxGoalBody(s);
+    foot='<button class="btn2" data-a="close">Отмена</button><button class="btn" data-a="inboxGoalSave"'+
+      (s.busy||!s.keys.size||!inboxGoalCurrent(s)?' disabled':'')+'>Связать · '+s.keys.size+'</button>';
+  }
   else if(s.type==='quick-list'){
     title=s.edit?'Изменить строку':'Проверить список';body=quickListBody(s);
     foot=s.edit?'<button class="btn2" data-a="close">Отмена</button><button class="btn" data-a="quickRowApply"'+(s.busy?' disabled':'')+'>Применить</button>':
@@ -5352,6 +5432,12 @@ function detailHeadTitle(t){return t.done?'Выполнено':t.status==='pendi
 function bindSheet(){
   var root=document.getElementById('sheet'),s=UI.sheet;
   if(root.querySelector('#list-q'))bindSearch('list-q','query','list-results',function(){return listResults(s);},listPickerState(s));
+  var inboxGoal=root.querySelector('#inbox-goal');
+  if(inboxGoal)inboxGoal.addEventListener('change',function(){
+    if(!inboxGoal.isConnected||s.busy||s!==UI.sheet)return;
+    var g=inboxGoals().find(function(goal){return goal.id===inboxGoal.value;});
+    if(g){pickInboxGoal(s,g);renderSheet(true);}
+  });
   var listLine=root.querySelector('#list-line');
   if(listLine)listLine.addEventListener('input',function(){if(listLine.isConnected&&s.edit&&!s.busy)s.edit.text=listLine.value;});
   var parts=root.querySelector('#sub-parts');
@@ -6290,6 +6376,17 @@ var A={
   },
   retryQuickList:retryQuickList,
   quickRowEdit:listRowAction,quickRowSkip:listRowAction,quickRowApply:applyListLine,
+  inboxGoalOpen:function(v,id,el){
+    var scope=PlanBudget.inboxList,goals=inboxGoals();
+    if(!el?.isConnected||!el.closest('#inbox-results')||!goals.length||UI.sheet||!scope||scope.review||staleDayAction())return;
+    var items=scope.items.filter(inboxCandidate).map(function(t){
+      return {id:t.id,title:t.title,deadline_date:t.deadline_date,action_revision:t.action_revision};
+    });
+    if(!items.length)return;
+    var s=UI.sheet={type:'inbox-goal',items:items,day:T(),epoch:sessionEpoch,query:scope.query};
+    pickInboxGoal(s,goals[0]);renderSheet(true);
+  },
+  inboxGoalToggle:inboxGoalAction,inboxGoalAll:inboxGoalAction,inboxGoalMore:inboxGoalAction,inboxGoalSave:saveInboxGoal,
   quickList:openQuickList,
   quickListSave:saveQuickList,
   quickJoin:function(){
