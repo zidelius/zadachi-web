@@ -1,7 +1,7 @@
 /* Настройка недельного эксперимента на одном экране, без вызова ИИ. */
 (function(){
   'use strict';
-  var X=window.__app,A=X.A,E=X.esc,owner=null,draft=null,open=false,saving=false,error='';
+  var X=window.__app,A=X.A,E=X.esc,owner=null,draft=null,savedRaw=null,open=false,saving=false,error='';
   var presets={
     effectiveness:['Фокус','Уделить главному делу хотя бы четыре коротких подхода за неделю','5 минут поработать над главным делом','после открытия списка задач'],
     skills:['Навык','За неделю записать один пробный припев','2 минуты распевки','после завтрака'],
@@ -21,26 +21,64 @@
   function key(){return'zd-cycle-start-v1-'+owner;}
   function sync(){
     if(owner===X.ME&&draft)return;
-    owner=X.ME;draft=blank();open=false;saving=false;error='';
+    owner=X.ME;draft=blank();savedRaw=null;open=false;saving=false;error='';
     if(!owner)return;
     try{
-      var d=JSON.parse(localStorage.getItem(key())||'null');
+      var raw=localStorage.getItem(key()),d=JSON.parse(raw||'null');
       if(d&&presets[d.domain]&&['goal','habit','cue'].every(function(k){return typeof d[k]==='string';})){
-        draft=Object.assign(blank(),d);open=!!draft.pending;
+        savedRaw=raw;draft=Object.assign(blank(),d);open=!!draft.pending;
       }
     }catch(e){}
   }
-  function persist(){if(owner)try{localStorage.setItem(key(),JSON.stringify(draft));}catch(e){}}
+  function sameDraft(){
+    try{return localStorage.getItem(key())===savedRaw;}catch(e){return false;}
+  }
+  function persist(){
+    if(!owner||!sameDraft())return false;
+    try{var next=JSON.stringify(draft);localStorage.setItem(key(),next);savedRaw=next;return true;}catch(e){return false;}
+  }
   function focus(id){var el=document.getElementById(id);if(el)el.focus();}
   function oneLine(s){return String(s||'').trim().replace(/\s+/g,' ');}
   function normal(s){return oneLine(s).toLowerCase().replace(/ё/g,'е');}
   function label(id,text,max,value,ph,required,disabled){
     return '<label for="'+id+'"><span>'+text+'</span>'+FORMUI.line('id="'+id+'" class="fld" name="'+id+'" maxlength="'+max+'" placeholder="'+E(ph)+'"'+(required?' required':'')+disabled,value)+'</label>';
   }
-  function launch(g){return '<button class="'+(g?'btn2':'btn')+'" id="cycle-start-open" type="button" data-a="cycleStartOpen">'+(g?'Создать новый цикл':'Настроить неделю без ИИ')+'</button>';}
+  function localPanel(){
+    var p=draft.pending,valid=/^20\d\d-\d\d-\d\d$/.test(p.started),until=valid?X.addDays(p.started,6):'';
+    var active=valid&&p.started<=X.T()&&X.T()<=until;
+    return '<form class="cycle-starter" id="cycle-start" aria-labelledby="cycle-start-title">'+
+      '<div class="cycle-starter-head"><h2 id="cycle-start-title" tabindex="-1">Цель и привычка сохранены</h2>'+
+      '<button type="button" class="btn2" data-a="cycleStartClose">Свернуть</button></div>'+
+      '<p><b>'+E(draft.goal)+'</b></p><p>'+E(draft.cue)+' → '+E(draft.habit)+'</p>'+
+      (draft.minimum?'<p>На трудный день: '+E(draft.minimum)+'</p>':'')+
+      '<p class="muted">'+(active?'Недельная проверка на этом устройстве: '+E(X.fmtDM(p.started))+' — '+E(X.fmtDM(until))+'. Повтор не создаст новую цель или привычку.':'Исходная неделя недоступна. Начать новую проверку можно в карточке цикла.')+'</p>'+
+      (error?'<p role="alert" class="err">'+E(error)+'</p>':'')+
+      '<div class="cycle-actions">'+(active?'<button class="btn" type="submit">Повторить только проверку</button>':'')+
+      '<button type="button" class="btn2" data-a="cycleStartCancel">Оставить как есть</button></div></form>';
+  }
+  function finishLocal(P,G){
+    var g=G.data().goals.find(function(row){return row.id===P.goalId&&row.owner===owner&&row.status==='active';});
+    if(!g||!(g.link_habit_ids||[]).includes(P.habitId))throw Error('Не удалось подтвердить связь с целью. Обнови данные и проверь её в «Целях».');
+    var habit=X.D.habits.find(function(h){return h.id===P.habitId&&h.owner===owner&&!h.paused&&!h.finished;});
+    var days=rhythms[draft.rhythm]?.[1];
+    var expectedName=P.format===2?oneLine(draft.habit):oneLine(draft.habit)+' · '+oneLine(draft.cue);
+    if(!habit||normal(habit.name)!==normal(expectedName)||!days||(habit.days||[]).slice().sort().join(',')!==days.join(',')||X.tgt(habit)!==1)
+      throw Error('Привычка или расписание изменились. Проверь их перед запуском.');
+    if(!window.MIND?.startWeek)throw Error('Обнови страницу, чтобы записать проверку.');
+    MIND.startWeek(g.id,{cue:oneLine(draft.cue),action:oneLine(draft.habit),minimum:oneLine(draft.minimum),
+      expected:draft.expected===''?null:Number(draft.expected),days:days.slice(),habit:P.habitId},P.started);
+    window.CYCLE.selectGoal(g.id);
+  }
+  function finishStart(review,ready){
+    draft=blank();open=false;
+    if(!persist()){X.toast('Данные сохранены, но черновик не закрылся на устройстве. После обновления проверь его.');return;}
+    X.toast(ready?'Цикл начат. Обзор — '+X.fmtDM(review)+'.':'Цикл сохранён. Обнови список целей, чтобы увидеть его.');
+  }
+  function launch(g){return '<button class="'+(g?'btn2':'btn')+'" id="cycle-start-open" type="button" data-a="cycleStartOpen">'+(draft?.pending?'Продолжить сохранение':g?'Создать новый цикл':'Настроить неделю без ИИ')+'</button>';}
   function starter(g){
     sync();
     if(!open)return g?'<div class="cycle-start-closed">'+launch(g)+'</div>':'';
+    if(draft.pending?.localOnly)return localPanel();
     var pinned=window.GROWTH?.pinnedAreas?.()||[];
     var keys=Object.keys(presets).sort(function(a,b){return Number(pinned.includes(presets[b][0]))-Number(pinned.includes(presets[a][0]));});
     var lock=saving||draft.pending,dis=lock?' disabled':'',note=draft.pending?(draft.pending.habitId?'Привычка сохранена. Повтор завершит связь с целью без дубля.':'Сохранение уже началось. Повтор использует тот же черновик.'):'Будут созданы цель на неделю и связанная привычка. Время напоминания можно оставить пустым.';
@@ -61,7 +99,15 @@
   async function save(){
     sync();if(saving||!X.ME)return;
     var user=X.ME,D=draft,P=D.pending,G=window.GROWTH,goal=oneLine(D.goal),habit=oneLine(D.habit),cue=oneLine(D.cue);
+    if(!sameDraft()){error='Черновик изменился или недоступен. Обнови страницу перед повтором.';X.render();return;}
     if(!G||!G.data().ok){error='Цели сейчас недоступны. Обнови данные и попробуй снова.';X.render();return;}
+    if(P&&cue&&P.habitId&&G.data().goals.some(function(g){return g.id===P.goalId&&g.owner===user&&g.link_habit_ids?.includes(P.habitId);}))P.localOnly=true;
+    if(P?.localOnly){
+      error='';
+      try{finishLocal(P,G);finishStart(X.addDays(P.started,7),true);}
+      catch(e){error=e.message||'Не удалось записать проверку на устройстве.';}
+      X.render();focus(error?'cycle-start-title':'cycle-next-title');return;
+    }
     var domain=presets[D.domain]?.[4]||D.domain,lifeArea=presets[D.domain]?.[4]||['body','care','calm'].includes(D.domain)?presets[D.domain][0]:null;
     var rhythm=rhythms[D.rhythm],remind=D.remind,min=oneLine(D.minimum),expected=D.expected===''?null:Number(D.expected);
     if(!rhythm||typeof remind!=='string'||(remind&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(remind))){error='Проверь дни и время напоминания.';X.render();return;}
@@ -74,7 +120,8 @@
         // В существующую цель мастер не дописывает ничего без явного выбора.
         var match=G.data().goals.find(function(g){return g.status!=='archived'&&g.domain===domain&&normal(g.title)===normal(goal);});
         if(match)throw new Error('Такая цель уже есть. Открой её в разделе «Цели» или уточни формулировку.');
-        P=D.pending={goalId:crypto.randomUUID(),habitId:null,entryId:crypto.randomUUID(),started:X.T(),format:2};persist();
+        P=D.pending={goalId:crypto.randomUUID(),habitId:null,entryId:crypto.randomUUID(),started:X.T(),format:2};
+        if(!persist()){D.pending=null;throw Error('Не удалось сохранить черновик на устройстве. Цель и привычка не создавались.');}
       }
       if(!P.habitId){
         var item={t:'habit',d:{name:cue&&P.format!==2?habit+' · '+cue:habit,days:rhythm[1].slice(),times:remind?[remind]:[],target:1},_idsOwner:user,_ids:{habit:P.entryId}};
@@ -100,13 +147,14 @@
       var result=await G.addGoalProposal({_growth_id:P.goalId,title:goal,domain:domain,metric:'manual',target_value:1,unit:'итог',
         target_date:review,note:description,link_habit_ids:[P.habitId],link_task_ids:[]},{startedOn:P.started,lifeArea:lifeArea,aspiration:oneLine(D.aspiration)});
       localOwner(user);
-      if(!result.row||result.row.status!=='active'||!(result.row.link_habit_ids||[]).includes(P.habitId)){
+      if(!result.row||result.row.id!==P.goalId||result.row.status!=='active'||!(result.row.link_habit_ids||[]).includes(P.habitId)){
         throw new Error('Такая цель была создана отдельно. Привычка сохранена: свяжи её в карточке цели.');
       }
-      window.CYCLE.selectGoal(result.row.id);
-      if(window.MIND&&cue&&P.started===X.T())MIND.seed(result.row,{cue:cue,action:habit,minimum:min,expected:expected,days:rhythm[1].slice(),habit:P.habitId});
-      draft=blank();persist();open=false;
-      X.toast(G.data().ok?'Цикл начат. Обзор — '+X.fmtDM(review)+'.':'Цикл сохранён. Обнови список целей, чтобы увидеть его.');
+      if(cue){
+        P.localOnly=true;persist();
+        finishLocal(P,G);
+      }else window.CYCLE.selectGoal(result.row.id);
+      finishStart(review,G.data().ok);
     }catch(e){if(X.ME===user)error=e.message||'Не удалось сохранить план.';}
     finally{if(X.ME===user){saving=false;X.render();if(X.UI.view==='cycle')focus(error?'cycle-start-title':'cycle-next-title');}}
   }
@@ -114,6 +162,13 @@
   A.cycleStartClose=function(){sync();if(saving)return;open=false;X.render();focus('cycle-start-open');};
   A.cycleStartCancel=function(){
     sync();if(saving||!draft.pending)return;
+    if(draft.pending.localOnly){
+      if(!confirm('Закрыть черновик? Цель, привычка и существующие отметки останутся.'))return;
+      var current=draft;draft=blank();
+      if(!persist()){draft=current;error='Не удалось закрыть черновик на устройстве.';}
+      else{open=false;error='';X.toast('Цель и привычка сохранены.');}
+      X.render();focus(open?'cycle-start-title':'cycle-next-title');return;
+    }
     if(!confirm('Отказаться от черновика? Уже сохранённые записи останутся.'))return;
     draft.pending=null;error='';persist();X.render();focus('cycle-start-title');
   };
