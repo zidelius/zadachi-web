@@ -89,6 +89,12 @@ button.link{display:inline-flex;align-items:center;justify-content:center;min-he
 .dot{width:9px;height:9px;border-radius:50%;background:var(--c,#8C8A84);flex-shrink:0;display:inline-block}
 
 /* привычки */
+.habit-tools{display:flex;align-items:center;margin-top:16px;gap:8px}
+.habit-tools .search{margin:0;min-width:0;flex:1;gap:6px;padding:0 8px}
+.habit-tools .btn2{flex:none;min-height:var(--target);padding-inline:10px}
+.habit-tools .search:has(textarea:not(:placeholder-shown))>.i{display:none}
+#today-habit-results .habits{padding-top:10px}
+#today-habit-results .hint{overflow-wrap:anywhere}
 .habits{display:flex;gap:6px;overflow-x:auto;padding:18px 2px 2px;scrollbar-width:none}
 .habits::-webkit-scrollbar{display:none}
 .hab{width:74px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:6px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
