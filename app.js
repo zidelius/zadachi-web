@@ -352,7 +352,8 @@ function watchDayBoundary(){
   if(!appReady()||document.hidden)return;
   refreshVisibleDay();
   var plan=document.querySelector('.day-plan'),change=plan?.dataset.nextTime,clock=nowHM();
-  if(change&&change<=clock||plan?.dataset.windowClock&&clock<plan.dataset.windowClock)render();
+  var choices=document.querySelector('.next-options');
+  if(choices&&choices.dataset.clock!==clock||change&&change<=clock||plan?.dataset.windowClock&&clock<plan.dataset.windowClock)render();
   else if(plan?.dataset.windowClock){
     var slot=currentWindow(T(),clock);
     if(!slot?.until)render();
@@ -2536,7 +2537,30 @@ function deadlineSection(p,today,calendar){
   return title+'<div class="search">'+I('search')+FORMUI.line('id="deadlines-q" role="searchbox" placeholder="Текст, дата или без плана" aria-label="Поиск по срокам вне плана"',list.query)+
     clearSearchButton('deadlines-q',list.query)+'</div><div id="deadlines-results">'+deadlineRows(list)+'</div>';
 }
+function nextOptions(list){
+  var choice=list.choice,p=list.plan,query=choice.query.trim(),match=taskSearch(query),clock=nowHM();
+  var ready=list.items.filter(function(t){return selectableNext(t,list.day,clock);});
+  var hits=ready.filter(function(t){return !query||match(t);});
+  if(p.budget==null)choice.fit=false;
+  var options=choice.fit?hits.filter(function(t){var n=DAYPLAN.actionMinutes(t);return n!=null&&n<=p.budget;}):hits;
+  var left=options.length-choice.limit;
+  var info=[p.upcoming?'Дальше в '+p.upcoming.due_time.slice(0,5)+' · '+p.upcoming.title:''];
+  var due=list.items.filter(function(t){return t.deadline_date&&t.deadline_date<=list.day;});
+  if(due.length)info.push('Срок сегодня или прошёл: '+due.length+' · '+due[0].title);
+  return '<div class="next-options" data-clock="'+clock+'">'+info.filter(Boolean).map(function(s){return '<p class="gh">'+esc(s)+'</p>';}).join('')+
+    (p.budget!=null?'<div class="step-picker"><button type="button" data-a="nextFit" aria-pressed="'+choice.fit+'">По оценке до '+p.budget+' мин</button></div>':'')+
+    '<p role="status" class="gh">'+(options.length?'Можно начать: '+options.length:choice.fit?'Нет подходящих оценок. Сними фильтр времени.':'Нет подходящих дел на сейчас.')+'</p>'+
+    options.slice(0,choice.limit).map(function(t){
+      var step=DAYPLAN.firstIncomplete(t),n=DAYPLAN.actionMinutes(t);
+      var facts=[p.next?.id===t.id?'Сейчас в фокусе':'',t.due_time?.slice(0,5),t.deadline_date?'Срок: '+deadlineDate(t.deadline_date):'',
+        n?(DAYPLAN.stepMinutes(step)?'Шаг: ':step?'Вся задача: ':'')+n+' мин':'Без оценки',
+        ['','Важно','Очень важно','Срочно'][DAYPLAN.priority(t)],listOf(t)?.name];
+      return '<button type="button" class="next-option" data-a="chooseNext" data-v="pick" data-day="'+list.day+'" data-id="'+esc(t.id)+'" data-rev="'+esc(t.action_revision||'')+'" data-fit="'+(choice.fit?p.budget:'')+'">'+
+        '<b>'+esc(step?step.t:t.title)+'</b>'+(step?' · '+esc(t.title):'')+'<span>'+esc(facts.filter(Boolean).join(' · '))+'</span></button>';
+    }).join('')+(left>0?'<button type="button" class="btn2" data-a="nextMore">Ещё '+Math.min(left,12)+'</button>':'')+'</div>';
+}
 function plannedRows(list){
+  if(list.choice)return nextOptions(list);
   var query=list.query.trim(),matches=[],timed=[],matchesQuery=taskSearch(query),clock=nowHM();
   function due(t){return t.deadline_date&&t.deadline_date<=list.day;}
   list.items.forEach(function(t){
@@ -2610,9 +2634,14 @@ function planSection(p,today){
   if(!list||list.day!==today)list=state.plannedList={day:today,limit:12,query:''};
   list.items=p.planned;
   list.key=new Set([p.next,p.upcoming,p.laterDeadline,p.alsoDue,p.alsoNow,p.overlap?.first,p.overlap?.second].filter(Boolean).map(function(t){return t.id;}));
-  var search=p.planned.length>8||list.query?'<div class="search">'+I('search')+
-    FORMUI.line('id="planned-q" role="searchbox" placeholder="Текст, время, срок завтра" aria-label="Поиск в плане на сегодня"',list.query)+clearSearchButton('planned-q',list.query)+'</div>':'';
-  return sec('План на сегодня',String(p.planned.length))+search+'<div id="planned-results">'+plannedRows(list)+'</div>';
+  list.plan=p;
+  var clock=nowHM(),canPick=DAYPLAN.manualChoice&&p.capacity!==0&&p.planned.some(function(t){return t.id!==p.next?.id&&selectableNext(t,today,clock);});
+  if(!canPick)list.choice=null;
+  var toggle=canPick?'<button type="button" class="link next-toggle" data-a="nextToggle" aria-expanded="'+!!list.choice+'">'+(list.choice?'Вернуться к списку':'Выбрать следующее дело')+'</button>':'';
+  var query=(list.choice||list).query;
+  var search=p.planned.length>8||query||list.choice?'<div class="search">'+I('search')+
+    FORMUI.line('id="planned-q" role="searchbox" placeholder="Текст, время, срок завтра" aria-label="Поиск в плане на сегодня"',query)+clearSearchButton('planned-q',query)+'</div>':'';
+  return sec('План на сегодня',String(p.planned.length))+toggle+search+'<div id="planned-results">'+plannedRows(list)+'</div>';
 }
 function shortPlanAvailable(){
   var p=DAYPLAN.build(myTasks().filter(function(t){return !hiddenTask(t);}),T(),dayLimits(),[],5,[],nowHM());
@@ -4372,7 +4401,7 @@ function bindMain(){
   }
   if(document.getElementById('planned-q')){
     var planned=dayFoldState().plannedList;
-    bindSearch('planned-q','query','planned-results',function(){return plannedRows(planned);},planned);
+    bindSearch('planned-q','query','planned-results',function(){return plannedRows(planned);},planned.choice||planned);
   }
   var estimates=document.querySelector('#app .day-estimates');
   if(estimates)estimates._state=UI.view==='calendar'?PlanBudget.calendarEstimates:PlanBudget.estimates;
@@ -6652,15 +6681,48 @@ var A={
     if(!el?.isConnected||!state||state.day!==T())return;
     state.skipped.add(id);refreshReview(scope,false);
   },
+  nextToggle:function(v,id,el){
+    if(!el?.isConnected||UI.sheet||staleDayAction())return;
+    var list=dayFoldState().plannedList;
+    if(!list||list.day!==T())return;
+    list.choice=list.choice?null:{query:list.query,fit:false,limit:12};
+    render();
+    var target=document.querySelector('[data-a="nextToggle"]');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'start'});
+  },
+  nextFit:function(v,id,el){
+    if(!el?.isConnected||UI.sheet||staleDayAction())return;
+    var choice=dayFoldState().plannedList?.choice;
+    if(!choice)return;
+    choice.fit=!choice.fit;choice.limit=12;render();
+    document.querySelector('[data-a="nextFit"]')?.focus({preventScroll:true});
+  },
+  nextMore:function(v,id,el){
+    if(!el?.isConnected||UI.sheet||staleDayAction())return;
+    var choice=dayFoldState().plannedList?.choice;
+    if(!choice)return;
+    var start=choice.limit;choice.limit+=12;render();
+    var target=document.querySelectorAll('.next-option')[start];
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  },
   chooseNext:function(v,id,el,event){
     if(!el?.isConnected||el.dataset.day!==T()||event?.detail>1||staleDayAction())return;
     var current=todayNextId(T(),nowHM()),t=findTask(id),limits=dayLimits();
+    var list=el.hasAttribute('data-fit')?dayFoldState().plannedList:null;
+    if(el.hasAttribute('data-fit')){
+      if(UI.sheet||!list?.choice||list.day!==T())return;
+      var p=todaySnapshot().p,n=t&&DAYPLAN.actionMinutes(t);
+      if(!p.planned.includes(t)||list.choice.fit&&(n==null||p.budget==null||n>p.budget||String(p.budget)!==el.dataset.fit)){
+        render();toast('Доступное время или план изменились. Проверь выбор.');return;
+      }
+    }
     if(v==='clear'){
       if(current!==id)return;
     }else if(v!=='pick'||!selectableNext(t,T(),nowHM())||el.dataset.rev!==(t.action_revision||'')||
        limits&&+limits.available===+limits.rest){
       render();toast('План изменился. Проверь задачу.');return;
     }
+    if(list)list.choice=null;
     chooseTodayNext(v==='pick'?id:null);
     if(UI.sheet?.type==='task')UI.sheet=null;
     if(UI.view!=='tasks'||UI.filter!=='all'||UI.tasksMode!=='today')A.go('tasks');
