@@ -3856,7 +3856,7 @@ function taskDetail(t){
   var h='<div style="display:flex;gap:12px;align-items:flex-start"><button class="chk'+(t.done?' on':'')+'" data-a="chk" data-id="'+t.id+'" aria-label="Выполнено"><span>'+(t.done?I('check'):'')+'</span></button><div style="font-size:21px;font-weight:600;line-height:1.3">'+esc(t.title)+'</div></div>';
   var hf='<div class="fields">'+rows.map(function(r){return '<div class="fr">'+I(r[0])+'<span>'+r[1]+'</span><b style="font-weight:500;text-align:right">'+esc(r[2])+'</b></div>';}).join('')+'</div>';
   var hd='';if(t.details)hd='<div style="white-space:pre-line;line-height:1.5">'+esc(t.details)+'</div>';
-  var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+substepRows(t,subs)+'</div><form class="inrow" data-subform="'+t.id+'" style="margin-top:6px">'+FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',detailDraft(t.id,'sub').text)+'<button class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></form></div>';
+  var hsub='<div><div class="gl">Подзадачи'+(subs.length?' · '+subs.filter(function(s){return s.done;}).length+' из '+subs.length:'')+'</div><div class="subs">'+substepRows(t,subs)+'</div>'+stepInput(t)+'</div>';
   h+=goalOriginView('task',t)+nextChoiceButton(t)+hsub+hf+taskForecastView(t,'card')+nextOccurrenceView(t)+repeatPreview(t)+hd+(window.CYCLE&&t.owner===ME?'<button type="button" class="btn2" data-a="routeAsk" data-v="tasks" data-id="'+esc(t.id)+'">'+I('spark')+'Обсудить задачу с ИИ</button>':'');
   var cm=D.comments[t.id];
   h+='<div><div class="gl">Комментарии</div>'+(cm?cm.map(function(c){return '<div class="cmt" style="margin-bottom:10px"><span class="av">'+esc(pname(c.user_id).slice(0,1))+'</span><div><small>'+esc(pname(c.user_id))+' · '+new Date(c.created_at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small><br>'+esc(c.body)+'</div></div>';}).join('')||'<div class="muted" style="font-size:14px;margin-bottom:8px">Пока нет</div>':'<div class="muted" style="font-size:14px">Загружаю…</div>')+'<form class="inrow" data-cform="'+t.id+'">'+FORMUI.line('class="fld" name="c" placeholder="Комментарий" aria-label="Комментарий"',detailDraft(t.id,'comment').text)+'<button class="btn" aria-label="Отправить комментарий">'+I('send')+'</button></form></div>';
@@ -4925,23 +4925,95 @@ async function saveCardEntry(task,kind,entry,text,owner){
   if(!D.comments[task.id].some(function(x){return x.id===c.id;}))D.comments[task.id].push(c);
   return true;
 }
+function stepLines(text){
+  return text.split(/\r\n?|\n/).map(function(line){
+    return line.trim().replace(/^(?:(?:[-*•]|\d{1,3}[.)])\s+)?(?:\[ \]\s+)?/,'').trim();
+  }).filter(Boolean);
+}
+function canBatchSteps(t){return !!t&&t.owner===ME&&!t.done&&!t.archived_at;}
+function stepInput(t){
+  var d=detailDraft(t.id,'sub'),multi=!!d.multi||/[\r\n]/.test(d.text);
+  var field=canBatchSteps(t)||multi?'<textarea data-grow rows="1" name="s" class="fld" enterkeyhint="done" aria-label="Новый пункт" placeholder="Новый пункт">'+esc(d.text)+'</textarea>':
+    FORMUI.line('class="fld" name="s" placeholder="Новый пункт" aria-label="Новый пункт"',d.text);
+  return '<form data-subform="'+esc(t.id)+'" data-rev="'+esc(t.action_revision||'')+'" style="margin-top:6px"'+(multi?' data-list-mode':'')+'>'+
+    '<div class="inrow">'+field+'<button type="submit" class="btn" aria-label="Добавить пункт">'+I('plus')+'</button></div>'+
+    (canBatchSteps(t)||multi?'<div class="step-batch"><button type="button" class="link" data-step-mode>Списком</button><div data-step-preview></div></div>':'')+'</form>';
+}
+function showStepMode(form,multi){
+  var input=form.elements.namedItem('s'),toggle=form.querySelector('[data-step-mode]');
+  if(!toggle)return;
+  form.toggleAttribute('data-list-mode',multi);
+  input.setAttribute('enterkeyhint',multi?'enter':'done');
+  input.placeholder=multi?'Каждый шаг с новой строки':'Новый пункт';
+  input.setAttribute('aria-label',multi?'Шаги списком':'Новый пункт');
+  toggle.textContent=multi?'По одному':'Списком';
+  toggle.hidden=multi&&/[\r\n]/.test(input.value);
+  var submit=form.querySelector('[type="submit"]'),box=form.querySelector('[data-step-preview]');
+  submit.hidden=multi;
+  if(!multi){box.innerHTML='';return;}
+  var t=findTask(form.dataset.subform),lines=stepLines(input.value),n=lines.length;
+  var known=new Set((t?.subs||[]).map(function(s){return s.t;})),duplicates=0;
+  lines.forEach(function(line){if(known.has(line))duplicates++;known.add(line);});
+  var valid=canBatchSteps(t);
+  box.innerHTML='<div class="gh" role="status">'+(!valid?'Задача недоступна для добавления шагов.':
+    'Каждая строка — новый шаг в конце списка.'+(duplicates?' Совпадений: '+duplicates+'. Повторы останутся.':'')+
+    (isShared(listOf(t))||t.assignee&&t.assignee!==ME?' Шаги будут видны и другим участникам.':''))+'</div>'+
+    (n?'<ol>'+lines.map(function(line){return '<li>'+esc(line)+'</li>';}).join('')+'</ol>':'')+
+    '<button type="submit" class="btn"'+(!n||!valid?' disabled':'')+'>Добавить шаги'+(n?' · '+n:'')+'</button>';
+}
+function bindStepMode(form,input,id){
+  var toggle=form.querySelector('[data-step-mode]');if(!toggle)return;
+  showStepMode(form,form.hasAttribute('data-list-mode'));
+  toggle.addEventListener('click',function(){
+    showStepMode(form,!form.hasAttribute('data-list-mode'));
+    input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+  });
+  input.addEventListener('keydown',function(e){
+    if(e.key!=='Enter'||e.isComposing||e.keyCode===229||form.hasAttribute('data-list-mode')||e.shiftKey)return;
+    e.preventDefault();if(!e.repeat)form.requestSubmit();
+  });
+}
+async function saveStepList(t,form,text,draft){
+  if(!canBatchSteps(t)||!form.isConnected||form.dataset.rev!==(t.action_revision||'')){
+    toast('Задача изменилась. Проверь шаги перед добавлением.');return false;
+  }
+  var lines=stepLines(text),before=t.subs||[];
+  if(!lines.length)return false;
+  var ids=draft.ids;
+  if(!Array.isArray(ids)||ids.length!==lines.length||ids.some(function(id){return typeof id!=='string'||!id;})||new Set(ids).size!==ids.length){
+    ids=lines.map(function(){return crypto.randomUUID();});
+    draft.ids=ids;saveDetailDraft(t.id,'sub',draft);
+  }
+  var rows=lines.map(function(line,i){return {id:ids[i],t:line,done:false};});
+  // A retry after a lost response must not recreate any part of the list.
+  var existing=new Map(before.map(function(step){return [step.id,step.t];}));
+  if(rows.every(function(row){return existing.get(row.id)===row.t;})){toast('Эти шаги уже сохранены.');return true;}
+  if(rows.some(function(row){return existing.has(row.id);})){
+    toast('Часть списка уже изменилась. Сверь пункты перед повтором.');return false;
+  }
+  return writeSubsteps(t,before.concat(rows),'Добавлено шагов: '+rows.length,'Шаги уже сохранены.');
+}
 function bindDetailForms(scope){
   [['subform','s','sub'],['cform','c','comment']].forEach(function(def){
     var attr='data-'+def[0],kind=def[2];
     scope.querySelectorAll('form['+attr+']').forEach(function(f){
       if(f.__b)return;f.__b=1;
       var id=f.getAttribute(attr),inp=f.elements.namedItem(def[1]);
+      if(kind==='sub')bindStepMode(f,inp,id);
       inp.addEventListener('input',function(){
-        var old=detailDraft(id,kind);
-        saveDetailDraft(id,kind,{text:inp.value,id:old.text.trim()===inp.value.trim()?old.id:null});
+        var old=detailDraft(id,kind),same=old.text.trim()===inp.value.trim();
+        if(kind==='sub')showStepMode(f,f.hasAttribute('data-list-mode')||/[\r\n]/.test(inp.value));
+        saveDetailDraft(id,kind,{text:inp.value,id:same?old.id:null,multi:f.hasAttribute('data-list-mode'),ids:same?old.ids:null});
       });
       f.addEventListener('submit',async function(e){
         e.preventDefault();var t=findTask(id),v=inp.value.trim(),owner=ME,key=detailDraftKey(id,kind);
         if(!t||!v||!owner||DETAIL_WRITING.has(key))return;
         var old=detailDraft(id,kind),entry=old.text.trim()===v&&old.id||crypto.randomUUID();
-        saveDetailDraft(id,kind,{text:inp.value,id:entry});DETAIL_WRITING.add(key);
+        var multi=kind==='sub'&&f.hasAttribute('data-list-mode'),draft={text:inp.value,id:entry,multi:multi,ids:old.id===entry?old.ids:null};
+        saveDetailDraft(id,kind,draft);DETAIL_WRITING.add(key);
         try{
-          if(!await saveCardEntry(t,kind,entry,v,owner)||ME!==owner)return;
+          var ok=multi?await saveStepList(t,f,v,draft):await saveCardEntry(t,kind,entry,v,owner);
+          if(!ok||ME!==owner)return;
           var current=detailDraft(id,kind),sel='form['+attr+'="'+id+'"] :is(input,textarea)';
           if(current.id===entry||!current.text){
             saveDetailDraft(id,kind,null);
