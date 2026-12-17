@@ -1621,18 +1621,49 @@ async function loadDayLimits(owner,epoch){
     var changed=!state.error;state.error=true;return changed;
   }
 }
+// Refresh only the calculation in open editors. Replacing the whole sheet
+// can close a native date picker or lose an unfinished numeric input.
+function refreshPlanViews(){
+  var s=UI.sheet,root=document.getElementById('sheet');
+  if(UI.view==='calendar'||UI.view==='tasks'&&UI.tasksMode==='today'&&UI.filter==='all'||
+     UI.view==='assistant'&&document.querySelector('[data-a="asMove"]')||
+     UI.view==='growth'&&window.GROWTH?.tab?.()==='review'){
+    render({keepSheet:true});
+  }else{
+    var quick=document.getElementById('qin');
+    if(quick)updateQuickPreview(quick.value);
+    if(UI.view==='growth'&&window.GROWTH?.tab?.()==='checkin')GROWTH.refreshCheckinActions?.();
+  }
+  if(!s||s!==UI.sheet)return;
+  if(s.type==='task-edit'){
+    var preview=root.querySelector('#task-impact');
+    if(preview)preview.innerHTML=planPreview(s,s.due_date,false);
+  }else if(s.type==='day-limits'){
+    var notice=root.querySelector('#budget-notice'),hint=root.querySelector('#budget-preview');
+    if(notice)notice.innerHTML=budgetNotice(s);
+    if(hint)hint.innerHTML=budgetHint(s);
+  }else if(s.type==='move'){
+    var input=root.querySelector('input[data-in="move"]'),t=findTask(s.id);
+    if(!input||!t||document.activeElement!==input){renderSheet();return;}
+    var temp=document.createElement('template');temp.innerHTML=moveSheet(t);
+    var buttons=temp.content.querySelectorAll('button[data-k="move"]');
+    if(!buttons.length){renderSheet();return;}
+    var group=input.closest('.chips');
+    group.querySelectorAll('button[data-k="move"]').forEach(function(button){button.remove();});
+    group.prepend(...buttons);
+  }
+}
 function refreshDayLimits(){
   if(!appReady())return;
   if(PlanBudget.busy){PlanBudget.refreshPending=true;return;}
   var owner=ME,epoch=sessionEpoch;
   loadDayLimits(owner,epoch).then(function(changed){
     if(!changed||!currentSession(owner,epoch))return;
-    if(UI.sheet?.type==='move'&&(UI.sheet.compareDays||findTask(UI.sheet.id)?.deadline_date))renderSheet();
-    else if(!UI.sheet&&(UI.view==='calendar'||UI.view==='tasks'&&UI.tasksMode==='today'&&UI.filter==='all'))render();
+    refreshPlanViews();
   });
 }
 window.addEventListener('focus',refreshDayLimits);
-window.addEventListener('storage',function(e){if(ME&&(e.key==='zadachi-day-plan:'+ME||e.key==='zadachi-calendar-plans:'+ME))refreshDayLimits();});
+window.addEventListener('storage',function(e){if(ME&&(e.key===null||e.key==='zadachi-day-plan:'+ME||e.key==='zadachi-calendar-plans:'+ME))refreshDayLimits();});
 async function updateDayLimits(s,limits,undoing){
   var owner=ME,epoch=sessionEpoch,state=PlanBudget;
   if(state.busy||!appReady())return;
@@ -1725,11 +1756,19 @@ function budgetHint(s){
   else if(p.known||d.known)lines.push('<span>'+(extra?'С учётом сроков: ':'')+(excess===0?'всё время на задачи распределено.':'остаток по оценкам '+(-excess)+' мин')+'</span>');
   return html+'<div class="sum" role="status" tabindex="-1">'+lines.join('')+'</div>';
 }
+function budgetNotice(s){
+  var saved=dayLimits(s.targetDay);
+  var current=s.calendarBudget?PlanBudget.calendar[s.targetDay]||null:PlanBudget.saved;
+  if(!s.planConflict&&sameValue(current,s.priorPlan))return '';
+  return '<p class="gh"><b>Время изменилось в другой вкладке.</b> '+
+    (saved?'Сейчас указано '+esc(saved.available)+' мин, резерв '+esc(saved.rest)+' мин.':'Сейчас время не указано.')+
+    ' Твой ввод остался в форме.'+(sameValue(current,s.priorPlan)?' Сохрани его, только если хочешь заменить эти значения.':' Сохранение потребует подтверждения.')+'</p>';
+}
 function dayLimitsForm(s){
-  var d=PlanBudget.busy?' disabled':'',saved=dayLimits(s.targetDay);
+  var d=PlanBudget.busy?' disabled':'';
   var hint=s.targetDay===T()?'Укажи оставшееся время на сегодня, включая резерв на отдых.':'Сколько времени будет в этот день, включая отдых? Резерв вычтем из времени на задачи.';
   return '<p class="gh">'+hint+' Время не уменьшается автоматически. Настройка только на этом устройстве.</p>'
-    +(s.planConflict?'<p role="status" class="gh"><b>Время изменилось в другой вкладке.</b> '+(saved?'Сейчас указано '+esc(saved.available)+' мин, резерв '+esc(saved.rest)+' мин.':'Сейчас время не указано.')+' Твой ввод остался в форме. Сохрани его, только если хочешь заменить эти значения.</p>':'')
+    +'<div id="budget-notice" role="status">'+budgetNotice(s)+'</div>'
     +'<label><span class="gl">Доступно минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-available" value="'+esc(s.available==null?'':s.available)+'" inputmode="numeric"'+d+'></label>'
     +'<label><span class="gl">Оставить в резерве, минут</span><input class="fld" type="number" min="0" max="1440" step="1" id="plan-rest" value="'+esc(s.rest==null?'':s.rest)+'" inputmode="numeric"'+d+'></label>'+
     '<div id="budget-preview">'+budgetHint(s)+'</div>';
@@ -3222,7 +3261,7 @@ function restoreStrips(main,positions){
     else if(chip.right>box.right)el.scrollLeft+=chip.right-box.right;
   });
 }
-function render(){
+function render(options){
   if(!appReady())return;
   rememberGoalOrigin();
   if(UI.view!=='growth')window.GROWTH?.leaveSource?.();
@@ -3266,7 +3305,7 @@ function render(){
   FORMUI.fitAll(app);
   if(chatOpen)asRestore(chatState);
   bindDetailForms(document);
-  var sa=document.activeElement;if(UI.sheet&&!(sa&&sa.closest&&sa.closest('#sheet')&&(sa.tagName==='INPUT'||sa.tagName==='TEXTAREA')))renderSheet();
+  var sa=document.activeElement;if(UI.sheet&&!options?.keepSheet&&!(sa&&sa.closest&&sa.closest('#sheet')&&(sa.tagName==='INPUT'||sa.tagName==='TEXTAREA')))renderSheet();
   else if(!UI.sheet&&document.getElementById('sheet').firstElementChild)renderSheet();
   if(window.SITENAV)SITENAV.sync();
 }
