@@ -1796,6 +1796,56 @@ function dayFold(key,label,items,group){
   return '<details class="day-fold" data-day-fold="'+key+'"'+(state[key]?' open':'')+'><summary>'+label+' · '+items.length+'</summary>'+
     (key==='upcoming'?'<p class="gh">Срок в ближайшие 7 дней, а день не выбран или стоит после срока.</p>':'')+search+'<div id="'+key+'-results">'+foldResults(key,list)+'</div></details>';
 }
+function deadlineRows(list){
+  var all=list.items,day=list.day,query=list.query.trim(),now=[],past=[],urgent=[];
+  all.forEach(function(t){
+    (t.deadline_date===day?now:past).push(t);
+    if(DAYPLAN.priority(t)===3)urgent.push(t);
+  });
+  var groups={all:all,today:now,past:past,urgent:urgent};
+  function chip(key,label){
+    var count=groups[key].length,active=list.scope===key;
+    if(!active&&key!=='all'&&(!count||count===all.length))return '';
+    return '<button class="fchip'+(active?' on':'')+'" type="button" data-a="deadlineScope" data-v="'+key+'" aria-pressed="'+active+'">'+(active?'✓ ':'')+label+' · '+count+'</button>';
+  }
+  var filters=list.scope!=='all'||now.length&&past.length||urgent.length&&urgent.length<all.length?
+    '<div class="day-actions" role="group" aria-label="Сроки вне плана">'+chip('all','Все')+chip('today','Сегодня')+chip('past','Просрочено')+chip('urgent','Срочно')+'</div>':'';
+  var rows=groups[list.scope].filter(function(t){
+    if(!query)return true;
+    var d=t.deadline_date,dates=list.dates.get(d);
+    if(!dates){
+      dates=d+' '+d.slice(8)+'.'+d.slice(5,7)+'.'+d.slice(0,4)+' '+deadlineDate(d);
+      list.dates.set(d,dates);
+    }
+    return DAYPLAN.match({title:t.title,subs:t.subs,details:(t.details||'')+' '+dates},query);
+  });
+  // Keep the suggested action and both sides of today's date in the first screenful.
+  var first=new Set([rows.find(function(t){return t.id===list.next;}),
+    rows.find(function(t){return t.deadline_date===day;}),rows.find(function(t){return t.deadline_date<day;})]);
+  first.delete(undefined);
+  rows.forEach(function(t){if(DAYPLAN.priority(t)===3)first.add(t);});
+  rows.forEach(function(t){first.add(t);});
+  var visible=Array.from(first).slice(0,list.limit),left=rows.length-visible.length;
+  var status=rows.length?'Показано: '+visible.length+' из '+rows.length:'Совпадений нет';
+  if(!filters)status=(now.length?'Срок сегодня':'Просрочено')+' · '+status;
+  if(query||list.scope!=='all')status+=' · всего вне плана: '+all.length;
+  return filters+'<p class="meta" role="status" tabindex="-1">'+status+'</p>'+
+    visible.map(function(t){return taskRow(t,'deadline');}).join('')+
+    '<div class="day-actions">'+(left?'<button type="button" class="btn2" data-a="deadlinePage" data-v="more">Ещё '+Math.min(left,8)+'</button>':'')+
+    (visible.length>list.initial?'<button type="button" class="btn2" data-a="deadlinePage" data-v="less">Свернуть</button>':'')+'</div>';
+}
+function deadlineSection(p,today){
+  var items=p.deadlines,state=dayFoldState(),list=state.deadlineList;
+  if(!items.length){state.deadlineList=null;return '';}
+  var title=sec('Срок подошёл · вне плана',String(items.length),true);
+  if(!list||list.day!==today)list=state.deadlineList={day:today,limit:6,initial:6,scope:'all',query:'',dates:new Map()};
+  list.items=items;list.next=p.next?.id;
+  if(items.length<=8&&!list.query&&list.scope==='all'&&list.limit===list.initial){
+    return title+items.map(function(t){return taskRow(t,'deadline');}).join('');
+  }
+  return title+'<div class="search">'+I('search')+FORMUI.line('id="deadlines-q" role="searchbox" placeholder="Найти среди сроков" aria-label="Поиск по срокам вне плана"',list.query)+
+    clearSearchButton('deadlines-q',list.query)+'</div><div id="deadlines-results">'+deadlineRows(list)+'</div>';
+}
 function plannedRows(list){
   var query=list.query.trim(),matches=[],timed=[];
   list.items.forEach(function(t){
@@ -1841,6 +1891,7 @@ function dayLinks(p,day){
   var habits=listedHabits(),long=p.planned.length+p.deadlines.length>=8;
   var links=[];
   function link(key,label){links.push('<button type="button" class="btn2" data-a="dayJump" data-v="'+key+'">'+label+'</button>');}
+  if(p.deadlines.length>8)link('deadlines','Найти по сроку');
   if(p.planned.length>8)link('planned','Найти в плане');
   if(habits.length&&(long||habits.length>4)){
     var left=habits.filter(function(h){return pendingHabit(h,day);});
@@ -1909,10 +1960,7 @@ function todayView(){
   if(p.capacity!==null)out+='<p class="gh">На задачи: <b>'+p.capacity+' мин</b> · резерв: '+p.rest+' мин.</p>';
   if(PlanBudget.error||PlanBudget.calendarError)out+='<p class="gh">Не удалось прочитать время на этом устройстве.</p>';
   out+=dayOverlap(p.overlap)+dayLoad(p,focusIds)+'</section>'+dayLinks(p,today);
-  if(p.deadlines.length){
-    out+=sec('Срок подошёл · вне плана',String(p.deadlines.length),true);
-    p.deadlines.forEach(function(t){out+=taskRow(t,'deadline');});
-  }
+  out+=deadlineSection(p,today);
   out+=upcomingPlans(visible,today,option);
   out+=carryReview(p.carry,today);
   out+=planSection(p,today);
@@ -2759,7 +2807,7 @@ function render(){
   }
   bindMain();
   if(keep){var el=keep.id?document.getElementById(keep.id):keep.cf?document.querySelector('form[data-cform="'+keep.cf+'"] :is(input,textarea)'):keep.sf?document.querySelector('form[data-subform="'+keep.sf+'"] :is(input,textarea)'):null;
-    if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-habit-q'||el.id==='planned-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
+    if(el&&(!(el.closest('[data-day-fold]')||el.id==='cal-habit-q'||el.id==='planned-q'||el.id==='deadlines-q')||el.value===keep.v)){el.value=keep.v;try{el.focus({preventScroll:true});}catch(x){el.focus();}try{el.setSelectionRange(keep.pos,keep.pos);}catch(x){}}}
   if(step)focusCardStep(app,step.task,step.sub,true);
   FORMUI.fitAll(app);
   if(chatOpen)asRestore(chatState);
@@ -2932,6 +2980,10 @@ function bindSearch(id,key,container,results,state){
   });
 }
 function bindMain(){
+  if(document.getElementById('deadlines-q')){
+    var deadlines=dayFoldState().deadlineList;
+    bindSearch('deadlines-q','query','deadlines-results',function(){return deadlineRows(deadlines);},deadlines);
+  }
   if(document.getElementById('planned-q')){
     var planned=dayFoldState().plannedList;
     bindSearch('planned-q','query','planned-results',function(){return plannedRows(planned);},planned);
@@ -4200,6 +4252,22 @@ var A={
     var start=list.limit;list.limit+=12;box.innerHTML=foldResults(key,list);
     box.querySelectorAll('.task [data-a="open"]')[start]?.focus({preventScroll:true});
   },
+  deadlineScope:function(key){
+    if(staleDayAction()||!['all','today','past','urgent'].includes(key))return;
+    var list=dayFoldState().deadlineList,box=document.getElementById('deadlines-results');
+    if(!box||!list||list.day!==T())return;
+    list.scope=key;list.limit=list.initial;box.innerHTML=deadlineRows(list);
+    box.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+  },
+  deadlinePage:function(direction){
+    if(staleDayAction())return;
+    var list=dayFoldState().deadlineList,box=document.getElementById('deadlines-results');
+    if(!box||!list||list.day!==T())return;
+    var start=list.limit;
+    list.limit=direction==='more'?start+8:list.initial;box.innerHTML=deadlineRows(list);
+    var target=direction==='more'?box.querySelectorAll('.task [data-a="open"]')[start]:box.querySelector('[role="status"]');
+    target?.focus({preventScroll:true});target?.scrollIntoView?.({block:'nearest'});
+  },
   morePlanned:function(){
     if(staleDayAction())return;
     var list=dayFoldState().plannedList,box=document.getElementById('planned-results');
@@ -4212,8 +4280,8 @@ var A={
   },
   dayJump:function(key){
     if(UI.view!=='tasks'||UI.tasksMode!=='today')return;
-    if(key==='planned'){
-      var search=document.getElementById('planned-q');
+    if(key==='planned'||key==='deadlines'){
+      var search=document.getElementById(key+'-q');
       if(search){search.focus({preventScroll:true});search.scrollIntoView?.({block:'center'});}
       return;
     }
