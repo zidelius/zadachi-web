@@ -336,6 +336,41 @@
     if(!p||p.habit!==h.id||p.stop||!inRange(p,day)||!scheduled(p,day))return null;
     return {goal:g.id,habit:h.id,experiment:p.id,day:day,cue:p.cue,action:p.action,minimum:p.minimum,mark:p.log[day]||''};
   }
+  function habitSetup(g,h){
+    var current=g&&own(g.id),today=X.T();
+    if(!current||!h||!habits(current).some(function(row){return row.id===h.id;})||draft(g.id)?.dirty)return null;
+    var previous=history(g.id),p=normal(previous.rows[0]),active=p&&!finished(p,today);
+    if(active&&(p.habit!==h.id||p.minimum||!inRange(p,today)))return null;
+    if(!active&&(!h.name?.trim()||h.name.trim().length>130))return null;
+    var days=active?p.days:asDays(h.days);
+    var reuse=!active&&p&&p.habit===h.id;
+    return {user:X.ME,goal:g.id,habit:h.id,name:h.name,title:current.title,day:today,raw:previous.raw,
+      active:!!active,action:active?p.action:h.name,days:days,start:active?p.start:today,
+      schedule:days.length?days.map(function(i){return weekdays[i];}).join(', '):'Каждый день',
+      cue:active||reuse?p.cue:'',minimum:reuse?p.minimum:''};
+  }
+  function saveHabitSetup(g,h,base,cue,minimum){
+    var fresh=habitSetup(g,h);
+    if(!fresh||JSON.stringify(base)!==JSON.stringify(fresh))throw Error('Данные изменились. Открой настройку заново.');
+    minimum=minimum.trim();cue=base.active?base.cue:cue.trim();
+    if(!cue||!minimum||cue.length>100||minimum.length>130)throw Error('Укажи сигнал и небольшой запасной шаг.');
+    var k=key(base.goal),before=base.raw,after;
+    if(base.active){
+      var rows=JSON.parse(before);
+      if(Object.values(rows[0].log||{}).includes('small'))throw Error('Есть отметки без описания минимума. Проверь историю.');
+      rows[0].minimum=one(minimum,130);after=JSON.stringify(rows);
+      if(localStorage.getItem(k)!==before||X.T()!==base.day)throw Error('Запись изменилась. Проверь неделю заново.');
+      localStorage.setItem(k,after);
+    }else{
+      var made=create(base.goal,{habit:h.id,action:base.action,cue:cue,minimum:minimum,days:base.days});
+      after=JSON.stringify([made].concat(JSON.parse(before||'[]')));
+    }
+    return function(){
+      if(X.ME!==base.user||!own(base.goal)||localStorage.getItem(k)!==after)return false;
+      if(before===null)localStorage.removeItem(k);else localStorage.setItem(k,before);
+      return true;
+    };
+  }
   function priorObservation(g,h,day){
     var p=g&&h&&own(g.id)?.link_habit_ids?.includes(h.id)&&all(g.id)[0];
     return p&&p.habit===h.id&&day<X.T()&&inRange(p,day)&&scheduled(p,day)?p.log[day]||'':'';
@@ -358,7 +393,7 @@
     });
     return !!result&&!result.unchanged;
   }
-  window.MIND={clearSession:function(){drafts.clear();selected=null;},minimumState:minimumState,changeMinimum:changeMinimum,changeRest:changeRest,priorObservation:priorObservation,view:view,facts:facts,exportData:function(){
+  window.MIND={clearSession:function(){drafts.clear();selected=null;},habitSetup:habitSetup,saveHabitSetup:saveHabitSetup,minimumState:minimumState,changeMinimum:changeMinimum,changeRest:changeRest,priorObservation:priorObservation,view:view,facts:facts,exportData:function(){
     var user=X.ME;if(!user||!window.GROWTH)return [];
     return GROWTH.data().goals.filter(function(g){return g.owner===user;}).map(function(g){return {goal_id:g.id,experiments:all(g.id,true)};}).filter(function(g){return g.experiments.length;});
   },startWeek:function(id,record,week){
