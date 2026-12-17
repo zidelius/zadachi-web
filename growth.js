@@ -2058,7 +2058,7 @@
       readGoalPending(user,epoch).then(function(p){if(sameGrowthUser(user,epoch)&&old!==p?.id)X.render();}).catch(function(){});
     }
   });
-  window.GROWTH={leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
+  window.GROWTH={refreshCheckinActions:refreshCheckinActions,leaveSource:function(){if(periodGoal?.source)periodGoal=null;},openSourceGoal:openSourceGoal,intention:intention,reuseWhy:reuseWhy,taskIds:taskIds,projectStages:projectStages,pinnedAreas:function(){return G.user===X.ME?pins.slice():[];},load:load,view:view,refresh:refreshAfterWrite,clearSession:function(){resetUser(null);},tab:function(){return UI.tab;},navState:growthNavState,restoreNav:restoreGrowthNav,summaryText:summaryText,homeCard:homeCard,exportData:exportData,addGoalProposal:addGoalProposal,
     data:function(){return G.user===X.ME?{goals:G.goals.slice(),sessions:G.sessions.slice(),checkins:G.checkins.slice(),ok:G.ok,error:G.error}:{goals:[],sessions:[],checkins:[],ok:false,error:''};},
     helpers:{realDay:realDay,validateGoal:validateGoal,reviewData:reviewData,nextStep:nextStep}};
   if(X.ME&&X.D.profiles.length)load().then(X.render);
