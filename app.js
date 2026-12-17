@@ -242,7 +242,7 @@ async function loadRows(table,owner,epoch){
 async function loadAll(){
   var owner=ME,epoch=sessionEpoch;if(!owner)return;var since=addDays(T(),-400);
   var settingRead=++SettingsState.generation;
-  var state=DataLoads,sequence=++state.started,changes={tasks:new Map(),log:new Map()},res;
+  var state=DataLoads,sequence=++state.started,changes={tasks:new Map(),log:new Map(),habits:new Map()},res;
   // Keep only changes observed while this read is actually in flight.
   state.reading.add(changes);
   try{res=await Promise.all([
@@ -263,7 +263,7 @@ async function loadAll(){
   D.profiles=res[0];D.lists=res[1];D.members=res[2];
   var tasks=mergeSnapshotRows(res[3],changes.tasks);
   D.tasks=tasks.filter(function(t){return !t.archived_at;});D.archivedTasks=tasks.filter(function(t){return !!t.archived_at;});
-  D.log=mergeSnapshotRows(res[4].rows,changes.log);D.habits=res[5];
+  D.log=mergeSnapshotRows(res[4].rows,changes.log);D.habits=mergeSnapshotRows(res[5],changes.habits);
   D.history={log:res[4].partialDay,marks:res[6].partialDay};
   D.marks={};res[6].rows.forEach(function(m){(D.marks[m.habit_id]=D.marks[m.habit_id]||{})[m.day]=m.count;});
   D.notes=res[7].filter(function(n){return !n.archived_at;}).map(noteWithDraft);
@@ -4246,6 +4246,7 @@ function habitDetail(hb,s){
       '<div class="stats"><div><b>'+observed+'</b><small>Дней с отметками</small></div><div><b>'+amount+'</b><small>Действий записано</small></div><div><b>'+ev.unknown+'</b><small>Дней с неполными данными</small></div></div>';
   }else h+='<p class="hint">В выбранной неделе пока нет завершённых дней с начала привычки.</p>';
   h+='<div class="fields"><div class="fr">'+I('bell')+'<span>Напоминание</span><b style="font-weight:500">'+(times.length?esc(times.join(', '))+(hb.remind_every?' · повтор от '+esc(times[0])+' каждые '+esc(hb.remind_every)+' мин':''):'нет')+'</b></div><div class="fr">'+I('cal')+'<span>Дни</span><b style="font-weight:500">'+daysText(hb)+'</b></div><div class="fr">'+I('star')+'<span>В день</span><b style="font-weight:500">'+tgt(hb)+' '+plural(tgt(hb),'раз','раза','раз')+'</b></div></div>';
+  if(hb.paused&&!hb.finished&&times.length&&!hasMedicalSchedule(hb.id))return h+'<p class="gh" role="status">Привычка на паузе. Расписание сохранено, напоминания приостановлены.</p>';
   return h+(hb.finished?'':habitQuietHint(hb.id,times)+habitScheduleHint(hb,false));
 }
 async function createListOnce(s,fields,owner,epoch){
@@ -4983,7 +4984,7 @@ async function moveTask(id,date,retime){
     return patchTask(id,b,Object.assign({},guard,f,{action_revision:movedRev},retime?{due_time:moved?.due_time||retime.time}:{}));
   });
 }
-var taskSaving=new WeakSet(),habitArchiving=new Set();
+var taskSaving=new WeakSet(),habitChanging=new Set();
 function startHabit(){
   var draft=null;
   try{draft=JSON.parse(localStorage.getItem(draftKey('habit-edit'))||'null');}catch(e){}
@@ -5014,6 +5015,7 @@ async function saveHabit(){
     }
     if(ME!==owner)return false;
     if(!row){toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;}
+    rememberDuringLoad('habits',id,row);
     var current=findHabit(id);if(current)Object.assign(current,row);else D.habits.push(row);
     if(!editing){
       var draft;
@@ -5039,16 +5041,57 @@ async function saveHabit(){
   }catch(e){if(ME===owner)err(e);return false;}
   finally{taskSaving.delete(s);if(UI.sheet===s)renderSheet();}
 }
+async function setHabitPaused(id,pause,undoBase){
+  var h=findHabit(id),owner=ME,epoch=sessionEpoch;
+  if(!h||!owner||h.owner!==owner||h.finished||habitChanging.has(id))return false;
+  var base=undoBase||h;
+  if(undoBase&&(h.updated_at!==base.updated_at||h.paused!==base.paused)){
+    toast('Привычка уже изменилась. Проверь её перед отменой.');return false;
+  }
+  var expected={paused:base.paused??null,finished:base.finished??null};
+  if(base.updated_at)expected.updated_at=base.updated_at;
+  habitChanging.add(id);
+  try{
+    var row,confirmed=false;
+    try{
+      row=await q(guardedTaskQuery(sb.from('habits').update({paused:pause}).eq('id',id).eq('owner',owner),expected).select().maybeSingle());
+      confirmed=!!row&&row.paused===pause&&!row.finished;
+    }catch(error){
+      if(!currentSession(owner,epoch))return false;
+      // A read can confirm the state, but not who changed it. Never offer undo for that read.
+      row=await q(sb.from('habits').select('*').eq('id',id).eq('owner',owner).maybeSingle());
+      if(!row||row.paused!==pause||row.finished)throw error;
+    }
+    if(!currentSession(owner,epoch))return false;
+    if(!row||row.id!==id||row.owner!==owner||row.finished||row.paused!==pause){
+      toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;
+    }
+    var current=findHabit(id);
+    if(!current||Date.parse(current.updated_at)>Date.parse(row.updated_at)){
+      toast('Привычка уже изменилась. Проверь её состояние.');reloadSoon();return false;
+    }
+    rememberDuringLoad('habits',id,row);Object.assign(current,row);render();
+    var message=pause?'Привычка на паузе. Отметки сохранены.':'Можно продолжить с небольшого шага.';
+    toast((confirmed?'':'После проверки: ')+message,confirmed&&!undoBase?function(){
+      if(currentSession(owner,epoch))return setHabitPaused(id,!pause,row);
+    }:null);
+    return true;
+  }catch(error){
+    if(currentSession(owner,epoch)){err(error);reloadSoon();}
+    return false;
+  }finally{habitChanging.delete(id);}
+}
 async function setHabitArchived(id,archived,revision){
   var h=findHabit(id),owner=ME,s=UI.sheet;
-  if(!h||!owner||h.owner!==owner||!!h.finished===archived||habitArchiving.has(id))return false;
+  if(!h||!owner||h.owner!==owner||!!h.finished===archived||habitChanging.has(id))return false;
   var expected={finished:h.finished==null?null:h.finished};
   if(revision||h.updated_at)expected.updated_at=revision||h.updated_at;
-  habitArchiving.add(id);
+  habitChanging.add(id);
   try{
     var row=await q(guardedTaskQuery(sb.from('habits').update({finished:archived}).eq('id',id).eq('owner',owner),expected).select().maybeSingle());
     if(ME!==owner)return false;
     if(!row){toast('Привычка уже изменилась. Открой её снова.');reloadSoon();return false;}
+    rememberDuringLoad('habits',id,row);
     var current=findHabit(id);if(current)Object.assign(current,row);
     if(s&&s===UI.sheet&&s.type==='habit'&&s.id===id)closeSheet();
     render();var rev=row.updated_at||null;
@@ -5056,7 +5099,7 @@ async function setHabitArchived(id,archived,revision){
       archived?function(){return setHabitArchived(id,false,rev);}:null,archived?'Вернуть':null);
     return true;
   }catch(e){if(ME===owner){err(e);reloadSoon();}return false;}
-  finally{habitArchiving.delete(id);}
+  finally{habitChanging.delete(id);}
 }
 
 /* =================== Действия =================== */
@@ -5749,13 +5792,7 @@ var A={
     var day=v==='today'?t:addDays(base,Number(v));
     showHabitWeek(s,day>t?t:day<first?first:day);
   },
-  habPause:async function(v,id){
-    var h=findHabit(id),owner=ME;if(!h||h.finished)return;var pause=!h.paused;
-    try{var row=await q(sb.from('habits').update({paused:pause}).eq('id',id).select().single());if(ME!==owner)return;
-      var current=findHabit(id);if(current)Object.assign(current,row);render();
-      toast(pause?'Привычка на паузе. Отметки сохранены.':'Можно продолжить с небольшого шага.');
-    }catch(e){if(ME===owner){err(e);reloadSoon();}}
-  },
+  habPause:function(v,id){var h=findHabit(id);if(h)return setHabitPaused(id,!h.paused);},
   habFinish:function(v,id){return setHabitArchived(id,true);},
   restoreHabit:function(v,id){return setHabitArchived(id,false);},
   logUndo:function(v,id){var l=D.log.find(function(x){return String(x.id)===id;});if(l)reopenTask(l.task_id,l.id);},
