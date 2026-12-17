@@ -678,7 +678,7 @@
   function goalCard(g){
     var value=+g.current_value||0,target=+g.target_value||1,percent=Math.max(0,Math.min(100,value/target*100));
     return '<article class="growth-card" tabindex="-1" id="goal-card-'+E(g.id)+'"><div class="meta"><span>'+E(areaOf(g))+'</span><span>'+E(STATUS[g.status]||g.status)+'</span></div><h2>'+E(g.title)+'</h2>'+intention(g)+'<div class="growth-number">'+E(value)+' <span class="muted">из '+E(target)+' '+E(g.unit)+'</span></div><progress class="growth-meter" max="100" value="'+percent+'" aria-label="Прогресс цели: '+E(g.title)+'">'+Math.round(percent)+'%</progress>'+
-      measurePanel(g)+periodHistory(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
+      measurePanel(g)+periodHistory(g)+periodPractice(g)+(g.due_day?'<div class="growth-note">Ориентир: '+E(X.fmtDM(g.due_day))+(g.due_day<T()&&g.status==='active'?' · можно пересмотреть срок':'')+'</div>':'')+(g.note?'<p>'+E(g.note).replace(/\n/g,'<br>')+'</p>':'')+goalLinks(g)+(periodGoal?'':historyView(g))+'<div class="growth-actions">'+button('grGoalEdit','Изменить',g.id)+(periodGoal?'':button('grHistory',historyPanel?.id!==g.id?'История':historyPanel.error?'Повторить загрузку':'Скрыть историю',g.id))+(g.status==='active'?button('grGoalState','Пауза',g.id+':paused')+button('grGoalState','Достигнута',g.id+':achieved'):g.status==='paused'||g.status==='achieved'?button('grGoalState','Продолжить',g.id+':active'):'')+(g.status!=='archived'?button('grGoalState','В архив',g.id+':archived'):button('grGoalState','Вернуть в работу',g.id+':active'))+'</div></article>';
   }
   var goalSearch='',goalLimit=6,goalTarget='';
   function revealGoal(id){
@@ -967,6 +967,26 @@
       '<ol>'+rows.slice(0,limit).map(measurementRow).join('')+'</ol>'+
       (left>0?button('grPeriodHistoryMore','Ещё '+Math.min(left,4)) :''))+'</div>';
   }
+  function periodSessions(from,to,id){
+    return G.sessions.filter(function(s){
+      return s.owner===X.ME&&s.goal_id&&(!id||s.goal_id===id)&&s.day>=from&&s.day<=to;
+    });
+  }
+  function periodPractice(g){
+    if(!periodGoal||periodGoal.id!==g.id||UI.tab!=='goals')return '';
+    var day=T(),rows=periodSessions(periodStart(day),day,g.id);
+    if(!rows.length)return '';
+    var limit=periodGoal.sessions||3,left=rows.length-limit;
+    return '<section class="goal-history period-practice"><b>Практика за '+periodName()+'</b>'+
+      '<p class="growth-note">По дате занятия · '+Math.min(rows.length,limit)+' из '+rows.length+'</p><ol>'+
+      rows.slice(0,limit).map(function(s){
+        var early=g.metric==='practice_minutes'&&s.day<g.started_on;
+        return '<li tabindex="-1"><div class="growth-note">'+E(X.dayWord(s.day))+' · '+E(s.minutes)+' мин'+(early?' · до старта, вне счётчика':'')+'</div>'+
+          '<b>'+E(s.skill_name)+'</b>'+(s.focus?'<p>'+E(s.focus)+'</p>':'')+
+          (s.result?'<p class="cycle-practice-result"><b>Моя заметка</b><br>'+E(s.result)+'</p>':'')+
+          (g.status==='active'&&window.CYCLE?.stepFromPractice?button('grPracticeStep','Наметить шаг',s.id):'')+'</li>';
+      }).join('')+'</ol>'+(left>0?button('grPeriodPracticeMore','Ещё '+Math.min(left,3)):'')+'</section>';
+  }
   function goalFacts(r){
     if(periodDay!==T()){periodLimit=6;periodChanged=false;periodDay=T();}
     var data=reviewJournal(r.start,T()),groups=new Map();
@@ -974,8 +994,14 @@
       if(!groups.has(m.goal_id))groups.set(m.goal_id,[]);
       groups.get(m.goal_id).push(m);
     });
-    var all=G.goals.filter(function(g){return g.owner===X.ME&&(g.status==='active'||groups.has(g.id));});
-    var changedOnly=periodChanged&&!!data.rows,visible=changedOnly?all.filter(function(g){return groups.has(g.id);}):all;
+    var activity=new Map();
+    periodSessions(r.start,T()).forEach(function(s){
+      if(!activity.has(s.goal_id))activity.set(s.goal_id,{count:0,minutes:0});
+      var item=activity.get(s.goal_id);item.count++;item.minutes+=Number(s.minutes);
+    });
+    function hasRecord(g){return groups.has(g.id)||activity.has(g.id);}
+    var all=G.goals.filter(function(g){return g.owner===X.ME&&(g.status==='active'||hasRecord(g));});
+    var changedOnly=periodChanged&&!!data.rows,visible=changedOnly?all.filter(hasRecord):all;
     var left=visible.length-periodLimit;
     var items=visible.slice(0,periodLimit).map(function(g){
       var rows=groups.get(g.id)||[],last=rows[0],first=rows[rows.length-1];
@@ -990,16 +1016,18 @@
           if(rows.some(function(m){return m.previous_target!=null&&+m.previous_target!==+m.target_value;}))info+=' · ориентир менялся';
         }
       }
+      var sessions=activity.get(g.id);
+      if(sessions)info+=(info?'<br>':'')+'По дате занятия: '+sessions.minutes+' мин · '+sessions.count+' '+X.plural(sessions.count,'занятие','занятия','занятий');
       return '<li><button type="button" class="link" data-a="grPeriodGoal" data-v="'+E(g.id)+'" aria-label="Цель и история: '+E(g.title)+'"><b>'+E(g.title)+'</b></button><div>'+info+'</div><div class="growth-note">Сейчас: '+E(g.current_value)+' из '+E(g.target_value)+' '+E(g.unit)+'</div></li>';
     });
     return '<section class="growth-card period-goals"><h2>Что изменилось</h2>'+
-      (data.error?'<p role="status">История недоступна. Показаны активные цели.</p>'+button('grPeriodRetry','Повторить загрузку'):
+      (data.error?'<p role="status">История недоступна. Показаны активные цели и цели с занятиями.</p>'+button('grPeriodRetry','Повторить загрузку'):
         !data.rows?'<p role="status">Загружаю замеры…</p>':'')+
-      (data.rows&&(all.length>6||changedOnly)?'<button class="chip'+(changedOnly?' on':'')+'" aria-pressed="'+!!changedOnly+'" data-a="grOnlyChanges">Только с записями · '+all.filter(function(g){return groups.has(g.id);}).length+'</button>':'')+
+      (data.rows&&(all.length>6||changedOnly)?'<button class="chip'+(changedOnly?' on':'')+'" aria-pressed="'+!!changedOnly+'" data-a="grOnlyChanges">Только с записями · '+all.filter(hasRecord).length+'</button>':'')+
       (visible.length>6?'<div class="growth-note" role="status">Показано '+items.length+' из '+visible.length+'</div>':'')+
       (items.length?'<ul>'+items.join('')+'</ul>':data.rows?'<p>'+(changedOnly?'За этот период записей нет.':'Нет активных целей или изменений за период.')+'</p>':'')+
       (left>0?button('grPeriodMore','Ещё '+Math.min(left,6)):'')+
-      '<div class="growth-note">По дате записи. Минуты практики не измеряют уровень навыка.</div>'+
+      '<div class="growth-note">Замеры — по дате записи, практика — по дате занятия. Минуты не измеряют уровень навыка.</div>'+
       button('grTab','К целям и истории','goals')+'</section>';
   }
   function decisionLoad(day){
@@ -1585,6 +1613,17 @@
       if(!periodGoal||G.saving)return;
       var id=periodGoal.id;periodGoal=null;UI.tab='review';window.SITENAV?.returning();X.render();
       focusPeriodRow(id);
+    },
+    grPeriodPracticeMore:function(){
+      if(!periodGoal||G.saving||UI.tab!=='goals')return;
+      var start=periodGoal.sessions||3;periodGoal.sessions=start+3;updateGoalList();
+      document.querySelectorAll('.period-practice li')[start]?.focus();
+    },
+    grPracticeStep:function(id,v,el){
+      if(!periodGoal||!sameGrowthUser(X.ME)||G.saving||UI.tab!=='goals'||!el?.isConnected||!el.closest('.period-practice'))return;
+      var day=T(),goalId=periodGoal.id;
+      if(!periodSessions(periodStart(day),day,goalId).some(function(s){return s.id===id;}))return;
+      window.CYCLE?.stepFromPractice?.(goalId,id);
     },
     grPeriodHistoryMore:function(){
       if(!periodGoal||G.saving)return;
