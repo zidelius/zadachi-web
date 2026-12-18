@@ -30,7 +30,10 @@
       document.body.appendChild(meter);
     }
     meter.style.font=style.font;meter.style.letterSpacing=style.letterSpacing;meter.textContent=text;
-    var free=el.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0)-20;
+    // Custom chevrons already occupy the end padding. Only native arrows
+    // take additional space from the select's content box.
+    var arrow=style.appearance==='none'?0:20;
+    var free=el.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0)-arrow;
     var clipped=!!text&&meter.getBoundingClientRect().width>free;
     if(clipped&&!box){
       box=document.createElement('span');box.className='field-full-value';box.setAttribute('aria-hidden','true');
