@@ -30,6 +30,7 @@
       ? platform.structuredClone(row) : JSON.parse(JSON.stringify(row));
     var saved = { source: entry.source, text: entry.text, record: record, createdAt: entry.createdAt };
     if(entry.batchId)saved.batchId=uuid(entry.batchId);
+    if(entry.personalList===true&&record.list_id)saved.personalList=true;
     return saved;
   }
 
