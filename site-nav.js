@@ -47,6 +47,13 @@
       entries.length=index+1;entries.push(after);index++;
     }catch(e){pending=null;}
   }
+  function leaveList(m){
+    if(!active()||restoring||pending)return;
+    var s=entries[index];
+    if(!s||s.sheet)return;
+    s.place=app().navListSnapshot?.(m);
+    if(s.place?.query!==undefined)s.taskQuery=s.place.query;
+  }
   function sync(){
     if(!active()||restoring||queued)return;queued=true;
     queueMicrotask(function(){queued=false;write();});
@@ -61,11 +68,13 @@
     var current=history.state;
     if(!current||current.zdNav!==token||current.step!==index)return null;
     if(index<1)return false;
+    if(viewKey(entries[index])!==viewKey(entries[index-1]))leaveList(main());
     try{pending={step:index-1,restore:true};history.back();return true;}
     catch(e){pending=null;return null;}
   }
   function restore(s){
     var X=app(),u=X.UI,previous=u.sheet;
+    var weekDay=u.view==='calendar'&&u.cal==='day'&&s.view==='calendar'&&s.calendar?.[0]==='week'&&u.calDay;
     var reviewDay=u.view==='calendar'&&s.view==='growth'&&document.querySelector('[data-a="reviewCalendarBack"]')?.dataset.v;
     var fromHabitsCalendar=u.view==='calendar'&&s.view==='habits'&&!!document.querySelector('[data-a="habitCalendarBack"]');
     restoring=true;
@@ -76,6 +85,7 @@
       u.view=s.view;
       u.filter=s.filter==='all'||X.D.lists.some(function(l){return l.id===s.filter;})?s.filter:'all';
       u.tasksMode=s.tasksMode||'today';u.taskQuery=s.taskQuery||'';
+      X.navRestorePages?.(s.place);
       if(s.calendar){u.cal=s.calendar[0];u.calDay=s.calendar[1];}
       if((s.view==='food'||s.view==='fit')&&window.HEALTH)HEALTH.restoreNav(s.tabs);
       if(s.view==='well'&&window.WELL)WELL.restoreNav(s.tabs);
@@ -94,16 +104,19 @@
       X.restoreClock(u.sheet||s.clock?.key==='stepUntil'&&s.view==='tasks'?s.clock:null);
       if(window.NOTEFILES)NOTEFILES.restoreNav(u.noteId?s.file:null);
       var m=main();if(m)m.scrollTop=s.scroll||0;
+      if(!previous&&!u.sheet&&!fromHabitsCalendar&&!reviewDay)X.navRestoreList?.(m,s.place);
       if(previous?.loadDay&&!u.sheet)X.focusHabitLoad(previous);
       if(previous?.weekBudget&&!u.sheet)X.focusWeekBudget(previous);
       if(previous?.counterGoal&&!u.sheet)window.GROWTH?.focusCounterPace(previous);
       if(previous?.habitListOrigin&&!u.sheet)X.focusHabitList(previous.habitListOrigin);
       if(fromHabitsCalendar&&!u.sheet)X.focusHabitCalendar();
       if(reviewDay&&!u.sheet)X.focusReviewCalendar?.(reviewDay);
+      if(weekDay&&!u.sheet)X.focusCalendarWeek?.(weekDay);
     }finally{restoring=false;}
   }
   window.addEventListener('popstate',function(e){
     var t=e.state;if(!active()||!t||t.zdNav!==token||!entries[t.step])return;
+    if(!pending&&viewKey(entries[index])!==viewKey(entries[t.step]))leaveList(main());
     var ownClose=pending&&pending.step===t.step&&!pending.restore;pending=null;index=t.step;
     if(!ownClose){restore(entries[index]);entries[index]=take();}
     else{
@@ -127,6 +140,7 @@
   // A local return point only. Never put form contents or ids in history.state.
   function captureReturn(){
     var saved=take(),owner=app().ME,session=token;
+    saved.place=app().navListSnapshot?.(main());
     return function(){
       if(!owner||app().ME!==owner||session!==token||restoring||pending)return false;
       restore(saved);
@@ -134,5 +148,5 @@
       return true;
     };
   }
-  window.SITENAV={captureReturn:captureReturn,start:start,stop:stop,sync:sync,back:back,returning:function(){if(active()){returning=true;sync();}}};
+  window.SITENAV={leaveList:leaveList,captureReturn:captureReturn,start:start,stop:stop,sync:sync,back:back,returning:function(){if(active()){returning=true;sync();}}};
 })();
