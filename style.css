@@ -704,6 +704,7 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .step-picker button[aria-pressed=true]{color:var(--bg);background:var(--ink)}
 .day-choice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 10px;font-size:var(--text-label)}
 .day-choice .link{min-height:44px}
+.day-choice[data-focus-switch] .gh{min-width:0;overflow-wrap:anywhere}
 .goal-origins{display:grid;min-width:0;gap:4px}
 .goal-origins summary{padding:12px 0;cursor:pointer;font-size:var(--text-label)}
 .goal-origins details .day-goal{width:100%;margin-bottom:4px}
@@ -765,6 +766,7 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .habit-now[data-slot]>.btn2{min-width:var(--target);padding-inline:10px}
 .habit-time{min-height:var(--target);padding:4px 2px;background:var(--surf);color:var(--acc);border:1px solid var(--control-line);border-radius:12px;font-size:var(--text-small);font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 .habit-now .habit-minimum{flex:1 0 100%}
+.habit-now>[data-recent-marks]{grid-column:1/-1;flex:1 0 100%;margin:0}
 .habit-minimum[hidden],[data-day-resume][hidden]{display:none}
 .habit-minimum{min-width:0;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:3px solid var(--acc);padding:4px 10px;overflow-wrap:anywhere;line-height:1.4}
 .habit-minimum .btn2{justify-self:start;max-width:100%;white-space:normal;min-height:var(--target)}
