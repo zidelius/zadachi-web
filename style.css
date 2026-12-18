@@ -503,6 +503,10 @@ body.chat-open:not(.pc) .assistant-head .date{font-size:var(--text-small)}
 .hing span.miss{background:transparent;border:1px dashed var(--warn);color:var(--warn)}
 .hrow.plan .tt{color:var(--muted)}
 .sb>*{flex-shrink:0}
+.move-minutes-title,[data-move-steps]{overflow-wrap:anywhere}
+[data-move-steps] summary{min-height:44px;cursor:pointer;padding:10px 0}
+[data-move-steps] ol{margin:0;padding-inline-start:24px}
+[data-move-steps] li{padding:6px 0}
 
 .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .row4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -761,6 +765,7 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .habit-now[data-slot]>.btn2{min-width:var(--target);padding-inline:10px}
 .habit-time{min-height:var(--target);padding:4px 2px;background:var(--surf);color:var(--acc);border:1px solid var(--control-line);border-radius:12px;font-size:var(--text-small);font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 .habit-now .habit-minimum{flex:1 0 100%}
+.habit-minimum[hidden],[data-day-resume][hidden]{display:none}
 .habit-minimum{min-width:0;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:3px solid var(--acc);padding:4px 10px;overflow-wrap:anywhere;line-height:1.4}
 .habit-minimum .btn2{justify-self:start;max-width:100%;white-space:normal;min-height:var(--target)}
 .habit-now .tt{overflow-wrap:anywhere;white-space:normal}
