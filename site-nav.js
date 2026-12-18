@@ -65,7 +65,9 @@
     catch(e){pending=null;return null;}
   }
   function restore(s){
-    var X=app(),u=X.UI,previous=u.sheet,fromHabitsCalendar=u.view==='calendar'&&s.view==='habits'&&!!document.querySelector('[data-a="habitCalendarBack"]');
+    var X=app(),u=X.UI,previous=u.sheet;
+    var reviewDay=u.view==='calendar'&&s.view==='growth'&&document.querySelector('[data-a="reviewCalendarBack"]')?.dataset.v;
+    var fromHabitsCalendar=u.view==='calendar'&&s.view==='habits'&&!!document.querySelector('[data-a="habitCalendarBack"]');
     restoring=true;
     try{
       if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
@@ -97,6 +99,7 @@
       if(previous?.counterGoal&&!u.sheet)window.GROWTH?.focusCounterPace(previous);
       if(previous?.habitListOrigin&&!u.sheet)X.focusHabitList(previous.habitListOrigin);
       if(fromHabitsCalendar&&!u.sheet)X.focusHabitCalendar();
+      if(reviewDay&&!u.sheet)X.focusReviewCalendar?.(reviewDay);
     }finally{restoring=false;}
   }
   window.addEventListener('popstate',function(e){
