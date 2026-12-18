@@ -256,6 +256,13 @@
       return '<option value="'+E(h.id)+'"'+(sameHabit(h,step.habit)?' selected':'')+'>'+E(h.name+' · '+X.habitToday(h,X.T()).linked)+'</option>';
     }).join('');
   }
+  function habitChoicePreview(rows){
+    var h=step.habit&&rows.find(function(row){return sameHabit(row,step.habit);});
+    if(!h)return '';
+    var preview=X.habitPlanPreview(h);
+    return '<div class="cycle-step-source"><div class="cycle-practice-result"><b>'+E(h.name)+'</b><p>'+
+      E(preview||X.habitToday(h,X.T()).linked)+'</p></div></div>';
+  }
   function habitStepForm(g,locked){
     var rows=habitChoices(g);
     if(!rows.length){step.habit=null;return '';}
@@ -263,7 +270,8 @@
       '<form id="cycle-step-habit" data-goal="'+E(g.id)+'"><div class="cycle-start-fields">'+
       (rows.length>8||step.habitQuery?'<label>Поиск по привычкам<input id="cycle-habit-search" type="search" class="fld" autocomplete="off" value="'+E(step.habitQuery||'')+'"'+locked+'></label>':'')+
       '<label>Действующая привычка<select class="fld" id="cycle-habit-existing" name="habit" required'+locked+'>'+habitOptions(rows)+'</select></label></div>'+
-      '<p class="muted">Расписание и отметки останутся прежними.</p><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать привычку с целью</button></div></form></details>';
+      '<div id="cycle-habit-preview" role="status">'+habitChoicePreview(rows)+'</div>'+
+      '<div data-habit-confirm'+(step.habit?'':' hidden')+'><p class="muted">Расписание и отметки останутся прежними.</p><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать привычку с целью</button></div></div></form></details>';
   }
   async function checkHabitPick(s,pick,user){
     var row=await X.q(X.sb.from('habits').select('id,owner,name,paused,finished,updated_at').eq('id',pick.id).eq('owner',user).maybeSingle());
@@ -274,20 +282,110 @@
       throw new Error('Привычка изменилась. Проверь выбор ещё раз.');
     }
   }
+  function stepMinutes(value){
+    var text=String(value??'').trim();
+    return !text?null:/^[0-9]{1,4}$/.test(text)&&DAYPLAN.minutes(text,1)!==null?Number(text):false;
+  }
+  function draftFit(g){
+    if(!g||step.saving||step.pending)return null;
+    var minutes=stepMinutes(step.minutes);
+    if(!minutes)return null;
+    var fit=X.goalDraftDay(minutes,g.due_day,step.day);
+    if(!fit)return null;
+    return {day:fit.day,signature:JSON.stringify([X.T(),g.id,g.due_day,minutes,fit]),
+      text:'По оценкам с шагом: '+fit.known+' из '+fit.capacity+' мин. На отдых: '+fit.rest+' мин.'+
+        (fit.earlier?' Не учтены повторно дела, запланированные раньше со сроком в этот день: '+fit.earlier+'.':'')};
+  }
+  function stepLoad(g){
+    var minutes=stepMinutes(step.minutes);
+    if(minutes===false)return '<p class="err">Укажи от 1 до 1440 минут или оставь поле пустым.</p>';
+    var fit=draftFit(g),offer=fit?'<div class="cycle-step-source">'+
+      btn('cycleFitDay',(step.day?'Вместо этого · ':'В план · ')+E(X.dayWord(fit.day)),fit.day,fit.signature)+
+      '<p class="muted">'+E(fit.text)+'</p></div>':'';
+    if(!step.day)return offer;
+    if(step.day<X.T()||!GROWTH.helpers.realDay(step.day))return '';
+    var late=g?.due_day&&step.day>g.due_day;
+    return (late?'<p class="muted">Позже ориентира цели ('+E(X.fmtDM(g.due_day))+'). Дата цели не изменится.</p>':'')+
+      X.goalDraftPreview({owner:X.ME,due_date:step.day,estimate_min:minutes,subs:[]},step.day)+offer+
+      (step.previousDay&&step.previousDay>=X.T()?btn('cycleRestoreDay','Вернуть · '+E(X.dayWord(step.previousDay)),step.previousDay):'');
+  }
   function pendingStep(user,id){
     try{
       var d=JSON.parse(localStorage.getItem(stepKey(user,id)));
-      if(d&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(d.id)&&typeof d.title==='string'&&d.title.trim()&&d.title.length<=200&&(d.day===''||GROWTH.helpers.realDay(d.day)))return d;
+      if(d&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(d.id)&&typeof d.title==='string'&&d.title.trim()&&d.title.length<=200&&stepMinutes(d.minutes)!==false&&(d.day===''||GROWTH.helpers.realDay(d.day)))return d;
     }catch(e){}
     return null;
   }
-  function choiceOptions(choices){
-    var query=(step.query||'').trim();
-    var matches=query?choices.filter(function(t){return DAYPLAN.match(t,query);}):choices;
-    if(!matches.some(function(t){return t.id===step.selected;}))step.selected='';
-    return '<option value="">'+(matches.length?'Выбрать существующую задачу':'Нет совпадений')+'</option>'+matches.map(function(t){
+  function sameTitleTasks(title){
+    function norm(value){return String(value||'').trim().replace(/\s+/g,' ').toLowerCase().replace(/ё/g,'е');}
+    var key=norm(title);
+    return key?X.D.tasks.filter(function(t){
+      return actionable(t)&&!t.archived_at&&t.status!=='archived'&&norm(t.title)===key;
+    }):[];
+  }
+  function duplicateChoices(g){
+    var same=sameTitleTasks(step.title);
+    if(!same.length)return '';
+    var linked=new Set(goalTasks(g));
+    function option(t){
+      var first=DAYPLAN.firstIncomplete(t);
+      var text=taskTiming(t)+(t.due_time?' · '+t.due_time.slice(0,5):'')+(first?' · Шаг: '+first.t:'');
+      if(linked.has(t.id))return '<p>Уже связана · '+E(text)+'</p>';
+      return btn('cycleReuseTask','Выбрать · '+E(text),t.id);
+    }
+    return '<p>Такое название уже есть. Можно выбрать задачу без копии или добавить отдельную.</p>'+
+      same.slice(0,2).map(option).join('')+(same.length>2?'<details><summary>Ещё · '+(same.length-2)+'</summary>'+same.slice(2).map(option).join('')+'</details>':'');
+  }
+  function choiceVersion(t){
+    if(!t)return '';
+    return JSON.stringify([t.id,t.owner,t.title,t.details||'',t.status,t.done,t.archived_at,t.assignee,t.list_id,
+      t.due_date,t.due_time,t.deadline_date,t.action_revision,(t.subs||[]).map(function(s){return [s.id,s.t,!!s.done,s.estimate_min];})]);
+  }
+  function selectTask(t){
+    step.selected=t?.id||'';step.version=choiceVersion(t);
+  }
+  function clearChangedChoice(s){
+    s.selected='';s.version='';
+    s.error='Задача изменилась. Проверь её и выбери заново.';
+  }
+  async function checkTaskPick(s,id,version,user){
+    var row=await X.q(X.sb.from('tasks').select('*').eq('id',id).eq('owner',user).maybeSingle());
+    if(X.ME!==user||step!==s)throw new Error('Выбор изменился.');
+    var g=stepGoal(s.id),local=g&&stepCandidates(g).find(function(t){return t.id===id;});
+    if(!version||s.selected!==id||choiceVersion(row)!==version||choiceVersion(local)!==version){
+      clearChangedChoice(s);
+      await X.loadAll();
+      throw new Error(s.error);
+    }
+  }
+  function taskChoices(choices){
+    var query=(step.query||'').trim(),match=query?X.taskSearch(query):null;
+    var rows=match?choices.filter(match):choices;
+    var selected=rows.find(function(t){return t.id===step.selected;});
+    if(selected&&choiceVersion(selected)!==step.version){clearChangedChoice(step);selected=null;}
+    if(!selected)selectTask(null);
+    return {rows:rows,match:match,selected:selected};
+  }
+  function choiceOptions(result){
+    var rows=result.rows;
+    return '<option value="">'+(rows.length?'Выбрать задачу':'Нет совпадений')+'</option>'+rows.map(function(t){
       return '<option value="'+E(t.id)+'"'+(t.id===step.selected?' selected':'')+'>'+E(t.title+' · '+taskTiming(t))+'</option>';
     }).join('');
+  }
+  function choicePreview(result){
+    var match=result.match,rows=result.rows,t=result.selected||match&&rows.length===1&&rows[0];
+    if(!t){
+      if(!match)return '';
+      if(rows.length)return '<p class="muted">Найдено задач: '+rows.length+'</p>';
+      return '<p class="muted">Нет совпадений</p>'+(!step.saving&&step.query.trim().length<=200?
+        btn('cycleNewFromQuery',step.title.trim()?'К черновику задачи':'Взять текст для новой задачи'):'');
+    }
+    var hit=X.stepHit(t,match),first=DAYPLAN.firstIncomplete(t);
+    var note=match&&t.details&&!match({...t,details:''})?'<span class="step-hit">Заметка: '+E(X.inboxExcerpt(t.details,step.query))+'</span>':'';
+    return '<div class="cycle-step-source"><div class="cycle-practice-result"><b>'+E(t.title)+'</b>'+
+      hit+note+(!hit&&first?'<span class="step-hit">Следующий шаг: '+E(first.t)+'</span>':'')+
+      '<p class="muted">'+E(taskTiming(t)+(t.due_time?' · время плана '+t.due_time.slice(0,5):''))+'</p></div>'+
+      (result.selected||step.saving?'':btn('cyclePickFound','Выбрать эту задачу',t.id))+'</div>';
   }
   function stepSession(g){
     if(!step?.session||step.pending||step.id!==g.id)return null;
@@ -309,15 +407,18 @@
   function stepView(g){
     if(!step||!g||step.id!==g.id)return '';
     var pending=step.pending,known=pending&&own(X.D.tasks,pending.id),choices=stepCandidates(g),locked=step.saving?' disabled':'';
+    var result=!pending&&choices.length?taskChoices(choices):null;
     return '<section class="cycle-review" aria-labelledby="cycle-step-title"><div class="cycle-review-head"><h2 id="cycle-step-title" tabindex="-1">Следующий шаг</h2><button class="btn2" type="button" data-a="cycleStepClose"'+locked+'>Свернуть</button></div>'+
       stepContext(g)+(step.error?'<p class="err" role="alert">'+E(step.error)+'</p>':'')+
       (choices.length&&!pending?'<form id="cycle-step-link"><div class="cycle-start-fields">'+
-      (choices.length>8||step.query?'<label for="cycle-step-search"><span>Поиск по задачам</span><input id="cycle-step-search" type="search" class="fld" autocomplete="off" value="'+E(step.query||'')+'"'+locked+'></label>':'')+
-      '<label for="cycle-step-existing"><span>Есть подходящая задача?</span><select id="cycle-step-existing" name="task" class="fld" required'+locked+'>'+choiceOptions(choices)+'</select></label></div><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать с целью</button></div><p class="muted">Дата и другие настройки выбранной задачи не изменятся.</p></form>':'')+
+      (choices.length>8||step.query?'<label for="cycle-step-search"><span>Поиск по задачам</span><input id="cycle-step-search" placeholder="Текст, план или срок 15.12" type="search" class="fld" autocomplete="off" value="'+E(step.query||'')+'"'+locked+'></label>':'')+
+      '<label for="cycle-step-existing"'+(result.rows.length?'':' hidden')+'><span>Есть подходящая задача?</span><select id="cycle-step-existing" name="task" class="fld" required'+locked+'>'+choiceOptions(result)+'</select></label></div><div id="cycle-step-preview" role="status">'+choicePreview(result)+'</div><div data-step-confirm'+(result.selected?'':' hidden')+'><div class="cycle-actions"><button type="submit" class="btn"'+locked+'>Связать с целью</button></div><p class="muted">Дата и другие настройки выбранной задачи не изменятся.</p></div></form>':'')+
       (pending?'':habitStepForm(g,locked))+
-      (choices.length&&!pending?'<details class="cycle-advanced"'+(step.newOpen?' open':'')+'><summary>Создать новую задачу</summary>':'')+
+      (choices.length&&!pending?'<details class="cycle-advanced" id="cycle-step-draft"'+(step.newOpen?' open':'')+'><summary>Создать новую задачу</summary>':'')+
       '<form id="cycle-step-create">'+(pending?'<p class="muted">'+(known?'Задача уже сохранена. Проверь связь с целью.':'Проверь сохранение уже отправленной задачи. Повтор не создаст копию.')+'</p><p><b>'+E(known&&X.hiddenTask(known)?'Задача в скрытом списке':known?known.title:pending.title)+'</b>'+(known?(X.hiddenTask(known)?'':E(' · '+taskTiming(known))):pending.day?' · '+E(X.fmtDM(pending.day)):'')+'</p>':
-      '<div class="cycle-start-fields"><label for="cycle-step-new"><span>Что сделать</span>'+FORMUI.line('id="cycle-step-new" name="title" class="fld" maxlength="200" required'+locked,step.title)+'</label><label for="cycle-step-day"><span>День выполнения (необязательно)</span><input id="cycle-step-day" name="day" type="date" class="fld" min="'+E(X.T())+'" value="'+E(step.day)+'"'+locked+'></label></div>')+
+      '<div class="cycle-start-fields"><label for="cycle-step-new"><span>Что сделать</span>'+FORMUI.line('id="cycle-step-new" name="title" class="fld" maxlength="200" required'+locked,step.title)+'</label><label for="cycle-step-day"><span>День выполнения (необязательно)</span><input id="cycle-step-day" name="day" type="date" class="fld" min="'+E(X.T())+'" value="'+E(step.day)+'"'+locked+'></label>'+
+      '<label for="cycle-step-minutes"><span>Минуты (необязательно)</span><input id="cycle-step-minutes" name="minutes" class="fld" inputmode="numeric" value="'+E(step.minutes||'')+'"'+locked+'></label></div>'+
+      '<div id="cycle-step-load" role="status">'+stepLoad(g)+'</div><div id="cycle-step-duplicates" role="status">'+duplicateChoices(g)+'</div>')+
       '<div class="cycle-actions"><button type="submit" class="'+(choices.length&&!pending?'btn2':'btn')+'"'+locked+'>'+E(step.saving?'Сохраняю…':pending?'Проверить и связать':'Добавить задачу')+'</button></div></form>'+(choices.length&&!pending?'</details>':'')+'</section>';
   }
   function weekStrip(h,t){
@@ -477,7 +578,7 @@
     (m.entries||[]).forEach(function(e){views.add(dest[e.t]||(/cooking/.test(e.t)?'food':'well'));});
     return '<div class="route-answer"><small>Фокус: '+E(m.route.title)+'</small>'+(c&&(c.tasks.length||c.habits.length)?btn('routeLink','Связать сохранённое с целью: '+E(clean(g.title,65)),String(i)):m.route.goalTitle?'<small>Цель: '+E(m.route.goalTitle)+'</small>':'')+(views.size?'<div class="route-answer-actions">'+Array.from(views,function(k){return btn('go','Открыть: '+E(scenes[k][0]),k);}).join('')+'</div>':'')+'</div>';
   }
-  async function linkRecords(goalId,ids,user){
+  async function linkRecords(goalId,ids,user,check){
     if(!user||X.ME!==user)throw new Error('Аккаунт изменился');
     var g=await X.q(X.sb.from('growth_goals').select('id,status,link_task_ids,link_habit_ids').eq('id',goalId).eq('owner',user).maybeSingle());
     if(X.ME!==user)throw new Error('Аккаунт изменился');
@@ -489,6 +590,8 @@
       await GROWTH.refresh();return false;
     }
     if(patch.link_task_ids.length>20||patch.link_habit_ids.length>20)throw new Error('В цели можно сохранить до 20 задач и до 20 привычек');
+    if(check)await check();
+    if(X.ME!==user)throw new Error('Аккаунт изменился');
     var result=await X.q(X.sb.from('growth_goals').update(patch).eq('id',g.id).eq('owner',user).eq('status','active').eq('link_task_ids','{'+taskLinks.join(',')+'}').eq('link_habit_ids','{'+habitLinks.join(',')+'}').select('id').maybeSingle());
     if(X.ME!==user)throw new Error('Аккаунт изменился');
     if(!result){await GROWTH.refresh();throw new Error('Связи цели уже изменились. Проверь их и повтори при необходимости.');}
@@ -505,6 +608,9 @@
     if(!task){
       if(validate)validate();
       var row={id:draft.id,owner:user,title:draft.title,due_date:draft.day||null,due_time:null,details:'',status:'active',remind_every:0,remind_times:0,recur:'none',recur_n:2,recur_days:[],prio:0,subs:[]};
+      var estimate=stepMinutes(draft.minutes);
+      if(estimate===false)throw new Error('Проверь длительность шага.');
+      if(estimate)row.estimate_min=estimate;
       try{ensure();task=await X.q(X.sb.from('tasks').insert(row).select().single());}
       catch(e){task=await read();if(!task)throw e;}
     }
@@ -524,27 +630,42 @@
     if(el.form.id==='cycle-step-habit'){
       var goal=stepGoal(step.id);if(!goal||step.pending||el.form.dataset.goal!==goal.id)return;
       step.habitOpen=true;
+      var habits=habitChoices(goal);
       if(el.id==='cycle-habit-search'&&e.type==='input'){
         step.habitQuery=el.value;
-        el.form.elements.habit.innerHTML=habitOptions(habitChoices(goal));
+        el.form.elements.habit.innerHTML=habitOptions(habits);
       }else if(el.name==='habit'){
-        var h=habitChoices(goal).find(function(item){return item.id===el.value;});
+        var h=habits.find(function(item){return item.id===el.value;});
         step.habit=h?{id:h.id,name:h.name,version:h.updated_at||null}:null;
       }
+      el.form.querySelector('#cycle-habit-preview').innerHTML=habitChoicePreview(habits);
+      el.form.querySelector('[data-habit-confirm]').hidden=!step.habit;
       return;
     }
-    if(el.id==='cycle-step-search'&&e.type==='input'){
-      var g=stepGoal(step.id);if(!g)return;
-      step.query=el.value;
-      el.form.elements.task.innerHTML=choiceOptions(stepCandidates(g));
+    if(el.form.id==='cycle-step-link'&&(el.id==='cycle-step-search'&&e.type==='input'||el.name==='task')){
+      var g=stepGoal(step.id);if(!g||step.pending)return;
+      var choices=stepCandidates(g);
+      if(el.name==='task')selectTask(choices.find(function(t){return t.id===el.value;}));else step.query=el.value;
+      var result=taskChoices(choices);
+      if(el.name!=='task')el.form.elements.task.innerHTML=choiceOptions(result);
+      el.form.elements.task.closest('label').hidden=!result.rows.length;
+      el.form.querySelector('[data-step-confirm]').hidden=!result.selected;
+      el.form.querySelector('#cycle-step-preview').innerHTML=choicePreview(result);
     }
-    if(el.form.id==='cycle-step-link'&&el.name==='task')step.selected=el.value;
-    if(el.form.id==='cycle-step-create'&&!step.pending&&['title','day'].includes(el.name)){step[el.name]=el.value;step.newOpen=true;}
+    if(el.form.id==='cycle-step-create'&&!step.pending&&['title','day','minutes'].includes(el.name)){
+      if(el.name==='day')step.previousDay='';
+      step[el.name]=el.value;step.newOpen=true;
+      var currentGoal=stepGoal(step.id);
+      if(el.name!=='title')el.form.querySelector('#cycle-step-load').innerHTML=stepLoad(currentGoal);
+      if(el.name==='title'&&currentGoal)el.form.querySelector('#cycle-step-duplicates').innerHTML=duplicateChoices(currentGoal);
+      var toDraft=document.querySelector('[data-a="cycleNewFromQuery"]');
+      if(toDraft)toDraft.textContent=step.title.trim()?'К черновику задачи':'Взять текст для новой задачи';
+    }
   }
   async function submitStep(form){
     var s=step,user=X.ME,g=s&&stepGoal(s.id);
     if(!g||s.saving||!form.isConnected)return;
-    var create=form.id==='cycle-step-create',taskId=s.selected,habit=form.id==='cycle-step-habit',pick=s.habit;
+    var create=form.id==='cycle-step-create',taskId=s.selected,version=s.version,habit=form.id==='cycle-step-habit',pick=s.habit;
     if(!create&&s.pending)return;
     s.error='';
     if(habit){
@@ -552,22 +673,24 @@
         s.error='Выбери действующую привычку.';s.habitOpen=true;X.render();return;
       }
     }else if(create&&!s.pending){
-      var title=s.title.trim(),day=s.day;
+      var title=s.title.trim(),day=s.day,minutes=stepMinutes(s.minutes);
+      if(minutes===false){s.error='Проверь длительность шага.';X.render();document.getElementById('cycle-step-minutes')?.focus();return;}
       if(!title||title.length>200||day&&(!GROWTH.helpers.realDay(day)||day<X.T())){s.error='Укажи название и, если нужно, день не раньше сегодня.';X.render();return;}
       if((g.link_task_ids||[]).length>=20){s.error='У цели уже 20 задач. Убери ненужную связь в карточке цели.';X.render();return;}
-      s.pending={id:crypto.randomUUID(),title:title,day:day};
+      s.pending={id:crypto.randomUUID(),title:title,day:day,minutes:minutes};
       try{localStorage.setItem(stepKey(user,g.id),JSON.stringify(s.pending));}catch(e){}
-    }else if(!create&&!stepCandidates(g).some(function(t){return t.id===taskId;})){
+    }else if(!create&&(!version||form.elements.task.value!==taskId||!stepCandidates(g).some(function(t){return t.id===taskId&&choiceVersion(t)===version;}))){
       s.error='Выбери доступную личную задачу.';X.render();return;
     }
     s.saving=true;X.render();
     try{
       if(create)taskId=(await saveGoalTask(user,s.pending)).id;
       if(habit)await checkHabitPick(s,pick,user);
-      await linkRecords(g.id,habit?{tasks:[],habits:[pick.id]}:{tasks:[taskId],habits:[]},user);
+      await linkRecords(g.id,habit?{tasks:[],habits:[pick.id]}:{tasks:[taskId],habits:[]},user,
+        !create&&!habit?function(){return checkTaskPick(s,taskId,version,user);}:null);
       if(X.ME!==user)return;
       if(create)try{localStorage.removeItem(stepKey(user,g.id));}catch(e){}
-      if(habit&&(s.title||s.day||s.selected)){s.habit=null;s.habitOpen=false;s.habitQuery='';}
+      if(habit&&(s.title||s.day||s.minutes||s.selected)){s.habit=null;s.habitOpen=false;s.habitQuery='';}
       else stepDrafts.delete(g.id);
       if(step===s)step=null;
       X.toast(habit?'Привычка связана с целью.':create?'Задача добавлена и связана с целью.':'Существующая задача связана с целью.');
@@ -605,7 +728,9 @@
     X.render();var select=document.getElementById('cycle-goal');if(select)select.focus({preventScroll:true});
   });
   document.addEventListener('toggle',function(e){
-    if(step&&e.target.id==='cycle-step-routine'&&e.target.isConnected)step.habitOpen=e.target.open;
+    if(!step||!e.target.isConnected)return;
+    if(e.target.id==='cycle-step-routine')step.habitOpen=e.target.open;
+    if(e.target.id==='cycle-step-draft')step.newOpen=e.target.open;
   },true);
   document.addEventListener('input',stepField);
   document.addEventListener('keydown',function(e){
@@ -613,7 +738,10 @@
       e.preventDefault();e.target.form.elements.habit.focus();return;
     }
     if(e.target.id==='cycle-step-search'&&e.key==='Enter'&&!e.isComposing){
-      e.preventDefault();e.target.form.elements.task.focus();
+      e.preventDefault();
+      var form=e.target.form;
+      if(form.elements.task.options.length>1)form.elements.task.focus();
+      else form.querySelector('[data-a="cycleNewFromQuery"]')?.focus();
     }
   });
   document.addEventListener('submit',function(e){
@@ -631,12 +759,12 @@
       X.toast('Сохрани или очисти начатый шаг. Черновик не изменён.');return;
     }
     var linked=new Set(goalTasks(g));
-    var matches=X.D.tasks.filter(function(t){return actionable(t)&&!t.archived_at&&t.title.trim().toLowerCase()===title.toLowerCase();});
+    var matches=sameTitleTasks(title);
     if(matches.some(function(t){return linked.has(t.id);})){
       X.toast('Такая задача уже связана с целью. Копия не создана.');return;
     }
-    var same=matches[0];
-    if(same){step.selected=same.id;step.query='';step.newOpen=false;}
+    var same=matches.length===1&&matches[0];
+    if(same){selectTask(same);step.query='';step.newOpen=false;}
     else{step.title=title;step.newOpen=true;}
     step.error='';X.render();
     var field=document.getElementById(same?'cycle-step-existing':'cycle-step-new');
@@ -652,6 +780,49 @@
     X.render();
     var el=document.getElementById('cycle-step-title');if(el)el.focus();
   }
+  A.cycleFitDay=function(day,signature,el){
+    var g=step&&stepGoal(step.id);
+    if(!g||step.pending||step.saving||!el?.isConnected||!el.closest('#cycle-step-load'))return;
+    var fit=draftFit(g);
+    if(!fit||fit.day!==day||fit.signature!==signature){
+      X.render();X.toast('Нагрузка или ориентир изменились. Проверь день ещё раз.');return;
+    }
+    step.previousDay=step.day;
+    step.day=day;step.newOpen=true;X.render();
+    document.getElementById('cycle-step-day')?.focus();
+  };
+  A.cycleRestoreDay=function(day,id,el){
+    if(!step||step.saving||step.pending||!stepGoal(step.id)||!el?.isConnected||!el.closest('#cycle-step-load')||
+       !day||day!==step.previousDay||day<X.T())return;
+    step.previousDay='';step.day=day;step.newOpen=true;X.render();
+    document.getElementById('cycle-step-day')?.focus();
+  };
+  A.cycleReuseTask=function(id,unused,el){
+    var g=step&&stepGoal(step.id);
+    if(!g||step.saving||step.pending||!el?.isConnected||!el.closest('#cycle-step-duplicates'))return;
+    var task=sameTitleTasks(step.title).find(function(t){return t.id===id;});
+    if(!task||goalTasks(g).includes(id)){X.render();X.toast('Список задач изменился. Проверь выбор.');return;}
+    selectTask(task);step.query='';step.newOpen=false;step.error='';X.render();
+    var field=document.getElementById('cycle-step-existing');
+    field?.focus();field?.scrollIntoView?.({block:'nearest'});
+  };
+  A.cycleNewFromQuery=function(v,id,el){
+    var g=step&&stepGoal(step.id),text=step?.query?.trim();
+    if(!g||step.saving||step.pending||!text||text.length>200||!el?.isConnected||!el.closest('#cycle-step-preview'))return;
+    if(taskChoices(stepCandidates(g)).rows.length){X.render();X.toast('Нашлись задачи. Проверь список.');return;}
+    if(!step.title.trim())step.title=text;
+    step.newOpen=true;step.error='';X.render();
+    var field=document.getElementById('cycle-step-new');
+    field?.focus();field?.scrollIntoView?.({block:'nearest'});
+  };
+  A.cyclePickFound=function(id,unused,el){
+    var g=step&&stepGoal(step.id);
+    if(!g||step.saving||step.pending||!el?.isConnected||!el.closest('#cycle-step-preview'))return;
+    var result=taskChoices(stepCandidates(g));
+    if(!result.match||result.rows.length!==1||result.rows[0].id!==id||result.selected){X.render();return;}
+    selectTask(result.rows[0]);X.render();
+    document.querySelector('#cycle-step-link [type="submit"]')?.focus();
+  };
   A.cycleStepOpen=function(id){openStep(id);};
   A.cycleStepClose=function(){
     if(!step||step.saving)return;

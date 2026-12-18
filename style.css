@@ -759,12 +759,16 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .goal-origins summary{padding:12px 0;cursor:pointer;font-size:var(--text-label)}
 .goal-origins details .day-goal{width:100%;margin-bottom:4px}
 .day-goal{display:block;min-width:0;max-width:100%;padding:8px 10px;min-height:44px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;font-size:var(--text-label);text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.day-overlap :is(.day-fold,.overlap-results){min-width:0;max-width:100%;box-sizing:border-box}
+.day-overlap .overlap-results{display:grid;gap:8px;margin-top:8px}
+.day-overlap [data-overlap-group]{box-sizing:border-box;width:100%;max-width:100%;min-width:0}
 .day-overlap .overlap-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;min-width:0}
 .day-overlap .overlap-row .day-goal{text-decoration:none;line-height:1.35;color:var(--ink)}
 .overlap-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-weight:400;text-decoration:underline;text-underline-offset:2px}
 .overlap-due{display:block;font-weight:400}
 .overlap-due.urgent{color:var(--warn);font-weight:600}
 .overlap-title.overlap-focus{-webkit-line-clamp:1}
+.day-overlap .overlap-actions{display:grid;align-content:center;gap:4px}
 .day-overlap .overlap-row .btn2{padding-inline:8px;min-width:0;font-size:var(--text-label)}
 .day-warning:has(button){display:grid;gap:8px;min-width:0}
 .day-plan :is(p,.gh){margin:0}
@@ -1160,6 +1164,14 @@ button[aria-busy="true"]{cursor:progress}
 .growth-empty{text-align:center;padding:24px 12px}
 .growth-health-hint{padding:12px 14px;background:var(--soft);border-radius:12px}
 .growth-log{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-width:0;line-height:1.4;overflow-wrap:anywhere}
+.practice-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:stretch}
+.practice-actions:has([data-a="grLogStep"]){grid-template-columns:repeat(2,minmax(0,1fr)) auto}
+.practice-actions>.btn2{min-width:0;padding:5px 3px;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.practice-actions details{display:contents}
+.practice-actions details::details-content{grid-column:1/-1}
+.practice-actions summary{cursor:pointer;min-height:44px;align-content:center;font-size:var(--text-label);padding-inline:3px}
+.practice-actions .growth-actions{grid-column:1/-1}
+.practice-actions .growth-actions .btn2{flex:1;padding-inline:5px;white-space:normal}
 .growth-log>strong,.growth-log>b{font-size:var(--text-body);font-weight:var(--weight-strong);min-width:0}
 .growth-log>small{color:var(--muted);font-size:var(--text-small)}
 @media(max-width:700px){.growth-grid{grid-template-columns:minmax(0,1fr)}}
@@ -1242,6 +1254,10 @@ button[aria-busy="true"]{cursor:progress}
 .cycle-presets .chip{flex:none;min-height:44px}
 .cycle-start-fields{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .cycle-start-fields label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;align-content:start;min-width:0}
+#cycle-step-duplicates:not(:empty){display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+#cycle-step-duplicates .btn2{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#cycle-step-duplicates summary{cursor:pointer;padding-block:10px}
+#cycle-step-link [hidden]{display:none}
 .cycle-start-fields span{font-size:13px;color:var(--muted)}
 .cycle-start-fields .fld,.cycle-advanced .fld{box-sizing:border-box;width:100%;min-width:0}
 #cycle-timing{margin:.5rem 0;overflow-wrap:anywhere;line-height:1.45}
@@ -1496,6 +1512,10 @@ select.fld:not([multiple]):not([size]){
 [data-practice-watch]:not(:empty){margin-top:8px}
 [data-practice-watch] button{min-height:44px}
 [data-practice-watch] strong{font-size:1.28rem;font-variant-numeric:tabular-nums}
+#gr-sample-exercise:empty{display:none}
+#gr-sample-exercise p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto}
+.practice-recent summary{cursor:pointer;min-height:44px;align-content:center;font-weight:var(--weight-medium)}
+.practice-recent .btn2{display:block;width:100%;margin-bottom:6px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .practice-minutes{margin-top:8px;gap:6px}
 .practice-minutes .chip{flex:1 1 auto;padding:7px 10px;min-height:44px}
 
