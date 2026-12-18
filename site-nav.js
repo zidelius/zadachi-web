@@ -93,6 +93,9 @@
       if(window.NOTEFILES)NOTEFILES.restoreNav(u.noteId?s.file:null);
       var m=main();if(m)m.scrollTop=s.scroll||0;
       if(previous?.loadDay&&!u.sheet)X.focusHabitLoad(previous);
+      if(previous?.weekBudget&&!u.sheet)X.focusWeekBudget(previous);
+      if(previous?.counterGoal&&!u.sheet)window.GROWTH?.focusCounterPace(previous);
+      if(previous?.habitListOrigin&&!u.sheet)X.focusHabitList(previous.habitListOrigin);
       if(fromHabitsCalendar&&!u.sheet)X.focusHabitCalendar();
     }finally{restoring=false;}
   }
@@ -105,7 +108,7 @@
       // History can restore the old scroll offset after popstate, even if the
       // selected step moved to the top of a long list while the sheet was open.
       var target=document.activeElement;
-      if(target?.matches('.next-options button, .day-review [data-a=carryBreak], [data-kind=habitSearch], [data-habit-load] button, .day-review [data-kind=carry], [data-carry-result] h2, #day-focus, .day-plan button, [data-return-mark], [data-return-mark] button, [data-ring-mark] button')){
+      if(target?.matches('#today-habit-results [data-habit-row] .tb, .next-options button, .day-review [data-a=carryBreak], [data-kind=habitSearch], [data-habit-load] button, .day-review [data-kind=carry], [data-carry-result] h2, #day-focus, .day-plan button, [data-return-mark], [data-return-mark] button, [data-ring-mark] button')){
         setTimeout(function(){
           if(!active()||pending||restoring||target!==document.activeElement||!target.isConnected||app().UI.sheet)return;
           var rect=target.getBoundingClientRect();
