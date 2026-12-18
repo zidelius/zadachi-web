@@ -75,7 +75,8 @@
   function restore(s){
     var X=app(),u=X.UI,previous=u.sheet;
     var weekDay=u.view==='calendar'&&u.cal==='day'&&s.view==='calendar'&&s.calendar?.[0]==='week'&&u.calDay;
-    var reviewDay=u.view==='calendar'&&s.view==='growth'&&document.querySelector('[data-a="reviewCalendarBack"]')?.dataset.v;
+    var reviewBack=u.view==='calendar'&&s.view==='growth'&&document.querySelector('[data-a="reviewCalendarBack"]');
+    var reviewDay=reviewBack?.dataset?.v;
     var fromHabitsCalendar=u.view==='calendar'&&s.view==='habits'&&!!document.querySelector('[data-a="habitCalendarBack"]');
     restoring=true;
     try{
@@ -107,10 +108,12 @@
       if(!previous&&!u.sheet&&!fromHabitsCalendar&&!reviewDay)X.navRestoreList?.(m,s.place);
       if(previous?.loadDay&&!u.sheet)X.focusHabitLoad(previous);
       if(previous?.weekBudget&&!u.sheet)X.focusWeekBudget(previous);
+      if(previous?.unknownGuard&&u.sheet===previous.back)X.focusMoveUnknown?.(previous,false);
+      if(previous?.goalReview&&!u.sheet)window.GROWTH?.focusReviewTask(previous.goalReview);
       if(previous?.counterGoal&&!u.sheet)window.GROWTH?.focusCounterPace(previous);
       if(previous?.habitListOrigin&&!u.sheet)X.focusHabitList(previous.habitListOrigin);
       if(fromHabitsCalendar&&!u.sheet)X.focusHabitCalendar();
-      if(reviewDay&&!u.sheet)X.focusReviewCalendar?.(reviewDay);
+      if(reviewDay&&!u.sheet)X.focusReviewCalendar?.(reviewDay,reviewBack.hasAttribute('data-decision-back'));
       if(weekDay&&!u.sheet)X.focusCalendarWeek?.(weekDay);
     }finally{restoring=false;}
   }
