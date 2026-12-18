@@ -662,6 +662,7 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .why-pick.fld{max-width:100%;min-width:0;width:100%;font-size:14px;margin-top:5px;text-overflow:ellipsis}
 .cycle-start-fields>div,.growth-form>.growth-wide{min-width:0}
 .goal-stages{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;overflow-wrap:anywhere}
+[data-target-route] .week-item>.link,[data-a="grTargetTasks"]{min-height:44px}
 .goal-stages>button.btn2{display:grid;justify-items:start;gap:4px;text-align:left;white-space:normal;min-height:44px}
 .goal-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
 .goal-choice .goal-alternative{min-width:0;max-width:100%;width:100%;flex:1 1 155px;box-sizing:border-box;text-overflow:ellipsis}
@@ -680,13 +681,30 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .period-picker button{flex:1;min-width:0;min-height:44px;font-weight:600;font-size:var(--text-label);border-radius:10px}
 .period-picker [aria-pressed=true]{background:var(--acc);color:var(--on-acc);text-decoration:underline;text-underline-offset:4px}
 .period-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:12px;margin:14px 0;overflow-wrap:anywhere}
+.period-line{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.period-line .link{min-height:var(--target);padding:0 4px}
+.review-days,.review-days [data-review-date]{scroll-margin-top:12px}
 .review-days label{display:block;margin:10px 0;font-size:var(--text-label)}
 .period-habits input[type=search],.review-days input[type=search]{box-sizing:border-box;width:100%;min-width:0}
 .review-days .growth-card{overflow-wrap:anywhere}
 #gr-day-results>.btn2{margin:10px 6px 0 0}
 .period-compare{margin-bottom:14px;min-width:0;overflow-wrap:anywhere;font-size:var(--text-label)}
+.period-compare>[data-a="grCompareToday"],.period-compare>[data-a="grCompareBack"],.period-habits [data-a="grHabitToday"]{display:block;text-align:left;min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.period-compare>[data-a="grCompareToday"],.period-habits [data-a="grHabitToday"]{color:var(--ok);font-weight:600}
+[data-review-today] .link{min-height:44px;text-align:left}
 .period-compare table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:10px 0}
 .period-compare th,.period-compare td{text-align:right;padding:8px 2px;border-bottom:1px solid var(--line)}
+.period-compare td:has(button){padding:0}
+.period-compare td button{width:100%;min-width:44px;min-height:44px;text-align:right;padding:0 2px;color:var(--ok);font-weight:600}
+.period-compare td button[aria-expanded=true]{background:var(--bg);outline:1px solid var(--control-line);border-radius:8px}
+.compare-evidence{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:10px 0;padding:10px;background:var(--bg);border-radius:10px}
+.compare-evidence .link{min-height:44px}
+.compare-evidence .growth-note{overflow-wrap:anywhere;white-space:pre-line}
+.compare-evidence .compare-brief{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.compare-evidence .link+.link{margin-inline-start:8px}
+.compare-evidence,.compare-evidence [data-compare-date]{scroll-margin-top:12px}
+.compare-evidence .day-plan-head{gap:4px}
+.compare-evidence [data-compare-date]{padding-top:8px;border-top:1px solid var(--line);line-height:1.45}
 .period-compare th:first-child{text-align:left;width:48%}
 .period-compare tbody th{font-weight:400}
 .period-compare label{display:block;min-width:0}
@@ -699,9 +717,11 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .goal-history ol{list-style:none;padding:0;margin:0}
 .goal-history li{padding:9px 0;border-top:1px solid var(--line);line-height:1.55}
 .carry-peers{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;font-size:var(--text-label)}
+[data-peer-load]{text-wrap:balance}
+.day-review [data-a="peerFit"]{min-width:0;min-height:44px;text-align:left;overflow-wrap:anywhere;white-space:normal;color:var(--ok);line-height:1.45}
 .carry-peers .link{min-height:var(--target)}
 .day-review{scroll-margin-top:16px}
-.day-review .carry-near{display:block;min-width:0;text-align:left;overflow-wrap:anywhere;white-space:normal;min-height:var(--target);padding:8px 10px;background:var(--surf);border-left:3px solid var(--warn);border-radius:8px;text-decoration:none}
+.day-plan>.carry-near,.day-review .carry-near{display:block;min-width:0;text-align:left;overflow-wrap:anywhere;white-space:normal;min-height:var(--target);padding:8px 10px;background:var(--surf);border-left:3px solid var(--warn);border-radius:8px;text-decoration:none}
 .carry-near b{color:var(--ink)}
 .carry-near span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-decoration:underline;text-underline-offset:2px}
 .day-review{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0}
@@ -711,6 +731,15 @@ body.pc .tabs.dragging,body.pc .chipsrow.dragging,body.pc .habits.dragging{curso
 .day-load-detail{min-width:0;border-top:1px solid var(--line);font-size:var(--text-label)}
 .day-load-detail>summary{cursor:pointer;min-height:var(--target);align-content:center;font-weight:var(--weight-strong);overflow-wrap:anywhere}
 .day-load-detail[open]>*+*{margin-top:6px}
+.day-current .day-next{min-width:0;flex:1}
+.day-current .day-next>b{display:block}
+.day-current .day-next:has(.day-parent)>b{display:inline}
+.focus-title{display:flex;align-items:center;width:100%;text-align:left;color:inherit;font:inherit;background:none;border:0;padding:0;gap:8px;cursor:pointer}
+.focus-title>*{min-width:0;overflow-wrap:anywhere}
+.focus-title .day-separator{display:none}
+.focus-title::after{content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 5px 4px 0}
+.focus-title[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:-4px}
+.day-current .focus-title[aria-expanded=false]>*{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--lines);overflow:hidden}
 .day-current{display:flex;align-items:center;gap:10px;min-width:0}
 @media(max-width:480px){
   .day-plan{gap:7px;padding:10px 12px}
@@ -788,6 +817,9 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 .day-fold>summary{min-height:var(--target);align-content:center;cursor:pointer;font-weight:var(--weight-strong);font-size:var(--text-label)}
 .day-fold[open]{padding-bottom:8px}
 .resume-one>summary{overflow-wrap:anywhere;padding-block:6px}
+.day-plan>.habit-return{margin:0;padding:0 6px}
+.day-plan>.habit-return .day-actions{gap:4px}
+.day-plan>.habit-return .day-actions button{flex:1 0 min-content;min-height:44px;padding:4px;font-size:var(--text-label)}
 .resume-one .habit-return{margin:0;padding:4px 8px}
 .day-fold>.search{margin:4px 0 8px;padding-block:2px}
 .day-fold .past-adjacent{margin-bottom:8px}
@@ -800,6 +832,19 @@ button.day-budget-brief strong{text-decoration:underline;text-underline-offset:3
 #carry-results .fchip,#upcoming-results .fchip{max-width:100%;white-space:normal;overflow-wrap:anywhere;padding-block:6px;line-height:1.3}
 .day-fold [data-a="foldResume"]{display:block;min-height:var(--target);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
 .inbox-receipt{display:grid;gap:6px;padding:12px;margin:6px 0;border:1px solid var(--line);border-radius:var(--r);overflow-wrap:anywhere;scroll-margin-block:12px calc(190px + env(safe-area-inset-bottom,0px));font-size:var(--text-label)}
+.inbox-filters,#inbox-extra{gap:6px}
+.inbox-filters{margin-top:8px}
+.inbox-filters .fchip{max-width:100%;padding:5px 10px;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+#inbox-extra{flex-basis:100%}
+#inbox-extra[hidden]{display:none}
+.inbox-start,.inbox-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.inbox-start{margin:10px 0 0}
+.inbox-start .inbox-range{flex:1 1 106px;min-width:0;margin:0}
+.inbox-range select.fld{width:100%;box-sizing:border-box;font-size:var(--text-label);padding:6px;min-height:var(--target)}
+.inbox-start .day-review{flex:2 1 142px;margin:0;min-width:0}
+.inbox-start .btn2{white-space:normal;padding:5px 8px;line-height:1.3;min-height:var(--target)}
+.inbox-summary{justify-content:space-between}
+.inbox-summary .gh{margin:0}
 #inbox-results:has(>.inbox-receipt){padding-bottom:100px}
 body.pc .inbox-receipt{scroll-margin-bottom:110px}
 body.pc #inbox-results:has(>.inbox-receipt){padding-bottom:56px}
@@ -1123,6 +1168,11 @@ button[aria-busy="true"]{cursor:progress}
 /* ===== Развитие: цели, практика и восстановление в той же системе ===== */
 .growth-view{min-width:0}
 .growth-tabs{margin-bottom:var(--space-4)}
+@media(max-width:480px){
+  .growth-view .top .tbtns{flex:1 1 100%;gap:6px}
+  .growth-view .top .tbtns button{flex:1 0 auto;min-height:var(--target);padding-inline:7px}
+  .growth-view .top .tbtns .route-launch span{display:inline}
+}
 .growth-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4);align-items:stretch;margin-top:var(--space-4)}
 .growth-card{display:flex;flex-direction:column;gap:var(--space-3);min-width:0;padding:18px;border:1px solid var(--line);border-radius:var(--r);background:var(--surf)}
 .growth-card h2,.growth-card h3{margin:0;font-weight:var(--weight-strong);font-size:var(--text-card);line-height:1.35;letter-spacing:-.01em;overflow-wrap:anywhere}
@@ -1139,6 +1189,9 @@ button[aria-busy="true"]{cursor:progress}
 #gr-goal-conflict h3{margin:0;font-size:1rem}
 #gr-goal-conflict p:not(.growth-note){white-space:pre-wrap;max-height:24vh;overflow:auto;background:var(--bg);padding:8px;border-radius:8px}
 .decision-days,#gr-decision-choice:not(:empty){display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-block:8px}
+#gr-short-name,#gr-match-scope{width:100%;max-width:100%;min-width:0;box-sizing:border-box;text-overflow:ellipsis}
+.decision-duration{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-block:8px}
+.decision-duration select{width:auto;max-width:100%;min-height:44px}
 .decision-days select,.decision-days .day-goal,#gr-decision-choice button{width:100%;box-sizing:border-box}
 @media(max-width:480px){.growth-actions[aria-label="Создать задачу из шага"]>button{width:100%}}
 .growth-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}

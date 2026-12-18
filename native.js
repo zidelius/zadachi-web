@@ -117,7 +117,21 @@
     try { var j = JSON.stringify(widgetData()); if (j === wSig) return; await WB.update({ json: j }); wSig = j; } catch (e) { /* виджет не установлен или плагин недоступен */ }
   }
 
-  var lastSig = '', busy = false;
+  function alarmSlot(ex,when){
+    return JSON.stringify([ex.action_owner,ex.kind,ex.id,Math.floor(+when/60000)]);
+  }
+  function quietFor(ex,when){
+    if(ex.kind==='habit'&&window.WELL?.plans?.().some(p=>p.habit_id===ex.id&&p.kind==='med'))return false;
+    return quiet(when.getHours()*60+when.getMinutes());
+  }
+  function validSnooze(ex){
+    if(!Number.isFinite(ex?.snoozeAt)||ex.snoozeAt<Date.now()-300000||!reminderTarget(ex))return false;
+    var at=new Date(ex.snoozeAt);
+    // Do not cancel an in-flight broadcast just as the minute turns.
+    return dayKey(at)===ex.day&&!quietFor(ex,at)&&(ex.snoozeAt>Date.now()||!quietFor(ex,new Date()));
+  }
+  var lastSig = '', busy = false, snoozes=[];
+
   async function sync(force) {
     widgetSync();
     if (busy || !X.ME || !X.D.profiles.length) return;
@@ -125,11 +139,21 @@
     try {
       var list = build(), sig = JSON.stringify(list.map(function (n) { return [n.id, +n.schedule.at, n.title,n.body,n.channelId,n.actionTypeId,n.extra]; }));
       await focusSync(list);
-      if (ST.perm !== 'granted' || ST.permissionBusy || !force && sig === lastSig) return;
+      if (ST.perm !== 'granted' || ST.permissionBusy || !force && sig === lastSig && snoozes.every(validSnooze)) return;
       var pend = await LN.getPending();
-      if (pend && pend.notifications && pend.notifications.length) await LN.cancel({ notifications: pend.notifications.map(function (n) { return { id: n.id }; }) });
+      // Pending extras survive a WebView restart. Keep valid +10 alarms registered
+      // with Android; a regular alarm in the same minute takes precedence.
+      var occupied=new Set(list.map(n=>alarmSlot(n.extra,n.schedule.at))),cancel=[],keep=[];
+      for(var n of pend?.notifications||[]){
+        var ex=n.extra,slot=ex&&alarmSlot(ex,ex.snoozeAt);
+        if(validSnooze(ex)&&!occupied.has(slot)){
+          keep.push(ex);occupied.add(slot);
+        }else cancel.push({id:n.id});
+      }
+      if(cancel.length)await LN.cancel({notifications:cancel});
+      snoozes=keep;
       if (list.length && !await scheduleAllowed(list, false)) return;
-      lastSig = sig; ST.notif = 'ок, запланировано: ' + list.length;
+      lastSig = sig; ST.notif = 'ок, запланировано: ' + (list.length+keep.length);
     } catch (e) { ST.notif = 'ошибка: ' + (e && e.message || e); console.warn('native notifications', e); } finally { busy = false; }
   }
 
@@ -256,14 +280,25 @@
   try { setupBack(); } catch (e) { ST.back = 'ошибка: ' + (e && e.message || e); }
 
   /* действия, нажатые в виджете и не записанные им в базу (нет сети, повторяющаяся задача), и «открыть задачу» */
-  var pulling = false;
+  var pulling = false, deferredWidget = null;
+  function widgetBusy(){
+    var field=document.activeElement;
+    return document.hidden || X.UI.sheet || field?.isContentEditable ||
+      field?.matches('textarea,select,input:not([type=button]):not([type=submit])');
+  }
   async function pullPending() {
-    if (pulling || !WB) return; pulling = true;
+    if (pulling || !WB || !X.ME || !X.D.profiles.length || widgetBusy()) return;
+    pulling = true;
     try {
-      var r = await tmo(WB.takePending(), 5000, 'виджет'), ops = (r && r.ops) || [];
-      if (!ops.length) return;
-      for (var w = 0; w < 60 && !(X.ME && X.D.profiles.length); w++) await new Promise(function (rs) { setTimeout(rs, 500); });
+      // takePending drains the Android queue. If typing began during the bridge
+      // call, keep its result for the same owner instead of replacing the form.
+      var owner=X.ME, saved=deferredWidget;
+      deferredWidget=null;
+      var r=saved?.owner===owner?saved:await tmo(WB.takePending(),5000,'виджет');
+      var ops=r?.ops||[];
+      if (!ops.length || X.ME!==owner) return;
       for (var i = 0; i < ops.length; i++) {
+        if(widgetBusy()){deferredWidget={owner:owner,ops:ops.slice(i)};break;}
         var op = ops[i], t = X.findTask && X.findTask(op.id);
         if (op.type === 'done' || op.type === 'undo') {
           if (t && !X.UI.sheet) X.A.open(null, op.id);
@@ -276,7 +311,7 @@
         }
         else if (op.type === 'open') {
           if (op.kind === 'task' && t) X.A.open(null, op.id);
-          else if (op.kind === 'habit') X.A.habOpen(null, op.id);
+          else if (op.kind === 'habit' && X.D.habits.some(function(h){return h.id===op.id&&h.owner===owner;})) X.A.habOpen(null, op.id);
           else if (op.kind === 'add') X.A.add();
         }
       }
@@ -298,10 +333,17 @@
         if (!target) { X.toast('Напоминание уже неактуально. Проверь запись в приложении.'); return; }
         if (act === 'snooze') {
           var later = new Date(Date.now() + 10 * 60000);
-          if (dayKey(later) !== ex.day || ex.ch !== 'meds' && quiet(later.getHours()*60+later.getMinutes())) {
+          if (dayKey(later) !== ex.day || quietFor(ex,later)) {
             X.toast('Через 10 минут начнётся новый день или будут тихие часы. Напоминание не отложено.');return;
           }
-          await scheduleAllowed([{ id: hash('snz' + ex.id + Date.now()), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: later, allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: ex, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }], false);
+          var key=alarmSlot(ex,later);
+          if(build().some(n=>alarmSlot(n.extra,n.schedule.at)===key)){
+            X.toast('На это время уже есть напоминание. Второе не добавлено.');return;
+          }
+          var extra=Object.assign({},ex,{snoozeAt:+later});
+          var ok=await scheduleAllowed([{ id: hash('snz'+key), title: ev.notification.title, body: 'Отложенное напоминание', schedule: { at: later, allowWhileIdle: true }, actionTypeId: ev.notification.actionTypeId, extra: extra, channelId: ex.ch || 'tasks', smallIcon: 'ic_stat' }], false);
+          if(ok){snoozes.push(extra);lastSig='';}
+          else X.toast('Не удалось подтвердить перенос напоминания.');
         } else if (act === 'done') {
           if (ex.kind === 'task') await X.completeTask(ex.id);
           else await X.setMark(target, ex.day, ex.action_count + 1, ex.action_count);
